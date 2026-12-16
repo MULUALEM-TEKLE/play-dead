@@ -33,7 +33,7 @@ export const BEAR_RIG_TABLE = Object.freeze({
     coatStyle: 'brown',
     coatMeshes: Object.freeze([
       { name: 'HeadCoat', zMinFilter: null, maxLengthM: 0.052 },
-      { name: 'BodyCoat', zMinFilter: 0.14, maxLengthM: 0.058 },
+      { name: 'BodyCoat', zMinFilter: null, maxLengthM: 0.058 },
     ]),
     // Non-coat sub-meshes (never grow fur on these)
     eyeMeshNames: ['Eyes'],

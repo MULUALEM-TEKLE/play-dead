@@ -629,7 +629,7 @@ export function buildBearStrands(source, analysis, shared, { isHeadMesh }) {
     const area = tmp.subVectors(b,a).cross(side.subVectors(c,a)).length() * 0.5;
     const z = (a.z + b.z + c.z) / 3;
     const face = THREE.MathUtils.smoothstep(z, 0.36, 0.57);
-    const density = isHeadMesh ? 286000 + 853000 * face : 63000;
+    const density = isHeadMesh ? 286000 + 853000 * face : 30000;
     const roots = Math.floor(area * density + random());
     for (let j = 0; j < roots; j++) {
       const u = Math.sqrt(random());
@@ -654,7 +654,7 @@ export function buildBearStrands(source, analysis, shared, { isHeadMesh }) {
       const frosted = sample(furParamsArr,4,2);
       const shade = (0.65 + 0.78*random() + 0.12*lock) * (1 + (0.21+0.45*frosted)*guard);
       const loft = 0.44 + 0.28*random() + 0.11*curl + 0.34*guard;
-      const width = (0.00021 + 0.00014*random()) * (1.23 - 0.48*face) * (1 - 0.26*guard);
+      const width = (0.00021 + 0.00014*random()) * (isHeadMesh ? 1.23 - 0.48*face : 1.9) * (1 - 0.26*guard);
       attr.aRoot.push(x,y,z);
       attr.aNormal.push(normal.x,normal.y,normal.z);
       attr.aFlow.push(flow.x,flow.y,flow.z);
