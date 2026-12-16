@@ -91,7 +91,17 @@ const MIME_BY_EXT = {
 
 const FORBIDDEN_SERVE_EXT_RE = /\.(glb|gltf|fbx|blend|key)$/i;
 const FORBIDDEN_PACKED_RE = /(?:^|\/)(?:a\d+\.bin|index\.bin)$/i;
-const OWN_BEAR_URL_RE = /^\/(?:src\/renderer\/)?assets\/own\/bear\.glb$/;
+const OWN_GLB_URL_RE = /^\/(?:src\/renderer\/)?assets\/own\/([a-z0-9][a-z0-9._-]*\.glb)$/i;
+
+function resolveOwnGlbPath(fileName) {
+  if (fileName === 'bear.glb') return resolveOwnBearPath();
+  const fullPath = path.join(APP_ROOT, 'assets', 'own', fileName);
+  try {
+    return fs.statSync(fullPath).isFile() ? fullPath : null;
+  } catch {
+    return null;
+  }
+}
 
 function registerAppProtocol() {
   protocol.handle('playdead', async (request) => {
@@ -112,14 +122,15 @@ function registerAppProtocol() {
       return new Response('Bad path', { status: 400 });
     }
 
-    // Serve our own local brown bear model if present (outside git).
-    if (OWN_BEAR_URL_RE.test(pathname)) {
-      const bearPath = resolveOwnBearPath();
-      if (!bearPath) {
+    // Serve our own local models under assets/own/*.glb if present (outside git).
+    const ownGlbMatch = pathname.match(OWN_GLB_URL_RE);
+    if (ownGlbMatch) {
+      const ownPath = resolveOwnGlbPath(ownGlbMatch[1]);
+      if (!ownPath) {
         return new Response('Not found', { status: 404 });
       }
       try {
-        const data = await fs.promises.readFile(bearPath);
+        const data = await fs.promises.readFile(ownPath);
         return new Response(data, {
           status: 200,
           headers: {
@@ -238,6 +249,12 @@ function createWindow() {
     const runBearCapture = require('../../scripts/capture-bear-close.cjs');
     runBearCapture(win, app, { muteAudio: MUTE_AUDIO }).catch((err) => {
       console.error('[bear-capture] failed:', err);
+      app.exit(1);
+    });
+  } else if (process.env.PLAY_DEAD_VALLEY_CAPTURE === '1') {
+    const runValleyCapture = require('../../scripts/capture-valley.cjs');
+    runValleyCapture(win, app, { muteAudio: MUTE_AUDIO }).catch((err) => {
+      console.error('[valley-capture] failed:', err);
       app.exit(1);
     });
   }

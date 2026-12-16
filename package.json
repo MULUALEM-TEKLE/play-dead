@@ -6,10 +6,12 @@
   "main": "src/main/main.cjs",
   "scripts": {
     "build:renderer": "node scripts/build-renderer.mjs",
+    "build:valley-trees": "node scripts/build-valley-trees.mjs",
     "build": "pnpm run build:renderer",
     "start": "pnpm run build && electron .",
     "start:muted": "pnpm run build && electron . --mute-audio",
     "start:bear-close": "pnpm run build && electron . --scene bear-close --mute-audio",
+    "start:valley": "pnpm run build && electron . --scene valley --mute-audio",
     "tune": "pnpm run build && electron . --tune",
     "tune:muted": "pnpm run build && electron . --tune --mute-audio",
     "check:assets": "node scripts/check-licensed-assets.mjs",
