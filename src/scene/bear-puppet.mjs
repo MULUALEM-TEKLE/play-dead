@@ -195,34 +195,52 @@ export class BearPuppet {
     bellyMesh.position.set(0, 0.25, 0.33);
     this.torso.add(bellyMesh);
 
-    // Woven wool tartan scarf around neck + 2 articulated swinging scarf tails
+    // Woven wool tartan scarf seated cleanly around neck with curved tails draped OUTSIDE the chest!
     this.scarfGroup = new THREE.Group();
-    this.scarfGroup.position.set(0, 0.86, 0.05);
+    this.scarfGroup.position.set(0, 0.9, 0.06);
     this.torso.add(this.scarfGroup);
 
-    const scarfRing = this._shadow(new THREE.Mesh(new THREE.TorusGeometry(0.32, 0.095, 16, 32), this.materials.scarf));
-    scarfRing.rotation.x = Math.PI / 2 + 0.12;
-    scarfRing.scale.set(1.08, 1.0, 0.92);
+    const scarfRing = this._shadow(new THREE.Mesh(new THREE.TorusGeometry(0.34, 0.092, 16, 32), this.materials.scarf));
+    scarfRing.rotation.x = Math.PI / 2 + 0.18;
+    scarfRing.scale.set(1.06, 1.04, 0.92);
     this.scarfGroup.add(scarfRing);
 
-    const scarfKnot = this._shadow(new THREE.Mesh(new THREE.SphereGeometry(0.11, 14, 12), this.materials.scarf));
-    scarfKnot.position.set(0.16, -0.03, 0.32);
-    scarfKnot.scale.set(1.1, 0.9, 0.85);
+    const scarfKnot = this._shadow(new THREE.Mesh(new THREE.SphereGeometry(0.105, 14, 12), this.materials.scarf));
+    scarfKnot.position.set(0.17, -0.05, 0.42);
+    scarfKnot.scale.set(1.12, 0.9, 0.85);
     this.scarfGroup.add(scarfKnot);
 
+    // Curved draped ribbons shaped along the outer chest contour so scarf NEVER clips into belly!
     this.scarfTailA = new THREE.Group();
-    this.scarfTailA.position.set(0.18, -0.07, 0.34);
-    const tailMeshA = this._shadow(new THREE.Mesh(new THREE.BoxGeometry(0.13, 0.38, 0.045), this.materials.scarf));
-    tailMeshA.position.set(0.02, -0.18, 0.02);
-    tailMeshA.rotation.z = 0.14;
+    this.scarfTailA.position.set(0.19, -0.08, 0.44);
+    const tailShapeA = new THREE.Shape();
+    tailShapeA.moveTo(0, 0);
+    tailShapeA.quadraticCurveTo(0.11, -0.14, 0.13, -0.34);
+    tailShapeA.lineTo(0.095, -0.34);
+    tailShapeA.quadraticCurveTo(0.075, -0.14, -0.032, 0);
+    tailShapeA.closePath();
+    const tailGeoA = new THREE.ExtrudeGeometry(tailShapeA, { depth: 0.12, bevelEnabled: false });
+    tailGeoA.translate(0, 0, -0.06);
+    const tailMeshA = this._shadow(new THREE.Mesh(tailGeoA, this.materials.scarf));
+    // Rotate so curve bows forward along +Z (over belly) while width spans X
+    tailMeshA.rotation.y = -Math.PI / 2;
+    tailMeshA.rotation.z = 0.16;
     this.scarfTailA.add(tailMeshA);
     this.scarfGroup.add(this.scarfTailA);
 
     this.scarfTailB = new THREE.Group();
-    this.scarfTailB.position.set(0.11, -0.08, 0.33);
-    const tailMeshB = this._shadow(new THREE.Mesh(new THREE.BoxGeometry(0.11, 0.28, 0.04), this.materials.scarf));
-    tailMeshB.position.set(-0.02, -0.14, 0.01);
-    tailMeshB.rotation.z = -0.12;
+    this.scarfTailB.position.set(0.11, -0.09, 0.43);
+    const tailShapeB = new THREE.Shape();
+    tailShapeB.moveTo(0, 0);
+    tailShapeB.quadraticCurveTo(0.1, -0.11, 0.11, -0.25);
+    tailShapeB.lineTo(0.08, -0.25);
+    tailShapeB.quadraticCurveTo(0.07, -0.11, -0.03, 0);
+    tailShapeB.closePath();
+    const tailGeoB = new THREE.ExtrudeGeometry(tailShapeB, { depth: 0.095, bevelEnabled: false });
+    tailGeoB.translate(0, 0, -0.0475);
+    const tailMeshB = this._shadow(new THREE.Mesh(tailGeoB, this.materials.scarf));
+    tailMeshB.rotation.y = -Math.PI / 2;
+    tailMeshB.rotation.z = -0.14;
     this.scarfTailB.add(tailMeshB);
     this.scarfGroup.add(this.scarfTailB);
 
@@ -476,11 +494,11 @@ export class BearPuppet {
     group.position.set(side * 0.175, 0.315, 0.365);
     group.rotation.y = side * 0.18;
 
-    // Warm cream felt patch rim behind the eye so dark glass eyes pop crisply!
-    const socketRim = new THREE.Mesh(new THREE.SphereGeometry(0.095, 16, 12), this.materials.cream);
-    socketRim.scale.set(1.06, 1.02, 0.36);
-    socketRim.position.set(0, 0, -0.025);
-    group.add(socketRim);
+    // Subtle dark-fur eye recess tucked strictly INSIDE eyelid radius (no pale pieces sticking out!)
+    const socketRecess = new THREE.Mesh(new THREE.SphereGeometry(0.078, 16, 12), this.materials.darkFur);
+    socketRecess.scale.set(1.02, 1.0, 0.45);
+    socketRecess.position.set(0, 0, -0.03);
+    group.add(socketRecess);
 
     // Big glossy glass button eyeball
     const ball = new THREE.Mesh(new THREE.SphereGeometry(0.076, 20, 16), this.materials.eye);
@@ -488,26 +506,26 @@ export class BearPuppet {
     ball.rotation.y = -Math.PI / 2;
     group.add(ball);
 
-    // Articulated upper felt eyelid dome (rotates down to blink, squint, or deadpan stare!)
+    // Articulated upper felt eyelid dome (larger than eyeball & recess so zero seam leaks!)
     const upperLidPivot = new THREE.Group();
     const upperLid = this._shadow(
       new THREE.Mesh(
-        new THREE.SphereGeometry(0.084, 18, 12, 0, Math.PI * 2, 0, Math.PI * 0.54),
+        new THREE.SphereGeometry(0.087, 18, 12, 0, Math.PI * 2, 0, Math.PI * 0.56),
         this.materials.fur,
       ),
     );
     upperLidPivot.add(upperLid);
-    upperLidPivot.rotation.x = -0.78; // wide open baseline
+    upperLidPivot.rotation.x = -0.96; // wide open baseline
     group.add(upperLidPivot);
 
     // Articulated lower felt eyelid dome (rises during squint / offended glare!)
     const lowerLidPivot = new THREE.Group();
     const lowerLid = new THREE.Mesh(
-      new THREE.SphereGeometry(0.082, 16, 10, 0, Math.PI * 2, Math.PI * 0.48, Math.PI * 0.52),
+      new THREE.SphereGeometry(0.085, 16, 10, 0, Math.PI * 2, Math.PI * 0.46, Math.PI * 0.54),
       this.materials.fur,
     );
     lowerLidPivot.add(lowerLid);
-    lowerLidPivot.rotation.x = 0.65;
+    lowerLidPivot.rotation.x = 0.72;
     group.add(lowerLidPivot);
 
     return { group, ball, upperLidPivot, lowerLidPivot };
@@ -956,11 +974,11 @@ export class BearPuppet {
       w.group.rotation.z = w.side * (target.sniffIntensity * Math.sin(this.time * 18.0) * 0.14);
     }
 
-    // Secondary scarf tail sway (hangs realistically toward gravity as torso leans!)
-    const scarfHangX = -this.torso.rotation.x - this.pelvis.rotation.x + 0.15;
-    this.scarfTailA.rotation.x = damp(this.scarfTailA.rotation.x, Math.max(-0.9, Math.min(0.45, scarfHangX)), 7, dt);
-    this.scarfTailB.rotation.x = damp(this.scarfTailB.rotation.x, Math.max(-0.8, Math.min(0.4, scarfHangX * 0.85)), 6, dt);
-    this.scarfTailA.rotation.z = 0.1 + Math.sin(this.time * 2.2) * 0.05;
-    this.scarfTailB.rotation.z = -0.1 + Math.cos(this.time * 1.9) * 0.05;
+    // Secondary scarf tail sway: strictly clamped forward (negative X) so tails NEVER clip backward into belly!
+    const scarfHangX = -Math.max(0, this.torso.rotation.x + this.pelvis.rotation.x) * 0.55 - 0.04;
+    this.scarfTailA.rotation.x = damp(this.scarfTailA.rotation.x, Math.max(-0.58, Math.min(-0.02, scarfHangX)), 7, dt);
+    this.scarfTailB.rotation.x = damp(this.scarfTailB.rotation.x, Math.max(-0.52, Math.min(-0.02, scarfHangX * 0.9)), 6, dt);
+    this.scarfTailA.rotation.z = 0.06 + Math.sin(this.time * 2.2) * 0.04;
+    this.scarfTailB.rotation.z = -0.06 + Math.cos(this.time * 1.9) * 0.04;
   }
 }

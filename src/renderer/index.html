@@ -16,10 +16,11 @@
   <!-- Subtle heartbeat vignette glow during chest listen -->
   <div id="heartbeat-vignette" class="heartbeat-vignette" aria-hidden="true"></div>
 
-  <!-- Top HUD bar (visible during Start Check, Round, and Result) -->
+  <!-- Top HUD bar (visible during Start Check, Warm-Up, Round, and Result) -->
   <header id="top-hud" class="top-hud hidden">
     <div class="hud-left">
       <span id="mode-badge" class="pill pill-sim">SIMULATED</span>
+      <span id="tune-badge" class="pill pill-tune hidden">TUNE LOG ON</span>
       <button id="btn-stop-camera" class="btn btn-danger btn-sm hidden" type="button">
         Stop Camera (Esc)
       </button>
@@ -38,7 +39,7 @@
     </div>
 
     <div class="hud-right">
-      <span id="timer-pill" class="pill pill-neutral">0 min 0 s</span>
+      <span id="timer-pill" class="pill pill-neutral">0 seconds</span>
       <button id="btn-mute" class="btn btn-ghost btn-sm" type="button" aria-pressed="false">
         Sound: On
       </button>
@@ -76,6 +77,23 @@
     </div>
   </footer>
 
+  <!-- Global Camera / SDK Failure Dialog (gives plain-English advice + way back to Simulated mode) -->
+  <section id="sdk-error-modal" class="overlay-screen hidden" role="alertdialog" aria-labelledby="sdk-error-title">
+    <div class="paper-card error-modal-card">
+      <div class="card-ribbon ribbon-error">Camera or SDK Stopped</div>
+      <h2 id="sdk-error-title" class="error-modal-title">Live camera could not continue</h2>
+      <p id="sdk-error-text" class="error-modal-text"></p>
+      <div class="action-row">
+        <button id="btn-error-simulated" class="btn btn-secondary" type="button">
+          Switch to Simulated Mode
+        </button>
+        <button id="btn-error-consent" class="btn btn-ghost" type="button">
+          Back to Consent Screen
+        </button>
+      </div>
+    </div>
+  </section>
+
   <!-- SCREEN 1: Consent & Privacy (always shown first; camera OFF by default) -->
   <main id="screen-consent" class="overlay-screen">
     <section class="paper-card consent-card" aria-labelledby="title-play-dead">
@@ -83,13 +101,17 @@
       <h1 id="title-play-dead" class="game-title">Play Dead</h1>
       <p class="tagline">A bear thinks you are dead. Keep it that way. You win by doing nothing.</p>
 
+      <div id="tune-consent-notice" class="tune-notice-box hidden" role="note">
+        <strong>Tune Mode Active:</strong> This run saves numbers only on this Mac in <code>_/tune/</code> (one JSON Lines file per run) to help tune breath and pulse judging. It never saves pictures, video frames, face points, or your API key. Normal <code>pnpm start</code> writes nothing.
+      </div>
+
       <div class="notice-grid">
         <div class="notice-box">
           <h2>Camera &amp; Data</h2>
           <ul>
             <li>The camera is <strong>off by default</strong>. Its light turns on only in live play.</li>
             <li>Press <strong>Esc</strong> or click <strong>Stop Camera</strong> to stop it at once.</li>
-            <li>The camera image never shows on screen. Nothing is saved. Nothing is shared.</li>
+            <li>The camera image never shows on screen. Nothing is saved in normal play. Nothing is shared.</li>
             <li>SmartSpectra SDK telemetry is <strong>turned off</strong>.</li>
             <li>What the SDK still sends: your API key and subscription check to Presage over TLS when a live session starts. All signal math runs on your Mac. No video and no vitals leave your Mac.</li>
           </ul>
@@ -110,7 +132,14 @@
         Checking macOS Keychain for <code>presage-api-key</code>...
       </div>
 
-      <div id="consent-error" class="error-banner hidden" role="alert"></div>
+      <div id="consent-error" class="error-banner hidden" role="alert">
+        <div id="consent-error-msg"></div>
+        <div class="error-inline-actions">
+          <button id="btn-consent-fallback-sim" class="btn btn-secondary btn-sm" type="button">
+            Switch to Simulated Mode
+          </button>
+        </div>
+      </div>
 
       <div class="action-row">
         <button id="btn-start-camera" class="btn btn-primary" type="button" disabled>
@@ -183,13 +212,13 @@
           <strong id="baseline-breath-val">--</strong>
         </div>
         <div class="readout-box">
-          <span class="readout-label">Signal Quality</span>
+          <span class="readout-label">Breath Threshold / Signal</span>
           <strong id="baseline-quality-val">--</strong>
         </div>
       </div>
 
       <p class="pulse-delay-note">
-        Note: Pulse rate takes about 12 seconds to fill its window and lags behind quick changes. During the bear's chest listen, you may breathe softly and your own calm baseline is the only benchmark.
+        Note: Pulse rate takes about 12 seconds to fill its window and lags behind quick changes. Your breath threshold is set from your own calm breathing, not a fixed number.
       </p>
 
       <div class="action-row">
@@ -203,11 +232,70 @@
     </div>
   </section>
 
+  <!-- SCREEN 2B: Guided 40 s Tune Warm-Up (shown only in `pnpm run tune`) -->
+  <section id="screen-tune-warmup" class="overlay-screen hidden" aria-labelledby="title-tune-warmup">
+    <div class="paper-card warmup-card">
+      <div class="check-header">
+        <div>
+          <div class="card-ribbon ribbon-tune">Tune Mode • Guided 40 s Warm-Up</div>
+          <h2 id="title-tune-warmup" class="warmup-title">Breathe normally</h2>
+          <p id="warmup-instruction" class="muted-copy">Breathe calmly and evenly.</p>
+        </div>
+        <div id="warmup-countdown" class="warmup-countdown">10.0 s</div>
+      </div>
+
+      <div id="warmup-steps-row" class="warmup-steps-row">
+        <span class="wstep" data-step="breathe_1">1. Breathe 10s</span>
+        <span class="wstep" data-step="hold_1">2. Hold 5s</span>
+        <span class="wstep" data-step="breathe_2">3. Breathe 10s</span>
+        <span class="wstep" data-step="hold_2">4. Hold 5s</span>
+        <span class="wstep" data-step="smile">5. Smile 5s</span>
+        <span class="wstep" data-step="talk">6. Talk 5s</span>
+      </div>
+
+      <div class="baseline-progress-wrap">
+        <div id="warmup-progress-fill" class="baseline-progress-fill"></div>
+      </div>
+
+      <div id="warmup-weak-banner" class="hint-bar hidden">Signal weak — warm-up paused. Hold still in even light.</div>
+
+      <div class="baseline-readouts">
+        <div class="readout-box">
+          <span class="readout-label">Breath Activity</span>
+          <strong id="warmup-activity-val">0.00</strong>
+        </div>
+        <div class="readout-box">
+          <span class="readout-label">Raw Chest Trace</span>
+          <strong id="warmup-trace-val">--</strong>
+        </div>
+        <div class="readout-box">
+          <span class="readout-label">Calibrated Threshold</span>
+          <strong id="warmup-thresh-val">--</strong>
+        </div>
+      </div>
+
+      <div id="warmup-done-summary" class="warmup-done-summary hidden">
+        Warm-up complete. Your personal breath threshold is set from your own breathing and holds.
+      </div>
+
+      <div id="warmup-log-path" class="tune-path-note"></div>
+
+      <div class="action-row">
+        <button id="btn-warmup-start-bear" class="btn btn-primary" type="button" disabled>
+          Start Bear Round (Enter)
+        </button>
+        <button id="btn-warmup-back" class="btn btn-ghost" type="button">
+          Stop &amp; Return to Consent
+        </button>
+      </div>
+    </div>
+  </section>
+
   <!-- SCREEN 3: Result Card (Pass or Funny Offended Fail + Instant Retry) -->
   <section id="screen-result" class="overlay-screen result-overlay hidden" aria-labelledby="result-title">
     <div class="paper-card result-card">
       <div id="result-kicker" class="card-ribbon">Round Complete</div>
-      <h2 id="result-title" class="result-title">Dead for 0 min 44 s.</h2>
+      <h2 id="result-title" class="result-title">Dead for 39 seconds.</h2>
       <p id="result-cause" class="result-cause">The bear bought it.</p>
 
       <div class="result-stats">
@@ -224,6 +312,8 @@
           <strong id="res-max-hold">0.0 s</strong>
         </div>
       </div>
+
+      <div id="result-tune-path" class="tune-path-note hidden"></div>
 
       <div class="action-row">
         <button id="btn-instant-retry" class="btn btn-primary" type="button">

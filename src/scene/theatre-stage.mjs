@@ -399,18 +399,21 @@ export class TheatreStage {
       if (p.active) continue;
       p.active = true;
       p.age = 0;
-      p.life = 1.35 + Math.random() * 0.55;
-      p.baseScale = (0.32 + Math.random() * 0.18) * (0.85 + intensity * 0.35);
-      p.vx = (Math.random() - 0.5) * 0.42;
-      p.vy = 0.58 + Math.random() * 0.25;
-      p.vz = -0.45 - Math.random() * 0.25;
+      p.life = 0.92 + Math.random() * 0.28;
+      p.baseScale = (0.21 + Math.random() * 0.11) * (0.85 + intensity * 0.3);
+      // Keep breath cloud LOW and in front of the player, drifting softly outward to the sides
+      // so it stays along the lower snow foreground and NEVER covers the bear's face!
+      const sideDir = Math.random() > 0.5 ? 1 : -1;
+      p.vx = sideDir * (0.34 + Math.random() * 0.28);
+      p.vy = 0.14 + Math.random() * 0.08;
+      p.vz = -0.22 - Math.random() * 0.12;
       p.sprite.position.set(
-        (Math.random() - 0.5) * 0.22,
-        0.32 + Math.random() * 0.08,
-        2.55 + Math.random() * 0.15,
+        (Math.random() - 0.5) * 0.28,
+        0.44 + Math.random() * 0.06,
+        2.62 + Math.random() * 0.1,
       );
-      p.sprite.scale.setScalar(p.baseScale * 0.45);
-      p.sprite.material.opacity = 0.34 * intensity;
+      p.sprite.scale.setScalar(p.baseScale * 0.5);
+      p.sprite.material.opacity = 0.36 * intensity;
       p.sprite.visible = true;
       spawned += 1;
       if (spawned >= burst) break;
@@ -504,13 +507,14 @@ export class TheatreStage {
     this.baseLookTarget.z += (targetLookZ - this.baseLookTarget.z) * camSmooth;
     this.camera.lookAt(this.baseLookTarget);
 
-    // 3. Cold-air breath steam when exhaling!
+    // 3. Cold-air breath steam when exhaling (kept low in front of player; quiet on offended/result cards)
     this.steamCooldown = Math.max(0, this.steamCooldown - dt);
     const exhaling = Boolean(snapshot?.signal?.breath?.exhaling);
     const breathActivity = snapshot?.signal?.breath?.activity ?? 0;
-    if (exhaling && breathActivity > 0.3 && this.steamCooldown <= 0) {
+    const allowSteam = !isOffended && phase !== ROUND_PHASES.CONSENT && phase !== ROUND_PHASES.RESULT;
+    if (allowSteam && exhaling && breathActivity > 0.3 && this.steamCooldown <= 0) {
       this.spawnBreathSteam(Math.min(1, 0.5 + breathActivity * 0.5));
-      this.steamCooldown = 0.22;
+      this.steamCooldown = 0.24;
     }
 
     for (const p of this.steamPool) {
@@ -522,13 +526,13 @@ export class TheatreStage {
         continue;
       }
       const u = p.age / p.life;
-      p.sprite.position.x += p.vx * dt + Math.sin(this.time * 2 + u * 4) * 0.1 * dt;
-      p.sprite.position.y += p.vy * dt;
+      p.sprite.position.x += p.vx * dt + Math.sin(this.time * 2.2 + u * 4) * 0.08 * dt;
+      p.sprite.position.y = Math.min(0.68, p.sprite.position.y + p.vy * dt);
       p.sprite.position.z += p.vz * dt;
-      const scale = p.baseScale * (0.45 + u * 1.55);
+      const scale = p.baseScale * (0.5 + u * 1.15);
       p.sprite.scale.setScalar(scale);
       const fadeIn = Math.min(1, u * 5);
-      const fadeOut = 1 - Math.pow(u, 1.4);
+      const fadeOut = 1 - Math.pow(u, 1.45);
       p.sprite.material.opacity = fadeIn * fadeOut * 0.34;
     }
 

@@ -126,6 +126,126 @@ body {
   border: 1px solid rgba(34, 27, 23, 0.16);
 }
 
+.pill-tune {
+  background: #3d4f7c;
+  color: #f4f7ff;
+  border: 2px solid #b3c5f3;
+}
+
+.ribbon-tune {
+  background: #3d4f7c;
+}
+
+.ribbon-error {
+  background: var(--rust);
+}
+
+.tune-notice-box {
+  padding: 10px 14px;
+  border-radius: 10px;
+  background: #fdf2d6;
+  border: 2px solid #c27822;
+  color: #362208;
+  font-size: 13px;
+  line-height: 1.45;
+  margin-bottom: 14px;
+}
+
+.error-inline-actions {
+  margin-top: 8px;
+}
+
+.error-modal-card {
+  max-width: 560px;
+  text-align: center;
+}
+
+.error-modal-title {
+  margin: 12px 0 8px;
+  font-family: var(--font-serif);
+  font-size: 26px;
+}
+
+.error-modal-text {
+  margin: 0 0 18px;
+  font-size: 14.5px;
+  line-height: 1.5;
+  color: var(--ink);
+}
+
+.warmup-card {
+  max-width: 740px;
+}
+
+.warmup-title {
+  margin: 8px 0 4px;
+  font-family: var(--font-serif);
+  font-size: 28px;
+}
+
+.warmup-countdown {
+  font-family: var(--font-serif);
+  font-size: 32px;
+  font-weight: 700;
+  color: var(--pine);
+  min-width: 96px;
+  text-align: right;
+}
+
+.warmup-steps-row {
+  display: grid;
+  grid-template-columns: repeat(6, 1fr);
+  gap: 6px;
+  margin-bottom: 14px;
+}
+
+.wstep {
+  padding: 6px 5px;
+  border-radius: 8px;
+  background: rgba(34, 27, 23, 0.08);
+  border: 1px solid rgba(34, 27, 23, 0.14);
+  font-size: 11px;
+  font-weight: 700;
+  text-align: center;
+  color: var(--ink-soft);
+}
+
+.wstep.active {
+  background: #244a45;
+  color: #f8f3e8;
+  border-color: #142c29;
+}
+
+.wstep.hold.active {
+  background: var(--rust);
+  border-color: #6d1f16;
+}
+
+.wstep.done {
+  background: rgba(35, 138, 99, 0.18);
+  border-color: #2b7a5e;
+  color: #1a4f3b;
+}
+
+.warmup-done-summary {
+  padding: 10px 14px;
+  border-radius: 10px;
+  background: rgba(232, 248, 240, 0.9);
+  border: 1px solid #2b7a5e;
+  color: #174634;
+  font-size: 13px;
+  font-weight: 600;
+  margin-bottom: 12px;
+}
+
+.tune-path-note {
+  font-size: 11.5px;
+  color: var(--ink-soft);
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  margin-bottom: 14px;
+  word-break: break-all;
+}
+
 /* Center theatre prompt banner */
 .prompt-banner {
   pointer-events: none;

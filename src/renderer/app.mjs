@@ -3,10 +3,11 @@
  *
  * Connects the unified SignalFrame stream (either real SmartSpectra SDK via
  * main-process IPC or local SimulatedSignalSource) to BearRoundEngine,
- * TheatreStage (Three.js), SoundEngine, and the storybook paper UI.
+ * TheatreStage (Three.js), SoundEngine, optional tune-mode JSONL logging,
+ * and the storybook paper UI.
  */
 
-import { BearRoundEngine, ROUND_PHASES } from '../game/bear-round.mjs';
+import { BearRoundEngine, ROUND_PHASES, TUNE_WARMUP_STEPS } from '../game/bear-round.mjs';
 import { SimulatedSignalSource } from '../signal/simulated-source.mjs';
 import { createEmptySignalFrame } from '../signal/signal-types.mjs';
 import { TheatreStage } from '../scene/theatre-stage.mjs';
@@ -20,6 +21,7 @@ const els = {
   topHud: $('top-hud'),
   bottomHud: $('bottom-hud'),
   modeBadge: $('mode-badge'),
+  tuneBadge: $('tune-badge'),
   btnStopCamera: $('btn-stop-camera'),
   promptBanner: $('prompt-banner'),
   promptHeadline: $('prompt-headline'),
@@ -36,10 +38,19 @@ const els = {
   vitalPulse: $('vital-pulse'),
   vitalQuality: $('vital-quality'),
 
+  // Error modal
+  sdkErrorModal: $('sdk-error-modal'),
+  sdkErrorText: $('sdk-error-text'),
+  btnErrorSimulated: $('btn-error-simulated'),
+  btnErrorConsent: $('btn-error-consent'),
+
   // Consent screen
   screenConsent: $('screen-consent'),
+  tuneConsentNotice: $('tune-consent-notice'),
   keyStatusRow: $('key-status-row'),
   consentError: $('consent-error'),
+  consentErrorMsg: $('consent-error-msg'),
+  btnConsentFallbackSim: $('btn-consent-fallback-sim'),
   btnStartCamera: $('btn-start-camera'),
   btnStartSimulated: $('btn-start-simulated'),
 
@@ -59,6 +70,22 @@ const els = {
   btnBeginRound: $('btn-begin-round'),
   btnBackConsent: $('btn-back-consent'),
 
+  // Tune Warm-Up screen
+  screenTuneWarmup: $('screen-tune-warmup'),
+  warmupTitle: $('title-tune-warmup'),
+  warmupInstruction: $('warmup-instruction'),
+  warmupCountdown: $('warmup-countdown'),
+  warmupStepsRow: $('warmup-steps-row'),
+  warmupProgressFill: $('warmup-progress-fill'),
+  warmupWeakBanner: $('warmup-weak-banner'),
+  warmupActivityVal: $('warmup-activity-val'),
+  warmupTraceVal: $('warmup-trace-val'),
+  warmupThreshVal: $('warmup-thresh-val'),
+  warmupDoneSummary: $('warmup-done-summary'),
+  warmupLogPath: $('warmup-log-path'),
+  btnWarmupStartBear: $('btn-warmup-start-bear'),
+  btnWarmupBack: $('btn-warmup-back'),
+
   // Result Card
   screenResult: $('screen-result'),
   resultKicker: $('result-kicker'),
@@ -67,6 +94,7 @@ const els = {
   resBaselinePulse: $('res-baseline-pulse'),
   resHolds: $('res-holds'),
   resMaxHold: $('res-max-hold'),
+  resultTunePath: $('result-tune-path'),
   btnInstantRetry: $('btn-instant-retry'),
   btnRecheck: $('btn-recheck'),
   btnResultConsent: $('btn-result-consent'),
@@ -87,7 +115,14 @@ let bootConfig = {
   telemetryEnabled: false,
   forceSimulated: false,
   muted: false,
+  tuneMode: false,
 };
+
+// Tune logging state (strictly inactive when bootConfig.tuneMode === false)
+let tuneRunActive = false;
+let tuneRunStartedMs = 0;
+let tuneFilePath = null;
+let tuneSampleAccumSec = 0;
 
 // Frame timing telemetry (for 60 fps verification)
 const perfStats = {
@@ -115,14 +150,24 @@ function recordFrameTiming(dtMs) {
   }
 }
 
-function showError(msg) {
+function showConsentError(msg) {
   if (!msg) {
     els.consentError.classList.add('hidden');
-    els.consentError.textContent = '';
+    els.consentErrorMsg.textContent = '';
     return;
   }
-  els.consentError.textContent = msg;
+  els.consentErrorMsg.textContent = msg;
   els.consentError.classList.remove('hidden');
+}
+
+function showGlobalSdkError(msg) {
+  els.sdkErrorText.textContent = msg;
+  els.sdkErrorModal.classList.remove('hidden');
+}
+
+function hideGlobalSdkError() {
+  els.sdkErrorModal.classList.add('hidden');
+  els.sdkErrorText.textContent = '';
 }
 
 function updateMuteUi() {
@@ -139,59 +184,191 @@ function updateModeBadges(cameraActive) {
   els.checkModePill.textContent = badgeText;
   els.checkModePill.className = `pill ${isSim ? 'pill-sim' : 'pill-live'}`;
 
+  els.tuneBadge.classList.toggle('hidden', !bootConfig.tuneMode);
   els.btnStopCamera.classList.toggle('hidden', isSim);
   els.simLegend.classList.toggle('hidden', !isSim);
 }
 
+async function beginTuneFileIfEnabled(sourceKind) {
+  if (!bootConfig.tuneMode || !api) return;
+  const res = await api.startTuneRun(sourceKind);
+  if (res && res.active) {
+    tuneRunActive = true;
+    tuneRunStartedMs = Date.now();
+    tuneFilePath = res.filePath;
+    tuneSampleAccumSec = 0;
+  }
+}
+
+async function endTuneFileIfActive() {
+  if (!tuneRunActive || !api) return;
+  tuneRunActive = false;
+  await api.endTuneRun().catch(() => {});
+}
+
+function buildTunePayload(snap, eventType, judgementObj = null, override = null) {
+  const sig = snap.signal;
+  const breathState = !sig?.judgingReady
+    ? 'weak'
+    : sig.breath.holding
+      ? 'holding'
+      : sig.breath.exhaling
+        ? 'exhaling'
+        : 'breathing';
+
+  return {
+    tMs: Date.now() - tuneRunStartedMs,
+    event: eventType,
+    source: activeSourceKind,
+    phase: override?.phase ?? snap.phase,
+    warmupStep: override?.warmupStep !== undefined ? override.warmupStep : (snap.warmup?.step?.id ?? null),
+    askedFor: override?.askedFor ?? snap.askedFor,
+    breath: {
+      state: breathState,
+      rawTrace: sig?.breath?.traceValue ?? null,
+      rateBpm: sig?.breath?.rateBpm ?? null,
+      activity: sig?.breath?.activity ?? 0,
+      exhaling: Boolean(sig?.breath?.exhaling),
+      holding: Boolean(sig?.breath?.holding),
+      threshold: snap.baseline.breathThreshold,
+      quality: sig?.breath?.quality ?? 0,
+      stable: Boolean(sig?.breath?.stable),
+    },
+    pulse: {
+      bpm: sig?.pulse?.bpm ?? null,
+      traceValue: sig?.pulse?.traceValue ?? null,
+      baselineBpm: snap.baseline.pulseBpm,
+      deltaBpm: snap.lastPulseDelta,
+      quality: sig?.pulse?.quality ?? 0,
+      stable: Boolean(sig?.pulse?.stable),
+    },
+    quality: {
+      overall: sig?.overallQuality ?? 0,
+      judgingReady: Boolean(sig?.judgingReady),
+      validationCode: sig?.validation?.code ?? 'UNKNOWN',
+    },
+    face: {
+      blink: Boolean(sig?.face?.blink?.detected),
+      blinkQuality: sig?.face?.blink?.quality ?? 0,
+      smile: Boolean(sig?.face?.smile?.detected),
+      smileScore: sig?.face?.smile?.score ?? 0,
+      smileQuality: sig?.face?.smile?.quality ?? 0,
+      talk: Boolean(sig?.face?.talk?.detected),
+      talkQuality: sig?.face?.talk?.quality ?? 0,
+      stillness: sig?.face?.stillness?.score ?? 1,
+    },
+    judgement: judgementObj,
+  };
+}
+
+function flushTuneLogs(dtSec, snap) {
+  if (!bootConfig.tuneMode || !tuneRunActive || !api) return;
+  if (snap.phase === ROUND_PHASES.CONSENT) return;
+
+  // Always log every discrete phase change & judgement event immediately.
+  const events = engine.drainEvents();
+  for (const ev of events) {
+    const isJudgement = ev.type === 'judgement' || ev.type === 'warmup_complete';
+    api.writeTuneRecord(
+      buildTunePayload(
+        snap,
+        ev.type,
+        isJudgement
+          ? {
+              outcome: ev.outcome || 'calibrated',
+              reason: ev.reason || '',
+              metricValue: ev.metricValue ?? null,
+              threshold: ev.threshold ?? null,
+            }
+          : null,
+        {
+          phase: ev.phase,
+          askedFor: ev.askedFor,
+          warmupStep: ev.warmupStep,
+        },
+      ),
+    );
+  }
+
+  // Write continuous numeric samples at 10 Hz during check, warm-up, and active play.
+  if (snap.phase !== ROUND_PHASES.RESULT) {
+    tuneSampleAccumSec += dtSec;
+    if (tuneSampleAccumSec >= 0.1) {
+      tuneSampleAccumSec %= 0.1;
+      api.writeTuneRecord(buildTunePayload(snap, 'sample', null));
+    }
+  }
+}
+
 async function stopCameraAndReturnToConsent() {
+  hideGlobalSdkError();
   simSource.stop();
+  await endTuneFileIfActive();
   if (api && activeSourceKind === 'sdk') {
     await api.stopLiveCamera().catch(() => {});
   }
   activeSourceKind = 'simulated';
   latestSdkFrame = createEmptySignalFrame('sdk', Date.now());
   engine.returnToConsent();
+  els.btnStartCamera.disabled = !bootConfig.hasApiKey || bootConfig.forceSimulated;
+  els.btnStartCamera.textContent = 'Consent & Start with Camera';
   syncScreens(engine.getSnapshot(latestSdkFrame));
 }
 
 async function startWithCamera() {
   sound.unlockFromGesture();
-  showError('');
+  showConsentError('');
+  hideGlobalSdkError();
   if (!api) {
-    showError('Electron bridge is not available.');
+    showConsentError('Electron bridge is not available. Switch to Simulated mode.');
     return;
   }
   els.btnStartCamera.disabled = true;
   els.btnStartCamera.textContent = 'Starting Camera...';
   const res = await api.startLiveCamera();
   if (!res || !res.ok) {
-    els.btnStartCamera.disabled = !bootConfig.hasApiKey;
+    els.btnStartCamera.disabled = !bootConfig.hasApiKey || bootConfig.forceSimulated;
     els.btnStartCamera.textContent = 'Consent & Start with Camera';
-    showError(res?.error || 'Could not start live camera.');
+    showConsentError(
+      res?.error || 'Could not start live camera. Check camera permission or switch to Simulated mode.',
+    );
     return;
   }
   activeSourceKind = 'sdk';
   latestSdkFrame = createEmptySignalFrame('sdk', Date.now());
+  await beginTuneFileIfEnabled('sdk');
   engine.beginStartCheck();
   updateModeBadges(true);
 }
 
-function startSimulated() {
+async function startSimulated() {
   sound.unlockFromGesture();
-  showError('');
+  showConsentError('');
+  hideGlobalSdkError();
   if (api) {
-    api.stopLiveCamera().catch(() => {});
+    await api.stopLiveCamera().catch(() => {});
   }
   activeSourceKind = 'simulated';
   simSource.reset();
   simSource.start();
+  await beginTuneFileIfEnabled('simulated');
   engine.beginStartCheck();
   updateModeBadges(false);
 }
 
-function beginBearRound() {
+function advanceFromStartCheck() {
   sound.unlockFromGesture();
   if (engine.phase !== ROUND_PHASES.START_CHECK || !engine.baseline.ready) return;
+  if (bootConfig.tuneMode) {
+    engine.beginTuneWarmup();
+  } else {
+    engine.startRound();
+  }
+}
+
+function advanceFromTuneWarmup() {
+  sound.unlockFromGesture();
+  if (engine.phase !== ROUND_PHASES.TUNE_WARMUP || !engine.warmup.done) return;
   engine.startRound();
 }
 
@@ -210,11 +387,13 @@ function syncScreens(snap) {
   const phase = snap.phase;
   const isConsent = phase === ROUND_PHASES.CONSENT;
   const isCheck = phase === ROUND_PHASES.START_CHECK;
+  const isWarmup = phase === ROUND_PHASES.TUNE_WARMUP;
   const isResult = phase === ROUND_PHASES.RESULT;
-  const isPlay = !isConsent && !isCheck && !isResult;
+  const isPlay = !isConsent && !isCheck && !isWarmup && !isResult;
 
   els.screenConsent.classList.toggle('hidden', !isConsent);
   els.screenStartCheck.classList.toggle('hidden', !isCheck);
+  els.screenTuneWarmup.classList.toggle('hidden', !isWarmup);
   els.screenResult.classList.toggle('hidden', !isResult);
 
   els.topHud.classList.toggle('hidden', isConsent);
@@ -249,9 +428,58 @@ function syncScreens(snap) {
         : sig?.breath?.stable
           ? 'Trace ready'
           : '--';
-    els.baselineQualityVal.textContent = `${sig?.overallQuality ?? 0}%`;
+    els.baselineQualityVal.textContent = `${b.breathThreshold.toFixed(2)} / ${sig?.overallQuality ?? 0}%`;
 
+    els.btnBeginRound.textContent = bootConfig.tuneMode
+      ? 'Start 40 s Tune Warm-Up (Enter)'
+      : 'Lie Down in the Snow (Enter)';
     els.btnBeginRound.disabled = !b.ready;
+  }
+
+  if (isWarmup) {
+    const w = snap.warmup;
+    const sig = snap.signal;
+    const step = w.step;
+
+    if (w.done) {
+      els.warmupTitle.textContent = 'Warm-Up Complete';
+      els.warmupInstruction.textContent =
+        `Calm breath median: ${w.breatheMedian ?? '--'} | Hold median: ${w.holdMedian ?? '--'} | Smile peak: ${w.smilePeak.toFixed(2)} | Talk hits: ${w.talkDetectedCount}`;
+      els.warmupCountdown.textContent = 'Ready';
+    } else if (step) {
+      els.warmupTitle.textContent = step.label;
+      els.warmupInstruction.textContent = step.instruction;
+      els.warmupCountdown.textContent = `${w.stepRemainingSec.toFixed(1)} s`;
+    }
+
+    const totalPct = Math.round(Math.min(1, w.totalElapsedSec / w.totalDurationSec) * 100);
+    els.warmupProgressFill.style.width = `${w.done ? 100 : totalPct}%`;
+
+    const stepNodes = els.warmupStepsRow.querySelectorAll('.wstep');
+    stepNodes.forEach((node, idx) => {
+      const def = TUNE_WARMUP_STEPS[idx];
+      node.classList.toggle('hold', def?.kind === 'hold');
+      node.classList.toggle('done', w.done || idx < w.stepIndex);
+      node.classList.toggle('active', !w.done && idx === w.stepIndex);
+    });
+
+    els.warmupWeakBanner.classList.toggle('hidden', !snap.pausedWeakSignal);
+    if (snap.pausedWeakSignal) {
+      els.warmupWeakBanner.textContent = `Signal weak — warm-up paused. ${snap.weakSignalHint}`;
+    }
+
+    els.warmupActivityVal.textContent = (sig?.breath?.activity ?? 0).toFixed(2);
+    els.warmupTraceVal.textContent =
+      sig?.breath?.traceValue != null ? sig.breath.traceValue.toFixed(3) : '--';
+    els.warmupThreshVal.textContent = snap.baseline.breathThreshold.toFixed(2);
+
+    els.warmupDoneSummary.classList.toggle('hidden', !w.done);
+    if (w.done) {
+      els.warmupDoneSummary.textContent = `Breath threshold set to ${snap.baseline.breathThreshold.toFixed(2)} from your own calm breathing (${w.breatheMedian ?? '--'}) and holds (${w.holdMedian ?? '--'}).`;
+    }
+    const shortTunePath = tuneFilePath ? tuneFilePath.replace(/^.*\/_\/tune\//, '_/tune/') : '';
+    els.warmupLogPath.textContent = shortTunePath ? `Saving numbers only to: ${shortTunePath}` : '';
+    els.btnWarmupStartBear.disabled = !w.done;
   }
 
   if (isPlay) {
@@ -287,6 +515,14 @@ function syncScreens(snap) {
       snap.baseline.pulseBpm !== null ? `${snap.baseline.pulseBpm} bpm` : 'Unavailable';
     els.resHolds.textContent = `${snap.holdsSurvived} / 2`;
     els.resMaxHold.textContent = `${snap.maxObservedHoldSec.toFixed(1)} s`;
+
+    if (bootConfig.tuneMode && tuneFilePath) {
+      els.resultTunePath.classList.remove('hidden');
+      const shortTunePath = tuneFilePath.replace(/^.*\/_\/tune\//, '_/tune/');
+      els.resultTunePath.textContent = `Tune log saved: ${shortTunePath}`;
+    } else {
+      els.resultTunePath.classList.add('hidden');
+    }
   }
 
   // Shared HUD readouts
@@ -312,7 +548,12 @@ function syncScreens(snap) {
 // Wire buttons
 els.btnStartCamera.addEventListener('click', startWithCamera);
 els.btnStartSimulated.addEventListener('click', startSimulated);
-els.btnBeginRound.addEventListener('click', beginBearRound);
+els.btnConsentFallbackSim.addEventListener('click', startSimulated);
+els.btnErrorSimulated.addEventListener('click', startSimulated);
+els.btnErrorConsent.addEventListener('click', stopCameraAndReturnToConsent);
+els.btnBeginRound.addEventListener('click', advanceFromStartCheck);
+els.btnWarmupStartBear.addEventListener('click', advanceFromTuneWarmup);
+els.btnWarmupBack.addEventListener('click', stopCameraAndReturnToConsent);
 els.btnBackConsent.addEventListener('click', stopCameraAndReturnToConsent);
 els.btnStopCamera.addEventListener('click', stopCameraAndReturnToConsent);
 els.btnInstantRetry.addEventListener('click', retryBearRound);
@@ -326,7 +567,7 @@ els.btnMute.addEventListener('click', () => {
   updateMuteUi();
 });
 
-// Keyboard controls (both global shortcuts and simulated signal inputs)
+// Keyboard controls (global shortcuts + simulated signal inputs)
 window.addEventListener('keydown', (event) => {
   if (event.code === 'Escape') {
     if (engine.phase !== ROUND_PHASES.CONSENT) {
@@ -338,7 +579,12 @@ window.addEventListener('keydown', (event) => {
   if (event.code === 'Enter') {
     if (engine.phase === ROUND_PHASES.START_CHECK && engine.baseline.ready) {
       event.preventDefault();
-      beginBearRound();
+      advanceFromStartCheck();
+      return;
+    }
+    if (engine.phase === ROUND_PHASES.TUNE_WARMUP && engine.warmup.done) {
+      event.preventDefault();
+      advanceFromTuneWarmup();
       return;
     }
     if (engine.phase === ROUND_PHASES.RESULT) {
@@ -380,8 +626,20 @@ if (api) {
   api.onSignalFrame((frame) => {
     latestSdkFrame = frame;
   });
-  api.onSdkError((err) => {
-    showError(err?.message || 'SmartSpectra SDK error.');
+  api.onSdkError(async (err) => {
+    const msg =
+      err?.message ||
+      'The camera or SmartSpectra SDK stopped unexpectedly. Switch to Simulated mode or try again.';
+    if (activeSourceKind === 'sdk') {
+      await api.stopLiveCamera().catch(() => {});
+    }
+    if (engine.phase === ROUND_PHASES.CONSENT) {
+      els.btnStartCamera.disabled = !bootConfig.hasApiKey || bootConfig.forceSimulated;
+      els.btnStartCamera.textContent = 'Consent & Start with Camera';
+      showConsentError(msg);
+    } else {
+      showGlobalSdkError(msg);
+    }
   });
   api.onCameraState((state) => {
     updateModeBadges(Boolean(state?.active));
@@ -393,17 +651,25 @@ window.__playDeadDebug = {
   getState: () => ({
     source: activeSourceKind,
     phase: lastSnapshot.phase,
+    askedFor: lastSnapshot.askedFor,
+    warmupStep: lastSnapshot.warmup?.step?.id ?? null,
+    warmupDone: Boolean(lastSnapshot.warmup?.done),
     outcome: lastSnapshot.outcome,
     causeOfLife: lastSnapshot.causeOfLife,
+    deadDurationText: lastSnapshot.deadDurationText,
     roundElapsed: Math.round(lastSnapshot.roundElapsed * 100) / 100,
     phaseElapsed: Math.round(lastSnapshot.phaseElapsed * 100) / 100,
     pausedWeakSignal: lastSnapshot.pausedWeakSignal,
     baselineReady: lastSnapshot.baseline.ready,
     baselinePulseBpm: lastSnapshot.baseline.pulseBpm,
+    breathThreshold: lastSnapshot.baseline.breathThreshold,
+    thresholdSource: lastSnapshot.baseline.thresholdSource,
     maxObservedHoldSec: lastSnapshot.maxObservedHoldSec,
     holdsSurvived: lastSnapshot.holdsSurvived,
     hasApiKey: bootConfig.hasApiKey,
     telemetryEnabled: bootConfig.telemetryEnabled,
+    tuneMode: bootConfig.tuneMode,
+    tuneFilePath,
     avgFps: perfStats.avgFps,
     p99FrameMs: perfStats.p99FrameMs,
     frameCount: perfStats.frameCount,
@@ -422,6 +688,7 @@ function tick(now) {
     activeSourceKind === 'simulated' ? simSource.step(dtSec, Date.now()) : latestSdkFrame;
 
   lastSnapshot = engine.step(dtSec, signal);
+  flushTuneLogs(dtSec, lastSnapshot);
   stage.update(dtSec, lastSnapshot);
   sound.update(dtSec, lastSnapshot);
   syncScreens(lastSnapshot);
@@ -437,6 +704,8 @@ async function boot() {
     sound.setMuted(true);
   }
   updateMuteUi();
+
+  els.tuneConsentNotice.classList.toggle('hidden', !bootConfig.tuneMode);
 
   if (bootConfig.hasApiKey && !bootConfig.forceSimulated) {
     els.keyStatusRow.textContent = `Presage API key found in macOS Keychain (presage-api-key). SmartSpectra SDK v${bootConfig.sdkVersion} ready with telemetry off. Camera remains off until you click start.`;
