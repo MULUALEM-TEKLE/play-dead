@@ -5,7 +5,7 @@
   "description": "Play Dead: a bear thinks you are dead. Keep it that way.",
   "main": "src/main/main.cjs",
   "scripts": {
-    "build:renderer": "esbuild src/renderer/app.mjs --bundle --outfile=dist/renderer.bundle.js --platform=browser --format=esm --sourcemap --log-level=warning",
+    "build:renderer": "node scripts/build-renderer.mjs",
     "build": "pnpm run build:renderer",
     "start": "pnpm run build && electron .",
     "start:muted": "pnpm run build && electron . --mute-audio",

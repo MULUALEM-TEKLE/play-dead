@@ -40,6 +40,7 @@ function createWindow() {
       contextIsolation: true,
       sandbox: true,
       nodeIntegration: false,
+      backgroundThrottling: false,
     },
   });
 
@@ -62,6 +63,14 @@ function createWindow() {
 
   win.loadFile(path.join(__dirname, '..', 'renderer', 'index.html'));
   mainWindow = win;
+
+  if (process.env.PLAY_DEAD_VERIFY === '1') {
+    const runVerifyDriver = require('../../scripts/verify-driver.cjs');
+    runVerifyDriver(win, app, { muteAudio: MUTE_AUDIO }).catch((err) => {
+      console.error('[verify] failed:', err);
+      app.exit(1);
+    });
+  }
   return win;
 }
 

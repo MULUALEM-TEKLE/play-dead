@@ -1,0 +1,244 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta
+    http-equiv="Content-Security-Policy"
+    content="default-src 'self'; img-src 'self' data:; style-src 'self'; script-src 'self';"
+  />
+  <title>Play Dead</title>
+  <link rel="stylesheet" href="styles.css" />
+</head>
+<body>
+  <canvas id="stage-canvas" aria-label="Play Dead snowy puppet theatre scene"></canvas>
+
+  <!-- Subtle heartbeat vignette glow during chest listen -->
+  <div id="heartbeat-vignette" class="heartbeat-vignette" aria-hidden="true"></div>
+
+  <!-- Top HUD bar (visible during Start Check, Round, and Result) -->
+  <header id="top-hud" class="top-hud hidden">
+    <div class="hud-left">
+      <span id="mode-badge" class="pill pill-sim">SIMULATED</span>
+      <button id="btn-stop-camera" class="btn btn-danger btn-sm hidden" type="button">
+        Stop Camera (Esc)
+      </button>
+    </div>
+
+    <div id="prompt-banner" class="prompt-banner hidden" role="status" aria-live="polite">
+      <div id="prompt-headline" class="prompt-headline">BREATHE NORMALLY</div>
+      <div id="prompt-subline" class="prompt-subline">Lie still in the snow.</div>
+      <div id="hold-bar-wrap" class="hold-bar-wrap hidden">
+        <div id="hold-bar-fill" class="hold-bar-fill"></div>
+      </div>
+      <div id="interest-bar-wrap" class="interest-bar-wrap hidden">
+        <span class="interest-label">Bear interest</span>
+        <div class="interest-track"><div id="interest-bar-fill" class="interest-bar-fill"></div></div>
+      </div>
+    </div>
+
+    <div class="hud-right">
+      <span id="timer-pill" class="pill pill-neutral">0 min 0 s</span>
+      <button id="btn-mute" class="btn btn-ghost btn-sm" type="button" aria-pressed="false">
+        Sound: On
+      </button>
+      <button id="btn-retry-hud" class="btn btn-ghost btn-sm hidden" type="button">
+        Retry (R)
+      </button>
+    </div>
+  </header>
+
+  <!-- Bottom HUD strip during play -->
+  <footer id="bottom-hud" class="bottom-hud hidden">
+    <div id="sim-legend" class="sim-legend hidden" aria-label="Simulated keyboard controls">
+      <span class="sim-legend-title">SIMULATED KEYS</span>
+      <span><kbd>Space</kbd> Hold breath</span>
+      <span><kbd>B</kbd> Blink</span>
+      <span><kbd>S</kbd> Smile</span>
+      <span><kbd>T</kbd> Talk</span>
+      <span><kbd>↑</kbd>/<kbd>↓</kbd> Pulse</span>
+      <span><kbd>Q</kbd> Weak signal</span>
+    </div>
+
+    <div id="vitals-strip" class="vitals-strip" aria-label="Live signal status">
+      <div class="vital-cell">
+        <span class="vital-label">Breath</span>
+        <span id="vital-breath" class="vital-value">--</span>
+      </div>
+      <div class="vital-cell">
+        <span class="vital-label">Pulse (12 s avg)</span>
+        <span id="vital-pulse" class="vital-value">--</span>
+      </div>
+      <div class="vital-cell">
+        <span class="vital-label">Signal</span>
+        <span id="vital-quality" class="vital-value">--</span>
+      </div>
+    </div>
+  </footer>
+
+  <!-- SCREEN 1: Consent & Privacy (always shown first; camera OFF by default) -->
+  <main id="screen-consent" class="overlay-screen">
+    <section class="paper-card consent-card" aria-labelledby="title-play-dead">
+      <div class="card-ribbon">Miniature Felt Theatre • Round 1: The Bear</div>
+      <h1 id="title-play-dead" class="game-title">Play Dead</h1>
+      <p class="tagline">A bear thinks you are dead. Keep it that way. You win by doing nothing.</p>
+
+      <div class="notice-grid">
+        <div class="notice-box">
+          <h2>Camera &amp; Data</h2>
+          <ul>
+            <li>The camera is <strong>off by default</strong>. Its light turns on only in live play.</li>
+            <li>Press <strong>Esc</strong> or click <strong>Stop Camera</strong> to stop it at once.</li>
+            <li>The camera image never shows on screen. Nothing is saved. Nothing is shared.</li>
+            <li>SmartSpectra SDK telemetry is <strong>turned off</strong>.</li>
+            <li>What the SDK still sends: your API key and subscription check to Presage over TLS when a live session starts. All signal math runs on your Mac. No video and no vitals leave your Mac.</li>
+          </ul>
+        </div>
+
+        <div class="notice-box">
+          <h2>Safety &amp; Wellness Notice</h2>
+          <ul>
+            <li><strong>Do not play</strong> if holding your breath is not safe for you.</li>
+            <li>Stop whenever you want. No breath hold is ever longer than <strong>8 seconds</strong>, with clear pauses to breathe.</li>
+            <li>Pulse readings average the last <strong>12 seconds</strong>. The bear check is built around that delay and compares only to your own calm baseline.</li>
+            <li>General wellness and entertainment only. Not a medical device; no medical claims.</li>
+          </ul>
+        </div>
+      </div>
+
+      <div id="key-status-row" class="key-status-row">
+        Checking macOS Keychain for <code>presage-api-key</code>...
+      </div>
+
+      <div id="consent-error" class="error-banner hidden" role="alert"></div>
+
+      <div class="action-row">
+        <button id="btn-start-camera" class="btn btn-primary" type="button" disabled>
+          Consent &amp; Start with Camera
+        </button>
+        <button id="btn-start-simulated" class="btn btn-secondary" type="button">
+          Play Simulated (No Camera)
+        </button>
+      </div>
+    </section>
+  </main>
+
+  <!-- SCREEN 2: Start Check (Light, Distance, Stillness, Calm Baseline) -->
+  <section id="screen-start-check" class="overlay-screen hidden" aria-labelledby="title-start-check">
+    <div class="paper-card check-card">
+      <div class="check-header">
+        <div>
+          <h2 id="title-start-check">Start Check</h2>
+          <p class="muted-copy">
+            Sit in even light and breathe calmly. We read your own calm pulse and breath before the bear arrives.
+          </p>
+        </div>
+        <span id="check-mode-pill" class="pill pill-sim">SIMULATED</span>
+      </div>
+
+      <div class="check-grid">
+        <div id="chk-light" class="check-item">
+          <span class="check-dot"></span>
+          <div>
+            <strong>Light</strong>
+            <div class="check-desc">Even light on your face</div>
+          </div>
+        </div>
+        <div id="chk-distance" class="check-item">
+          <span class="check-dot"></span>
+          <div>
+            <strong>Distance &amp; Framing</strong>
+            <div class="check-desc">Face and upper chest in view</div>
+          </div>
+        </div>
+        <div id="chk-stillness" class="check-item">
+          <span class="check-dot"></span>
+          <div>
+            <strong>Stillness</strong>
+            <div class="check-desc">Hold still; steady laptop</div>
+          </div>
+        </div>
+        <div id="chk-baseline" class="check-item">
+          <span class="check-dot"></span>
+          <div>
+            <strong>Your Calm Baseline</strong>
+            <div id="chk-baseline-desc" class="check-desc">Measuring calm pulse (12 s avg) &amp; breath...</div>
+          </div>
+        </div>
+      </div>
+
+      <div id="check-hint-bar" class="hint-bar">Checking signal...</div>
+
+      <div class="baseline-progress-wrap">
+        <div id="baseline-progress-fill" class="baseline-progress-fill"></div>
+      </div>
+
+      <div class="baseline-readouts">
+        <div class="readout-box">
+          <span class="readout-label">Your Calm Pulse (12 s avg)</span>
+          <strong id="baseline-pulse-val">--</strong>
+        </div>
+        <div class="readout-box">
+          <span class="readout-label">Your Calm Breath</span>
+          <strong id="baseline-breath-val">--</strong>
+        </div>
+        <div class="readout-box">
+          <span class="readout-label">Signal Quality</span>
+          <strong id="baseline-quality-val">--</strong>
+        </div>
+      </div>
+
+      <p class="pulse-delay-note">
+        Note: Pulse rate takes about 12 seconds to fill its window and lags behind quick changes. During the bear's chest listen, you may breathe softly and your own calm baseline is the only benchmark.
+      </p>
+
+      <div class="action-row">
+        <button id="btn-begin-round" class="btn btn-primary" type="button" disabled>
+          Lie Down in the Snow (Enter)
+        </button>
+        <button id="btn-back-consent" class="btn btn-ghost" type="button">
+          Back
+        </button>
+      </div>
+    </div>
+  </section>
+
+  <!-- SCREEN 3: Result Card (Pass or Funny Offended Fail + Instant Retry) -->
+  <section id="screen-result" class="overlay-screen result-overlay hidden" aria-labelledby="result-title">
+    <div class="paper-card result-card">
+      <div id="result-kicker" class="card-ribbon">Round Complete</div>
+      <h2 id="result-title" class="result-title">Dead for 0 min 44 s.</h2>
+      <p id="result-cause" class="result-cause">The bear bought it.</p>
+
+      <div class="result-stats">
+        <div class="stat-pill">
+          <span>Calm Pulse Baseline</span>
+          <strong id="res-baseline-pulse">--</strong>
+        </div>
+        <div class="stat-pill">
+          <span>Holds Survived</span>
+          <strong id="res-holds">0 / 2</strong>
+        </div>
+        <div class="stat-pill">
+          <span>Longest Hold</span>
+          <strong id="res-max-hold">0.0 s</strong>
+        </div>
+      </div>
+
+      <div class="action-row">
+        <button id="btn-instant-retry" class="btn btn-primary" type="button">
+          Play Again Now (R)
+        </button>
+        <button id="btn-recheck" class="btn btn-secondary" type="button">
+          Re-run Start Check
+        </button>
+        <button id="btn-result-consent" class="btn btn-ghost" type="button">
+          Consent &amp; Source
+        </button>
+      </div>
+    </div>
+  </section>
+
+  <script type="module" src="../../dist/renderer.bundle.js"></script>
+</body>
+</html>
