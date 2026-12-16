@@ -4,7 +4,8 @@ import sys
 from pathlib import Path
 import numpy as np
 
-from glb import Rig, normal_vectors
+from glb import Rig
+from lids import sockets
 from face import face_parts, mouth, eyes
 
 BONES = """Root Rump Pelvis SpineFront SpineMid SpineRear TailBase
@@ -150,10 +151,6 @@ def dress(data):
             * smooth(0.692, 0.711, y)
             * (side == (sign == 1)),
         )
-        # Sink the painted sockets into the skull. Leave a natural brow ridge.
-        dx, dy = x - eyes[i][0] - 0.004 * sign, y - eyes[i][1]
-        socket = np.hypot(dx / 0.021, dy / 0.015)
-        z[:] -= 0.006 * smooth(0.88, 0.32, socket) * smooth(0.50, 0.526, z)
     # Contact plane and ankle lock. No paint from a calf into a planted sole.
     for s, front, ankle, toe in [
         (1, True, 29, 28),
@@ -219,10 +216,10 @@ def build(folder, count):
     points, parents = skeleton(data)
     rig = Rig(folder, BONES, points, parents)
     ring = dress(data)
-    data["norm"] = normal_vectors(data["p"], data["f"])
+    lids = sockets(rig, data, eyes)
     coat(rig, data, False)
     coat(rig, data, True)
-    face_parts(rig)
+    face_parts(rig, lids)
     mouth(rig, ring, smooth)
     if count:
         from motion import clips

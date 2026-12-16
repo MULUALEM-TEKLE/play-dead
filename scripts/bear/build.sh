@@ -24,8 +24,9 @@ if [[ -n "$sheets" ]]; then
     clips=(breathe sniff lean-in ear-to-chest look offended walk leave)
     run_blender render "$work/bear.glb" "$work/photos" face
     run_blender render "$work/bear.glb" "$work/photos" detail
+    run_blender render "$work/bear.glb" "$work/photos" blink
     run_blender render "$work/bear.glb" "$work/photos" "$(IFS=,; echo "${clips[*]}")"
-    "$python" -B "$here/sheets.py" "$work/photos" "$sheets" face detail "${clips[@]}"
+    "$python" -B "$here/sheets.py" "$work/photos" "$sheets" face detail blink "${clips[@]}"
 fi
 cp "$here/bear.md" "$work/bear.md"
 mv "$work/bear.md" "$output/bear.md"

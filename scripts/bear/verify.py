@@ -52,6 +52,15 @@ def coordinates(obj):
 body, head = objects["BodyCoat"], objects["HeadCoat"]
 rest = coordinates(body)
 skull = coordinates(head)
+# The lid patch and coat have separate materials but one shared border.
+# Match bind coordinates, then check every sampled pose for split edges.
+lids = objects["Lids"]
+socket_ids = {tuple(p): i for i, p in enumerate(skull)}
+border = [
+    (i, socket_ids[tuple(p)]) for i, p in enumerate(coordinates(lids)) if tuple(p) in socket_ids
+]
+assert len(border) >= 24
+lid_edge, head_edge = np.array(border).T
 length = np.ptp(np.vstack([rest, skull])[:, 2])
 print("Standing length", length)
 assert abs(length - 1.75) < 0.00001
@@ -74,6 +83,12 @@ for name in expected:
         scene.frame_set(frame)
         mesh = coordinates(body.evaluated_get(depg))
         face = coordinates(head.evaluated_get(depg))
+        patch = coordinates(lids.evaluated_get(depg))
+        assert np.max(abs(patch[lid_edge] - face[head_edge])) < 0.000002, (
+            name,
+            frame,
+            "lid border",
+        )
         floor = min(floor, mesh[:, 1].min(), face[:, 1].min())
         supports = 0
         for index, mask in enumerate(sole):

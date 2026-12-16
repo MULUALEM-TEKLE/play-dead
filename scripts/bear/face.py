@@ -4,7 +4,7 @@ import numpy as np
 
 from glb import unit
 
-eyes = [[0.073, 0.818, 0.5295], [-0.047, 0.819, 0.5315]]
+eyes = [[0.073, 0.818, 0.5255], [-0.047, 0.819, 0.5275]]
 tau = np.pi * 2
 
 
@@ -55,13 +55,15 @@ def ellipsoid(rig, mat, center, radii, bone, segments=14, rows=8):
     return piece(rig, mat, d * radii + center, grid(d, True, True), bone, n=unit(d / radii))
 
 
-def face_parts(rig):
+def face_parts(rig, lids):
     iris = rig.material("Iris", rough=0.26)
     pupil = rig.material("Pupil", (0.002, 0.0013, 0.001), rough=0.19)
     cornea = rig.material("Cornea", (0.115, 0.158, 0.185), rough=0.08, alpha=0.045)
-    eyelid = rig.material("Lids", rough=0.63, double=True)
+    material = rig.material("Lids", rough=0.82, coat=True, double=True)
+    for patch in lids:
+        patch["material"] = material
     glint = rig.material("Catchlight", (0.78, 0.85, 0.84), rough=0.11)
-    parts = {mat: [] for mat in (iris, pupil, cornea, eyelid, glint)}
+    parts = {mat: [] for mat in (iris, pupil, cornea, glint)}
     for i, center in enumerate(eyes):
         sign = 1 if i == 0 else -1
         bone = 33 + i
@@ -124,56 +126,15 @@ def face_parts(rig):
                     rig, glint, np.array([x, y, z]) @ frame + center, [r, r, r * 0.4], bone, 8, 4
                 )
             )
-        for upper in (True, False):
-            # Both rims have the same curved seam at full closure. Unlike
-            # a linear morph they sweep around the ball, even at half blink.
-            s = 1 if upper else -1
-            offsets = [-0.016, 0, 0.041, 0.087, 0.133, 0.23, 0.40, 0.59, 0.86, 1.18, 1.6, 2.0]
-            widths = [
-                0.0179,
-                0.01854,
-                0.01878,
-                0.01873,
-                0.0185,
-                0.01856,
-                0.0189,
-                0.0193,
-                0.0197,
-                0.02,
-                0.019,
-                0.018,
-            ]
-            x, t = np.meshgrid(np.linspace(-1.54, 1.54, 23), offsets)
-            phi = -0.139 + 0.085 * sign * np.sin(x) + s * t + np.radians(31 if upper else -17)
-            rho = np.array(widths)[:, None]
-            p = (
-                np.stack([np.sin(x), np.cos(x) * np.sin(phi), np.cos(x) * np.cos(phi)], 2)
-                * rho[:, :, None]
-            )
-            col = [
-                [0.014, 0.006, 0.004],
-                [0.009, 0.004, 0.002],
-                [0.013, 0.005, 0.004],
-                [0.028, 0.011, 0.005],
-                [0.026, 0.011, 0.006],
-                [0.035, 0.013, 0.006],
-                [0.039, 0.014, 0.007],
-                [0.054, 0.021, 0.009],
-            ]
-            col += [col[-1]] * 4
-            color = np.array(col)[:, None, :] * (1 + 0.085 * np.cos(x * 23 + t * 3))[:, :, None]
-            parts[eyelid].append(
-                piece(rig, eyelid, p + center, grid(p, not upper), (41 if upper else 43) + i, color)
-            )
     rig.mesh("Eyes", [merge(parts[k]) for k in (iris, pupil, glint)])
-    rig.mesh("Lids", [merge(parts[eyelid])])
+    rig.mesh("Lids", [merge(lids)])
     rig.mesh("Corneas", [merge(parts[cornea])])
 
 
 def mouth(rig, ring, smooth):
     lining = rig.material("Mouth", rough=0.55, double=True)
     tongue = rig.material("Tongue", rough=0.39, double=True)
-    tooth = rig.material("Ivory", (0.65, 0.51, 0.33), rough=0.31, double=True)
+    tooth = rig.material("Ivory", (0.63, 0.48, 0.28), rough=0.38, double=True)
     # Walk around the actual split in the source mesh and pull two sets
     # of lips inwards. Seal the soft palate to a shared point in the throat.
     center = [0.014, 0.675, 0.529]
@@ -214,6 +175,25 @@ def mouth(rig, ring, smooth):
                 blend=jaw_mix.ravel()[: apex + 1],
             )
         )
+    # A low gum ridge follows each arcade, dipping around each incisor.
+    # The gum moves with the bone that carries the teeth.
+    for lower in (True, False):
+        s = 1 if lower else -1
+        x, a = np.meshgrid(np.linspace(-0.025, 0.025, 37), np.linspace(0, np.pi, 6))
+        scallop = 0.00043 * np.cos(2 * np.pi * x / 0.0063)
+        rise = (0.0025 + scallop + 0.00045 * np.sin(x * 190)) * smooth(0.0255, 0.019, abs(x))
+        z = (
+            (0.613 if lower else 0.620)
+            - 0.011 * (x / 0.025) ** 2
+            + 0.0037 * np.cos(a) * smooth(0.0255, 0.020, abs(x))
+        )
+        y = (0.6709 if lower else 0.6762) + s * (
+            rise * np.sin(a) - 0.004 * smooth(0.018, 0.025, abs(x))
+        )
+        p = np.stack([0.014 + x, y, z], axis=2)
+        shade = 0.61 + 0.36 * np.sin(a) + 0.05 * np.cos(380 * x)
+        rgb = np.array([0.175, 0.044, 0.037]) * shade[:, :, None]
+        pieces.append(piece(rig, lining, p, grid(p, not lower), 32 if lower else 25, rgb))
     rig.mesh("Lips", [merge(pieces)])
     # Tongue has a centre groove and a dark root. Flatten and curl the tip.
     a, t = np.meshgrid(np.linspace(-1, 1, 19), np.linspace(0, 1, 17))
@@ -231,27 +211,48 @@ def mouth(rig, ring, smooth):
     color = np.concatenate([color, color[::-1] * 0.5])
     rig.mesh("Tongue", [piece(rig, tongue, surface, grid(surface, True), 32, color)])
     teeth = []
-    for s in (-1, 1):
-        for lower in (False, True):
-            for k in range(5):
-                fang = k == 4
-                cx = 0.014 + s * (0.026 if fang else 0.0036 + 0.0061 * k)
+    for lower in (False, True):
+        # Keep the original canines. Vary the height, rake, spacing and
+        # enamel tint of the three incisors on each side of the midline.
+        for s in (-1, 1):
+            rng = np.random.default_rng(735 + 10 * lower + s)
+            for k in range(4):
+                fang = k == 3
+                dx = 0.026 if fang else (0.0031, 0.0093, 0.0162)[k] + rng.uniform(-0.00045, 0.00045)
+                cx = 0.014 + s * dx
                 cz = (
                     (0.594 if lower else 0.603)
                     if fang
-                    else (0.613 if lower else 0.62) - k * k * 0.00086
+                    else (
+                        (0.613 if lower else 0.620)
+                        - 0.011 * (dx / 0.025) ** 2
+                        + rng.uniform(-0.0004, 0.0004)
+                    )
                 )
-                base_y = 0.664 if lower else 0.683
-                length = (0.022 if lower else 0.024) if fang else 0.012
+                base_y = (0.664 if lower else 0.683) if fang else (0.667 if lower else 0.68)
+                length = (
+                    (0.022 if lower else 0.024)
+                    if fang
+                    else ((0.0087, 0.0085, 0.0095)[k] + rng.uniform(-0.00065, 0.00065))
+                )
+                width = 0.0057 if fang else (0.00266, 0.00279, 0.003)[k] * rng.uniform(0.94, 1.05)
                 a, t = np.meshgrid(np.arange(8) * tau / 8, [0, 0.27, 0.56, 0.81, 0.95, 1])
-                radius = (0.0057 if fang else 0.00345) * (1 - t ** (1.4 if fang else 4)) ** 0.57
+                radius = width * (1 - t ** (1.4 if fang else 4)) ** 0.57
+                rake = -s * 0.0019 if fang else rng.uniform(-0.00066, 0.00066)
                 p = np.stack(
                     [
-                        cx + radius * np.cos(a) - s * 0.0019 * t,
+                        cx + radius * np.cos(a) + rake * t,
                         base_y + length * t * (1 if lower else -1),
-                        cz + radius * np.sin(a) - (0.003 if fang else 0.0006) * t**2,
+                        cz + radius * np.sin(a) - (0.003 if fang else 0.00065) * t * t,
                     ],
-                    2,
+                    axis=2,
                 )
-                teeth.append(piece(rig, tooth, p, grid(p, lower, True), 32 if lower else 25))
+                tint = np.ones_like(p)
+                if not fang:
+                    tint = (
+                        np.array([0.98, 0.95, 0.87])
+                        * (0.88 + 0.12 * t[:, :, None])
+                        * rng.uniform(0.88, 1.0)
+                    )
+                teeth.append(piece(rig, tooth, p, grid(p, lower, True), 32 if lower else 25, tint))
     rig.mesh("Teeth", [merge(teeth)])

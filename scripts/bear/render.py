@@ -76,7 +76,7 @@ def pose(blink, opening):
     bpy.context.view_layer.update()
 
 
-if which == "face":
+if which in ("face", "eye"):
     for ad in bpy.data.objects:
         ad.animation_data_clear()
     for name, blink, opening in [
@@ -86,12 +86,38 @@ if which == "face":
         ("jaw", 0, 25),
     ]:
         pose(blink, opening)
+        if name in ("closed", "jaw") or which == "eye":
+            if name != "jaw":
+                scene.cycles.samples = 10
+                render(
+                    name + "-tight",
+                    (0.075, -0.544, 0.818),
+                    (0.31, -1, 0.025),
+                    0.30,
+                    155,
+                    (800, 520),
+                )
+            else:
+                render("jaw-tight", (0.014, -0.61, 0.652), (0.12, -1, -0.46), 0.33, 75, (800, 520))
+            scene.cycles.samples = 5
+        if which == "eye":
+            continue
         target = (0.014, -0.53, 0.783)
         render(name + "-front", target, (0, -1, 0.005), 0.447)
         render(name + "-q", target, (0.73, -1, -0.08), 0.46)
         render(name + "-side", (0.015, -0.485, 0.782), (1, -0.035, 0), 0.47, 35)
 
-if which not in ("face", "detail"):
+if which == "blink":
+    arm.animation_data.action = bpy.data.actions["look"]
+    arm.animation_data.action_slot = arm.animation_data.action.slots[0]
+    for frame in (85, 90, 94, 97, 103, 111):
+        scene.frame_set(frame)
+        bpy.context.view_layer.update()
+        bone = arm.pose.bones["Head"]
+        focus = bone.matrix @ Vector((0.066, 0.083, 0.028))
+        render("blink-" + str(frame), focus, (0.17, -1, -0.08), 0.30, 99, (528, 330))
+
+if which not in ("face", "detail", "eye", "blink"):
     bpy.ops.mesh.primitive_plane_add(size=200, location=(0, 0, -0.001))
     mat = bpy.data.materials.new("Ground")
     mat.diffuse_color = (0.37, 0.447, 0.49, 1)

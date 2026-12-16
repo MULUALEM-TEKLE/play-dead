@@ -44,12 +44,10 @@ All clips use 30 fps. Loop clips include the first pose again at the end.
 
 ## Checks
 
-58,740 triangles, 44 bones, 10.37 MB. A fresh Blender import passed all 909 frame samples. No paw sank into the ground beyond rounding error. The largest measured change between consecutive planted sole positions was 0.053 mm. The walk check includes the forward speed above. The three loops close and the end of lean-in matches the start of ear-to-chest.
+59,640 triangles, 44 bones, 10.90 MB. A fresh Blender import passed all 909 frame samples. No paw sank into the ground beyond rounding error. The largest measured change between consecutive planted sole positions was 0.053 mm. The walk check includes the forward speed above. The three loops close and the end of lean-in matches the start of ear-to-chest.
 
 The side views in [Nature Track](https://www.nature-track.com/Mar-8-25_Black_or_Grizzly_Bear.html) and [The Spokesman-Review](https://www.spokesman.com/stories/2016/aug/30/grizzly-bears-ranging-montanas-big-hole-valley/) helped set the stride and the order of paw lifts. The timing is hand keyed. The photos stay outside the project.
 
-## Three things that still look false
+## Remaining visual limitation
 
-1. The closed lids look smoother and rounder than the skin around them.
-2. The front teeth are too even when the jaw opens wide.
-3. The hind knees splay out a little too far in the seated pose.
+The hind knees splay out a little too far in the seated pose.

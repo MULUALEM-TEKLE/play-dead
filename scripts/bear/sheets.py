@@ -58,7 +58,21 @@ def sheet(name, title, caption, rows, width, height):
 
 
 for name in sys.argv[3:]:
-    if name == "detail":
+    if name == "blink":
+        frames = [85, 90, 94, 97, 103, 111]
+        cells = [
+            (f"Frame {frame}   /   {frame/30:.2f} s", [source / f"blink-{frame}.png"])
+            for frame in frames
+        ]
+        sheet(
+            name,
+            "Play Dead   /   Slow blink",
+            "look   /   30 fps   /   30 cm from the eye",
+            [cells[i : i + 2] for i in range(0, len(cells), 2)],
+            528,
+            330,
+        )
+    elif name == "detail":
         events = [("sniff", 24), ("lean-in", 78), ("ear-to-chest", 95), ("offended", 98)]
         cells = [
             (f"{clip}   /   Frame {frame}", [source / f"{clip}_{frame}_player.png"])
@@ -92,6 +106,18 @@ for name in sys.argv[3:]:
             640,
             544,
         )
+        for stem, title, caption in [
+            ("closed", "Closed eye", "Upper and lower lids   /   30 cm with a long lens"),
+            ("jaw", "Incisors and gums", "Jaw at 25 degrees   /   View from below"),
+        ]:
+            sheet(
+                stem + "-tight",
+                "Play Dead   /   " + title,
+                "Fresh GLB import in Blender",
+                [[(caption, [source / (stem + "-tight.png")])]],
+                800,
+                520,
+            )
     else:
         cells = []
         for j in range(8):
