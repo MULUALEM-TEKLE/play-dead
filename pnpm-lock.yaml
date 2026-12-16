@@ -9,7 +9,7 @@ importers:
   .:
     dependencies:
       '@smartspectra/node-sdk':
-        specifier: latest
+        specifier: 3.5.0
         version: 3.5.0
       three:
         specifier: ^0.175.0
