@@ -1,0 +1,105 @@
+# Play Dead
+
+**A bear thinks you are dead. Keep it that way. You win by doing nothing.**
+
+Play Dead is a macOS desktop game built with Electron, Three.js, and the Presage SmartSpectra Node.js SDK (`@smartspectra/node-sdk`). You lie in the snow inside a small felt-and-paper puppet theatre and look up. A bear leans into your face and checks if you are alive.
+
+## What this first playable includes
+
+- **Signal layer:** One interface with two sources: the real SmartSpectra SDK and a keyboard simulated source. The game logic does not change between sources. The screen always shows `SIMULATED` when the simulated source runs. Weak readings pause the judging.
+- **Consent screen and start check:** Camera is off by default. Before the round starts, the app checks light, distance, stillness, and your own calm pulse and breath baseline.
+- **The Bear round:** Full round from approach to result card, with instant retry (`R` or `Enter`).
+  - Breath holds last at most **8 seconds**, with clear pauses to breathe between holds.
+  - Pulse readings average the last **12 seconds**. During the chest listen, you may breathe softly, and the game compares your pulse only to your own calm baseline. Slower pulse makes the bear lose interest faster.
+  - Fail is funny, not frightening: the bear sits down in the snow, crosses its arms, and stares at you.
+
+## Requirements
+
+- macOS on Apple Silicon (`arm64`)
+- Node.js 20 or newer (tested with Node.js 22)
+- `pnpm` (do not use `npm`)
+- Optional for Live Camera mode: a Presage SmartSpectra API key stored in the macOS Keychain as `presage-api-key`
+
+Without the Keychain key, the app starts in Simulated mode.
+
+## Install and start
+
+Run these commands from a fresh clone:
+
+```sh
+pnpm install
+pnpm start
+```
+
+To start the app muted (no speaker output):
+
+```sh
+pnpm run start:muted
+```
+
+To run the unit tests for the round logic and signal layer:
+
+```sh
+pnpm test
+```
+
+## Set up the Presage API key for Live Camera mode
+
+The app reads the API key only once at start in the Electron main process. It never prints the key, writes it to a file, commits it, or sends it to the window.
+
+1. Get your API key from the Presage Developer Portal (`https://physiology.presagetech.com/`).
+2. Store the key in your macOS Keychain under the name `presage-api-key`. Run this command and paste your key at the hidden prompt:
+
+```sh
+security add-generic-password -U -a "$USER" -s "presage-api-key" -w
+```
+
+3. Start Play Dead:
+
+```sh
+pnpm start
+```
+
+4. On the consent screen, confirm that the status line says the key was found in macOS Keychain.
+5. Sit in even front light so your face and upper chest are visible to the camera.
+6. Click **Consent & Start with Camera**. Allow macOS camera permission if prompted.
+7. Wait for Light, Distance, Stillness, and Your Calm Baseline to turn green (the first pulse baseline needs about 12 seconds).
+8. Press `Enter` or click **Lie Down in the Snow**.
+9. Press `Esc` or click **Stop Camera** at any time to stop the camera immediately.
+
+## Play in Simulated mode (no camera)
+
+Click **Play Simulated (No Camera)** on the consent screen. The screen always shows a yellow `SIMULATED` badge.
+
+| Key | Action |
+| --- | --- |
+| Hold `Space` or `H` | Hold breath (release to exhale steam) |
+| `B` | Blink |
+| `S` | Smile |
+| `T` | Talk |
+| `Up Arrow` / `Down Arrow` | Raise or lower target pulse |
+| `Q` | Toggle weak signal (pauses judging) |
+| `M` | Toggle motion warning during start check |
+| `R` | Instant retry |
+| `Esc` | Stop session and return to consent screen |
+
+## Privacy, consent, and data handling
+
+- **Camera off by default:** The camera never opens at app start. The camera indicator light turns on only after you click **Consent & Start with Camera**.
+- **One press to stop:** Press `Esc`, click **Stop Camera**, or close the window to stop and release the camera at once.
+- **No camera image on screen:** The game shows only the snowy puppet theatre. Nothing is saved. Nothing is shared.
+- **SDK telemetry is off:** Play Dead passes `enableTelemetry: false` to `@smartspectra/node-sdk`. The SDK starts no telemetry session and sends no diagnostic or readiness reports.
+- **What the SDK still sends:** When a live camera session starts, SmartSpectra contacts Presage servers over TLS to validate the API key and subscription. All vital-sign computation runs on your Mac. No raw video and no measured vitals leave your Mac.
+- **Not a medical device:** Play Dead is for entertainment and general wellness only. It makes no medical claims. Do not play if holding your breath is not safe for you. Stop whenever you want.
+
+## Repository layout
+
+- `src/signal/` — Unified `SignalFrame` contract, SmartSpectra protobuf mapper, and keyboard simulated source
+- `src/game/` — Pure Bear round and start-check state machine (`bear-round.mjs`)
+- `src/main/` — Electron main process, macOS Keychain reader, SmartSpectra SDK bridge, and preload bridge
+- `src/scene/` — Procedural felt/paper textures, articulated bear puppet, and snowy puppet theatre stage
+- `src/audio/` — Procedural Web Audio sound engine (can be muted)
+- `src/renderer/` — Electron window HTML, CSS, and main loop
+- `test/` — Automated unit tests (`node:test`)
+- `ASSETS.md` — Full list of own procedural assets and dependencies
+- `HANDOFF.md` — Current project state
