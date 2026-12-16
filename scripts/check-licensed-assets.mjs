@@ -1,0 +1,182 @@
+#!/usr/bin/env node
+/**
+ * Guard script for licensed animal assets and keys.
+ *
+ * Refuses:
+ *   - .glb, .fbx, .blend (anywhere in working tree, index, or commits)
+ *   - a1.bin, index.bin (tracked, staged, or in commits)
+ *   - *.key (tracked, staged, or in commits)
+ *   - anything under assets/licensed/ (tracked, staged, or in commits)
+ *
+ * Used both as a git pre-push hook (.githooks/pre-push) and inside `pnpm test`.
+ */
+
+import { execFileSync } from 'node:child_process';
+import fs from 'node:fs';
+import path from 'node:path';
+
+const ZERO_SHA = '0000000000000000000000000000000000000000';
+
+const RAW_MODEL_EXT_RE = /\.(glb|fbx|blend)$/i;
+const KEY_EXT_RE = /\.key$/i;
+const PACKED_FILE_RE = /(?:^|\/)(?:a\d+\.bin|index\.bin)$/i;
+const LICENSED_DIR_RE = /(?:^|\/)assets\/licensed(?:\/|$)/i;
+
+export function classifyForbiddenPath(relPath) {
+  const normalized = String(relPath).replace(/\\/g, '/').replace(/^\.\//, '');
+  if (!normalized) return null;
+  if (RAW_MODEL_EXT_RE.test(normalized)) return 'raw 3D model (.glb/.fbx/.blend)';
+  if (KEY_EXT_RE.test(normalized)) return 'key file (*.key)';
+  if (PACKED_FILE_RE.test(normalized)) return 'packed animal file (a*.bin/index.bin)';
+  if (LICENSED_DIR_RE.test(normalized)) return 'file under assets/licensed/';
+  return null;
+}
+
+function runGit(cwd, args) {
+  return execFileSync('git', args, {
+    cwd,
+    encoding: 'utf8',
+    maxBuffer: 32 * 1024 * 1024,
+  });
+}
+
+function parseNullList(output) {
+  if (!output) return [];
+  return output.split('\0').filter(Boolean);
+}
+
+function walkForRawModels(rootDir, rel = '', out = []) {
+  const dir = rel ? path.join(rootDir, rel) : rootDir;
+  let entries;
+  try {
+    entries = fs.readdirSync(dir, { withFileTypes: true });
+  } catch {
+    return out;
+  }
+  for (const entry of entries) {
+    if (entry.name === '.git' || entry.name === 'node_modules') continue;
+    const childRel = rel ? `${rel}/${entry.name}` : entry.name;
+    if (entry.isDirectory()) {
+      walkForRawModels(rootDir, childRel, out);
+    } else if (RAW_MODEL_EXT_RE.test(entry.name)) {
+      out.push(childRel);
+    }
+  }
+  return out;
+}
+
+/**
+ * Inspect working tree, git index, and commits for forbidden licensed assets.
+ * @param {object} [options]
+ * @param {string} [options.cwd]
+ * @param {string} [options.prePushStdin] - Lines passed by git pre-push hook
+ * @returns {{ ok: boolean, violations: Array<{ where: string, path: string, reason: string }> }}
+ */
+export function checkLicensedAssets({ cwd = process.cwd(), prePushStdin = '' } = {}) {
+  const violations = [];
+  const seen = new Set();
+
+  const record = (where, relPath, reason) => {
+    const key = `${where}::${relPath}`;
+    if (seen.has(key)) return;
+    seen.add(key);
+    violations.push({ where, path: relPath, reason });
+  };
+
+  // 1. Tracked + staged files in git index (catches force-added ignored files too).
+  for (const p of parseNullList(runGit(cwd, ['ls-files', '-z']))) {
+    const reason = classifyForbiddenPath(p);
+    if (reason) record('git-index', p, reason);
+  }
+
+  // 2. Untracked non-ignored files in the working tree.
+  for (const p of parseNullList(runGit(cwd, ['ls-files', '--others', '--exclude-standard', '-z']))) {
+    const reason = classifyForbiddenPath(p);
+    if (reason) record('working-tree', p, reason);
+  }
+
+  // 3. Raw model extensions (.glb, .fbx, .blend) anywhere in working tree (even if gitignored).
+  for (const p of walkForRawModels(cwd)) {
+    record('working-tree', p, 'raw 3D model (.glb/.fbx/.blend)');
+  }
+
+  // 4. Commits being pushed (pre-push hook) OR full HEAD commit history (standalone / pnpm test).
+  const refLines = String(prePushStdin)
+    .split(/\r?\n/)
+    .map((line) => line.trim())
+    .filter(Boolean);
+
+  if (refLines.length > 0) {
+    for (const line of refLines) {
+      const parts = line.split(/\s+/);
+      if (parts.length < 4) continue;
+      const [, localSha, , remoteSha] = parts;
+      if (!localSha || localSha === ZERO_SHA) continue;
+
+      // Check full tree of the pushed tip.
+      for (const p of parseNullList(runGit(cwd, ['ls-tree', '-r', '--name-only', '-z', localSha]))) {
+        const reason = classifyForbiddenPath(p);
+        if (reason) record(`push-tree:${localSha.slice(0, 8)}`, p, reason);
+      }
+
+      // Check every commit being pushed (including files added and later deleted).
+      const revArgs =
+        remoteSha && remoteSha !== ZERO_SHA
+          ? ['log', '--name-only', '--pretty=format:', '-z', `${remoteSha}..${localSha}`]
+          : ['log', '--name-only', '--pretty=format:', '-z', localSha];
+      for (const p of parseNullList(runGit(cwd, revArgs))) {
+        const reason = classifyForbiddenPath(p);
+        if (reason) record(`push-commits:${localSha.slice(0, 8)}`, p, reason);
+      }
+    }
+  } else {
+    // Check HEAD commit history if the repo has at least one commit.
+    let hasHead = false;
+    try {
+      runGit(cwd, ['rev-parse', '--verify', 'HEAD']);
+      hasHead = true;
+    } catch {
+      hasHead = false;
+    }
+    if (hasHead) {
+      for (const p of parseNullList(runGit(cwd, ['ls-tree', '-r', '--name-only', '-z', 'HEAD']))) {
+        const reason = classifyForbiddenPath(p);
+        if (reason) record('head-tree', p, reason);
+      }
+      for (const p of parseNullList(runGit(cwd, ['log', '--name-only', '--pretty=format:', '-z', 'HEAD']))) {
+        const reason = classifyForbiddenPath(p);
+        if (reason) record('commit-history', p, reason);
+      }
+    }
+  }
+
+  return { ok: violations.length === 0, violations };
+}
+
+async function readStdinIfHook(isPrePush) {
+  if (!isPrePush || process.stdin.isTTY) return '';
+  const chunks = [];
+  for await (const chunk of process.stdin) {
+    chunks.push(chunk);
+  }
+  return Buffer.concat(chunks).toString('utf8');
+}
+
+const isMain =
+  process.argv[1] && path.resolve(process.argv[1]) === path.resolve(new URL(import.meta.url).pathname);
+
+if (isMain) {
+  const isPrePush = process.argv.includes('--pre-push');
+  const prePushStdin = await readStdinIfHook(isPrePush);
+  const result = checkLicensedAssets({ cwd: process.cwd(), prePushStdin });
+  if (!result.ok) {
+    console.error('[asset-guard] Refused: forbidden licensed model or key files detected:');
+    for (const v of result.violations) {
+      console.error(`  - [${v.where}] ${v.path} (${v.reason})`);
+    }
+    process.exit(1);
+  }
+  if (!process.argv.includes('--quiet')) {
+    console.log('[asset-guard] OK: no forbidden model, packed, or key files found.');
+  }
+}

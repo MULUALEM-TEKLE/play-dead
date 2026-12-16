@@ -11,12 +11,17 @@ import { BearRoundEngine, ROUND_PHASES, TUNE_WARMUP_STEPS } from '../game/bear-r
 import { SimulatedSignalSource } from '../signal/simulated-source.mjs';
 import { createEmptySignalFrame } from '../signal/signal-types.mjs';
 import { TheatreStage } from '../scene/theatre-stage.mjs';
+import { BearCloseScene } from '../scene/bear-close-scene.mjs';
 import { SoundEngine } from '../audio/sound-engine.mjs';
+
+/* global __ANIMAL_KEY__ */
+const BUILD_ANIMAL_KEY = typeof __ANIMAL_KEY__ === 'string' ? __ANIMAL_KEY__ : '';
 
 const $ = (id) => document.getElementById(id);
 
 const els = {
   canvas: $('stage-canvas'),
+  bearFallbackBanner: $('bear-fallback-banner'),
   vignette: $('heartbeat-vignette'),
   topHud: $('top-hud'),
   bottomHud: $('bottom-hud'),
@@ -115,7 +120,11 @@ const els = {
 };
 
 const api = window.playDeadApi || null;
-const stage = new TheatreStage(els.canvas);
+let stage = null;
+let bearCloseScene = null;
+let bearCloseStepped = false;
+let activeBearKind = 'felt';
+let fallbackLine = '';
 const engine = new BearRoundEngine();
 const simSource = new SimulatedSignalSource();
 const sound = new SoundEngine({ muted: false });
@@ -130,6 +139,9 @@ let bootConfig = {
   forceSimulated: false,
   muted: false,
   tuneMode: false,
+  sceneMode: 'theatre',
+  hasPackedAnimals: false,
+  captureSize: null,
 };
 
 // Tune logging state (strictly inactive when bootConfig.tuneMode === false)
@@ -144,7 +156,16 @@ const perfStats = {
   frameDeltasMs: [],
   avgFps: 0,
   p99FrameMs: 0,
+  worstFrameMs: 0,
 };
+
+function resetPerfStats() {
+  perfStats.frameCount = 0;
+  perfStats.frameDeltasMs.length = 0;
+  perfStats.avgFps = 0;
+  perfStats.p99FrameMs = 0;
+  perfStats.worstFrameMs = 0;
+}
 
 function recordFrameTiming(dtMs) {
   if (dtMs <= 0 || dtMs > 500) return;
@@ -153,7 +174,10 @@ function recordFrameTiming(dtMs) {
   if (perfStats.frameDeltasMs.length > 300) {
     perfStats.frameDeltasMs.shift();
   }
-  if (perfStats.frameCount % 15 === 0 && perfStats.frameDeltasMs.length > 10) {
+  if (dtMs > perfStats.worstFrameMs) {
+    perfStats.worstFrameMs = Math.round(dtMs * 100) / 100;
+  }
+  if (perfStats.frameCount % 10 === 0 && perfStats.frameDeltasMs.length > 5) {
     const arr = perfStats.frameDeltasMs;
     const sum = arr.reduce((a, b) => a + b, 0);
     const meanMs = sum / arr.length;
@@ -644,7 +668,7 @@ function syncScreens(snap) {
 
   // Heartbeat vignette pulse during CHEST_LISTEN
   const isChest = phase === ROUND_PHASES.CHEST_LISTEN && !snap.pausedWeakSignal;
-  els.vignette.style.opacity = isChest ? String(stage.heartbeatGlow * 0.75) : '0';
+  els.vignette.style.opacity = isChest && stage ? String(stage.heartbeatGlow * 0.75) : '0';
 }
 
 // Wire buttons
@@ -678,6 +702,14 @@ els.btnMute.addEventListener('click', () => {
 
 // Keyboard controls (global shortcuts + simulated signal inputs)
 window.addEventListener('keydown', (event) => {
+  if (bearCloseScene) {
+    if (event.code === 'Digit1') bearCloseScene.pose({ preset: 'front', clipTime: 0.45, seedSteam: true });
+    else if (event.code === 'Digit2') bearCloseScene.pose({ preset: 'three-quarter', clipTime: 1.05, seedSteam: true });
+    else if (event.code === 'Digit3') bearCloseScene.pose({ preset: 'muzzle-15cm', clipTime: 0.52, seedSteam: true });
+    else if (event.code === 'Digit4') bearCloseScene.pose({ preset: 'clip', resetClock: true });
+    else if (event.code === 'KeyF') bearCloseScene.pose({ furEnabled: !bearCloseScene.poseState.furEnabled });
+    return;
+  }
   if (event.code === 'Escape') {
     if (engine.phase !== ROUND_PHASES.CONSENT) {
       stopCameraAndReturnToConsent();
@@ -746,7 +778,15 @@ window.addEventListener('keyup', (event) => {
 });
 
 window.addEventListener('resize', () => {
-  stage.resize(window.innerWidth, window.innerHeight);
+  if (bearCloseScene) {
+    if (!bootConfig.captureSize) {
+      bearCloseScene.resize(window.innerWidth, window.innerHeight);
+    }
+    return;
+  }
+  if (stage) {
+    stage.resize(window.innerWidth, window.innerHeight);
+  }
 });
 
 // Subscribe to main-process SmartSpectra IPC events
@@ -808,8 +848,50 @@ window.__playDeadDebug = {
     tuneFilePath,
     avgFps: perfStats.avgFps,
     p99FrameMs: perfStats.p99FrameMs,
+    worstFrameMs: perfStats.worstFrameMs,
     frameCount: perfStats.frameCount,
+    sceneMode: bootConfig.sceneMode,
+    activeBearKind,
+    fallbackLine,
+    bearClose: bearCloseScene ? bearCloseScene.getDebugInfo() : null,
   }),
+};
+
+window.__bearCloseControl = {
+  isLoaded: () => Boolean(bearCloseScene && bearCloseScene.loaded),
+  pose: (opts) => {
+    if (!bearCloseScene) return null;
+    bearCloseScene.pose(opts);
+    return bearCloseScene.getDebugInfo();
+  },
+  setSteppedMode: (flag) => {
+    bearCloseStepped = Boolean(flag);
+  },
+  stepFixed: (dtSec) => {
+    if (!bearCloseScene) return null;
+    bearCloseScene.stepFixed(dtSec);
+    return bearCloseScene.getDebugInfo();
+  },
+  resetPerf: () => {
+    resetPerfStats();
+  },
+  getPerf: () => {
+    const arr = perfStats.frameDeltasMs;
+    const sum = arr.reduce((a, b) => a + b, 0);
+    const meanMs = arr.length ? sum / arr.length : 0;
+    const sorted = [...arr].sort((a, b) => a - b);
+    const p99 = sorted.length ? sorted[Math.min(sorted.length - 1, Math.floor(sorted.length * 0.99))] : 0;
+    return {
+      frameCount: perfStats.frameCount,
+      sampleCount: arr.length,
+      avgFps: meanMs > 0 ? Math.round((1000 / meanMs) * 10) / 10 : 0,
+      meanFrameMs: Math.round(meanMs * 100) / 100,
+      p99FrameMs: Math.round(p99 * 100) / 100,
+      worstFrameMs: perfStats.worstFrameMs,
+    };
+  },
+  getInfo: () => (bearCloseScene ? bearCloseScene.getDebugInfo() : null),
+  benchmark1080p: (frames = 120) => (bearCloseScene ? bearCloseScene.benchmarkOffscreen1080p(frames) : null),
 };
 
 // Main 60 fps loop
@@ -817,6 +899,17 @@ let lastNow = performance.now();
 function tick(now) {
   const dtMs = now - lastNow;
   lastNow = now;
+
+  if (bearCloseScene) {
+    if (!bearCloseStepped) {
+      recordFrameTiming(dtMs);
+      const dtSec = Math.min(Math.max(dtMs / 1000, 0.001), 0.1);
+      bearCloseScene.update(dtSec);
+    }
+    requestAnimationFrame(tick);
+    return;
+  }
+
   recordFrameTiming(dtMs);
 
   const dtSec = Math.min(Math.max(dtMs / 1000, 0.001), 0.1);
@@ -832,6 +925,15 @@ function tick(now) {
   requestAnimationFrame(tick);
 }
 
+function showFallbackLine(line) {
+  fallbackLine = line;
+  console.log(`[bear] ${line}`);
+  if (els.bearFallbackBanner) {
+    els.bearFallbackBanner.textContent = line;
+    els.bearFallbackBanner.classList.remove('hidden');
+  }
+}
+
 async function boot() {
   if (api) {
     bootConfig = await api.getBootConfig();
@@ -840,6 +942,46 @@ async function boot() {
     sound.setMuted(true);
   }
   updateMuteUi();
+
+  // Handle `--scene bear-close` (realistic black bear close-up behind one interface)
+  if (bootConfig.sceneMode === 'bear-close') {
+    const candidate = new BearCloseScene(els.canvas);
+    const cap = bootConfig.captureSize;
+    const loadRes = await candidate.load({
+      base: './animals',
+      key: BUILD_ANIMAL_KEY,
+      width: cap?.width || window.innerWidth,
+      height: cap?.height || window.innerHeight,
+      pixelRatio: cap ? 1 : Math.min(window.devicePixelRatio || 1, 2),
+    });
+
+    if (loadRes.ok) {
+      bearCloseScene = candidate;
+      activeBearKind = 'realistic-close';
+      els.screenConsent.classList.add('hidden');
+      els.screenStartCheck.classList.add('hidden');
+      els.screenTuneWarmup.classList.add('hidden');
+      els.screenResult.classList.add('hidden');
+      els.topHud.classList.add('hidden');
+      els.bottomHud.classList.add('hidden');
+      els.bearFallbackBanner?.classList.add('hidden');
+      lastNow = performance.now();
+      requestAnimationFrame(tick);
+      return;
+    }
+
+    candidate.dispose();
+    showFallbackLine(`Using felt bear: ${loadRes.reason}`);
+  } else if (!BUILD_ANIMAL_KEY || !bootConfig.hasPackedAnimals) {
+    const why = !BUILD_ANIMAL_KEY
+      ? 'animal model key is missing.'
+      : 'packed animal files are missing.';
+    showFallbackLine(`Using felt bear: ${why}`);
+  }
+
+  // Present felt bear theatre stage (default mode or clean fallback)
+  activeBearKind = 'felt';
+  stage = new TheatreStage(els.canvas);
 
   els.tuneConsentNotice.classList.toggle('hidden', !bootConfig.tuneMode);
 
@@ -854,6 +996,7 @@ async function boot() {
   }
 
   syncScreens(engine.getSnapshot(latestSdkFrame));
+  lastNow = performance.now();
   requestAnimationFrame(tick);
 }
 

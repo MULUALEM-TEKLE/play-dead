@@ -3,3 +3,13 @@ _/
 dist/
 .env*
 .DS_Store
+
+# Licensed animal assets and keys (never commit or push)
+assets/licensed/
+*.key
+a1.bin
+index.bin
+*.glb
+*.fbx
+*.blend
+

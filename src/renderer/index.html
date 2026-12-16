@@ -5,13 +5,16 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <meta
     http-equiv="Content-Security-Policy"
-    content="default-src 'self'; img-src 'self' data:; style-src 'self'; script-src 'self';"
+    content="default-src 'self'; connect-src 'self' blob:; img-src 'self' data: blob:; style-src 'self'; script-src 'self' 'wasm-unsafe-eval';"
   />
   <title>Play Dead</title>
   <link rel="stylesheet" href="styles.css" />
 </head>
 <body>
-  <canvas id="stage-canvas" aria-label="Play Dead snowy puppet theatre scene"></canvas>
+  <canvas id="stage-canvas" aria-label="Play Dead snowy forest scene"></canvas>
+
+  <!-- One-line notice shown when starting with the felt bear fallback -->
+  <div id="bear-fallback-banner" class="bear-fallback-banner hidden" role="status" aria-live="polite"></div>
 
   <!-- Subtle heartbeat vignette glow during chest listen -->
   <div id="heartbeat-vignette" class="heartbeat-vignette" aria-hidden="true"></div>

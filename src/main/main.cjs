@@ -5,22 +5,184 @@
  *
  * - Reads `presage-api-key` from macOS Keychain ONCE at startup (never prints,
  *   writes, commits, or sends it to the renderer).
+ * - Serves the app folder and packed animal files through Electron's
+ *   `protocol.handle` (`playdead://app/...`) so renderer `fetch` never relies
+ *   on `file://` and never serves raw `.glb`/`.fbx`/`.blend`/`.key` files.
  * - Starts with the camera OFF by default.
  * - Turns SmartSpectra SDK telemetry OFF (`enableTelemetry: false`).
- * - Supports `--mute-audio` and `--force-simulated` CLI switches.
+ * - Supports `--mute-audio`, `--force-simulated`, `--tune`, and `--scene <name>`.
  */
 
+const fs = require('fs');
+const os = require('os');
 const path = require('path');
-const { app, BrowserWindow, ipcMain, systemPreferences } = require('electron');
+const { app, BrowserWindow, ipcMain, protocol, systemPreferences } = require('electron');
 const { readPresageApiKeyFromKeychain } = require('./keychain.cjs');
 const { MainSdkBridge } = require('./sdk-bridge.cjs');
 const { TuneLogger } = require('./tune-logger.cjs');
+
+const APP_ROOT = path.resolve(__dirname, '..', '..');
 
 const argv = process.argv.slice(1);
 const MUTE_AUDIO = argv.includes('--mute-audio') || process.env.PLAY_DEAD_MUTE === '1';
 const TUNE_MODE = argv.includes('--tune') || process.env.PLAY_DEAD_TUNE === '1';
 const FORCE_SIMULATED =
   argv.includes('--force-simulated') || process.env.PLAY_DEAD_NO_KEYCHAIN === '1';
+
+function readArgValue(flagName, envName) {
+  const prefix = `${flagName}=`;
+  for (let i = 0; i < argv.length; i += 1) {
+    if (argv[i] === flagName && i + 1 < argv.length) {
+      return argv[i + 1];
+    }
+    if (argv[i].startsWith(prefix)) {
+      return argv[i].slice(prefix.length);
+    }
+  }
+  return process.env[envName] || null;
+}
+
+const SCENE_MODE = readArgValue('--scene', 'PLAY_DEAD_SCENE') || 'theatre';
+const CAPTURE_WIDTH = Number(readArgValue('--width', 'PLAY_DEAD_WIDTH')) || 0;
+const CAPTURE_HEIGHT = Number(readArgValue('--height', 'PLAY_DEAD_HEIGHT')) || 0;
+const HEADLESS_HIDDEN = argv.includes('--hidden') || process.env.PLAY_DEAD_HIDDEN === '1';
+
+// Register secure standard scheme before app.whenReady() so fetch() and
+// SubtleCrypto (AES-GCM decrypt in load-animal.js) work without file://.
+protocol.registerSchemesAsPrivileged([
+  {
+    scheme: 'playdead',
+    privileges: {
+      standard: true,
+      secure: true,
+      supportFetchAPI: true,
+      corsEnabled: true,
+    },
+  },
+]);
+
+function resolvePackedAnimalsDir() {
+  if (process.env.PLAY_DEAD_ANIMALS_DIR !== undefined) {
+    const explicit = process.env.PLAY_DEAD_ANIMALS_DIR.trim();
+    if (!explicit) return null;
+    return fs.existsSync(path.join(explicit, 'index.bin')) ? path.resolve(explicit) : null;
+  }
+  const candidates = [
+    path.join(APP_ROOT, 'assets', 'licensed', 'animals'),
+    path.join(os.homedir(), 'play-dead-animals'),
+  ];
+  for (const dir of candidates) {
+    if (fs.existsSync(path.join(dir, 'index.bin'))) {
+      return dir;
+    }
+  }
+  return null;
+}
+
+const PACKED_ANIMALS_DIR = resolvePackedAnimalsDir();
+
+const MIME_BY_EXT = {
+  '.html': 'text/html; charset=utf-8',
+  '.js': 'text/javascript; charset=utf-8',
+  '.mjs': 'text/javascript; charset=utf-8',
+  '.cjs': 'text/javascript; charset=utf-8',
+  '.css': 'text/css; charset=utf-8',
+  '.json': 'application/json; charset=utf-8',
+  '.map': 'application/json; charset=utf-8',
+  '.svg': 'image/svg+xml',
+  '.png': 'image/png',
+  '.jpg': 'image/jpeg',
+  '.webp': 'image/webp',
+  '.wasm': 'application/wasm',
+  '.bin': 'application/octet-stream',
+};
+
+const FORBIDDEN_SERVE_EXT_RE = /\.(glb|gltf|fbx|blend|key)$/i;
+const ALLOWED_PACKED_FILE_RE = /^(?:index\.bin|a\d+\.bin)$/i;
+
+function registerAppProtocol() {
+  protocol.handle('playdead', async (request) => {
+    let url;
+    try {
+      url = new URL(request.url);
+    } catch {
+      return new Response('Bad request', { status: 400 });
+    }
+    if (url.hostname !== 'app') {
+      return new Response('Forbidden host', { status: 403 });
+    }
+
+    let pathname;
+    try {
+      pathname = decodeURIComponent(url.pathname);
+    } catch {
+      return new Response('Bad path', { status: 400 });
+    }
+
+    if (FORBIDDEN_SERVE_EXT_RE.test(pathname)) {
+      return new Response('Forbidden asset type', { status: 403 });
+    }
+
+    // Serve encrypted packed animal files from the resolved outside-git folder.
+    const animalMatch = pathname.match(/^\/(?:src\/renderer\/)?animals\/([^/]+)$/);
+    if (animalMatch) {
+      const filename = animalMatch[1];
+      if (!ALLOWED_PACKED_FILE_RE.test(filename) || !PACKED_ANIMALS_DIR) {
+        return new Response('Not found', { status: 404 });
+      }
+      const target = path.resolve(PACKED_ANIMALS_DIR, filename);
+      if (!target.startsWith(PACKED_ANIMALS_DIR + path.sep)) {
+        return new Response('Forbidden', { status: 403 });
+      }
+      try {
+        const data = await fs.promises.readFile(target);
+        return new Response(data, {
+          status: 200,
+          headers: {
+            'content-type': 'application/octet-stream',
+            'cache-control': 'no-store',
+          },
+        });
+      } catch {
+        return new Response('Not found', { status: 404 });
+      }
+    }
+
+    // Map regular app assets under APP_ROOT.
+    const relPath = pathname === '/' ? 'src/renderer/index.html' : pathname.replace(/^\/+/, '');
+    const normalized = path.normalize(relPath);
+    if (
+      normalized.startsWith('..') ||
+      normalized.startsWith('.git') ||
+      normalized.startsWith(`assets${path.sep}licensed`)
+    ) {
+      return new Response('Forbidden', { status: 403 });
+    }
+
+    const fullPath = path.resolve(APP_ROOT, normalized);
+    if (!fullPath.startsWith(APP_ROOT + path.sep)) {
+      return new Response('Forbidden', { status: 403 });
+    }
+
+    try {
+      const stat = await fs.promises.stat(fullPath);
+      if (!stat.isFile()) {
+        return new Response('Not found', { status: 404 });
+      }
+      const data = await fs.promises.readFile(fullPath);
+      const ext = path.extname(fullPath).toLowerCase();
+      return new Response(data, {
+        status: 200,
+        headers: {
+          'content-type': MIME_BY_EXT[ext] || 'application/octet-stream',
+          'cache-control': 'no-store',
+        },
+      });
+    } catch {
+      return new Response('Not found', { status: 404 });
+    }
+  });
+}
 
 // Read the key once at startup in the main process only.
 const initialApiKey = FORCE_SIMULATED ? null : readPresageApiKeyFromKeychain();
@@ -30,11 +192,15 @@ const tuneLogger = new TuneLogger({ enabled: TUNE_MODE });
 let mainWindow = null;
 
 function createWindow() {
+  const exactCapture = CAPTURE_WIDTH > 0 && CAPTURE_HEIGHT > 0;
   const win = new BrowserWindow({
-    width: 1280,
-    height: 800,
-    minWidth: 960,
-    minHeight: 640,
+    width: exactCapture ? CAPTURE_WIDTH : 1280,
+    height: exactCapture ? CAPTURE_HEIGHT : 800,
+    minWidth: exactCapture ? CAPTURE_WIDTH : 960,
+    minHeight: exactCapture ? CAPTURE_HEIGHT : 640,
+    useContentSize: true,
+    frame: !exactCapture,
+    enableLargerThanScreen: exactCapture,
     title: 'Play Dead',
     backgroundColor: '#0e1923',
     show: false,
@@ -47,6 +213,10 @@ function createWindow() {
     },
   });
 
+  if (exactCapture) {
+    win.setContentSize(CAPTURE_WIDTH, CAPTURE_HEIGHT);
+  }
+
   if (MUTE_AUDIO) {
     win.webContents.setAudioMuted(true);
   }
@@ -56,7 +226,9 @@ function createWindow() {
   win.webContents.on('will-navigate', (event) => event.preventDefault());
 
   win.once('ready-to-show', () => {
-    win.show();
+    if (!HEADLESS_HIDDEN) {
+      win.show();
+    }
   });
 
   win.on('closed', () => {
@@ -65,13 +237,19 @@ function createWindow() {
     sdkBridge.stopCameraSession().catch(() => {});
   });
 
-  win.loadFile(path.join(__dirname, '..', 'renderer', 'index.html'));
+  win.loadURL('playdead://app/src/renderer/index.html');
   mainWindow = win;
 
   if (process.env.PLAY_DEAD_VERIFY === '1') {
     const runVerifyDriver = require('../../scripts/verify-driver.cjs');
     runVerifyDriver(win, app, { muteAudio: MUTE_AUDIO, tuneMode: TUNE_MODE }).catch((err) => {
       console.error('[verify] failed:', err);
+      app.exit(1);
+    });
+  } else if (process.env.PLAY_DEAD_BEAR_CAPTURE === '1') {
+    const runBearCapture = require('../../scripts/capture-bear-close.cjs');
+    runBearCapture(win, app, { muteAudio: MUTE_AUDIO }).catch((err) => {
+      console.error('[bear-capture] failed:', err);
       app.exit(1);
     });
   }
@@ -87,6 +265,12 @@ ipcMain.handle('playdead:getBootConfig', () => {
     forceSimulated: FORCE_SIMULATED,
     muted: MUTE_AUDIO,
     tuneMode: TUNE_MODE,
+    sceneMode: SCENE_MODE,
+    hasPackedAnimals: Boolean(PACKED_ANIMALS_DIR),
+    captureSize:
+      CAPTURE_WIDTH > 0 && CAPTURE_HEIGHT > 0
+        ? { width: CAPTURE_WIDTH, height: CAPTURE_HEIGHT }
+        : null,
   };
 });
 
@@ -150,6 +334,7 @@ ipcMain.handle('playdead:stopLiveCamera', async () => {
 });
 
 app.whenReady().then(() => {
+  registerAppProtocol();
   createWindow();
 
   app.on('activate', () => {
