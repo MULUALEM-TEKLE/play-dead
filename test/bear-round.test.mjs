@@ -277,3 +277,89 @@ test('formatDeadDuration uses seconds under 60 s and minutes only from 60 s', ()
   assert.equal(formatDeadDuration(60), '1 min 0 s');
   assert.equal(formatDeadDuration(102), '1 min 42 s');
 });
+
+test('truthful start check waits for real pulse, never invents one, and offers breath-only after 45 s', () => {
+  const engine = new BearRoundEngine();
+  engine.beginStartCheck();
+
+  const noPulseSignal = makeSignal({
+    pulse: { bpm: null, rawValue: null, rawConfidence: 0, rawStable: false, traceValue: null, quality: 0, stable: false, delaySeconds: 12, warmupProgress: 1 },
+  });
+
+  // After 44 s without a pulse: MUST NOT be ready, MUST NOT invent a pulse, MUST NOT offer fallback yet.
+  let snap = stepSeconds(engine, 44.0, 0.1, noPulseSignal);
+  assert.equal(snap.baseline.ready, false);
+  assert.equal(snap.baseline.pulseBpm, null);
+  assert.equal(snap.baseline.livePulseBpm, null);
+  assert.equal(snap.baseline.canOfferBreathOnly, false);
+
+  // At 45.2 s without a pulse: STILL not ready for pulse play, but offers breath-only fallback!
+  snap = stepSeconds(engine, 1.2, 0.1, noPulseSignal);
+  assert.equal(snap.baseline.ready, false);
+  assert.equal(snap.baseline.pulseBpm, null);
+  assert.equal(snap.baseline.canOfferBreathOnly, true);
+
+  // If a real pulse arrives before choosing breath-only, Start Check unlocks cleanly with real BPM!
+  const withPulseEngine = new BearRoundEngine();
+  withPulseEngine.beginStartCheck();
+  stepSeconds(withPulseEngine, 46.0, 0.1, noPulseSignal);
+  const pulseSnap = stepSeconds(withPulseEngine, 0.5, 0.1, makeSignal({ pulse: { bpm: 67, quality: 82, stable: true } }));
+  assert.equal(pulseSnap.baseline.ready, true);
+  assert.equal(pulseSnap.baseline.pulseBpm, 67);
+  assert.equal(pulseSnap.baseline.livePulseBpm, 67);
+  assert.equal(pulseSnap.baseline.canOfferBreathOnly, false);
+
+  // Explicit breath-only choice unlocks Start Check while keeping pulseBpm strictly null.
+  engine.enableBreathOnlyMode();
+  snap = engine.step(0.1, noPulseSignal);
+  assert.equal(snap.baseline.ready, true);
+  assert.equal(snap.baseline.breathOnlyMode, true);
+  assert.equal(snap.baseline.pulseBpm, null);
+});
+
+test('chest-only loss keeps face judging active and does not pause heartbeat check or approach', () => {
+  const engine = new BearRoundEngine();
+  engine.startRound({ pulseBpm: 68, breathRateBpm: 14 });
+
+  // During APPROACH, CHEST_NOT_VISIBLE (faceReady=true, breathReady=false) must NOT pause approach!
+  const chestLostSignal = makeSignal({
+    validation: buildValidationState('CHEST_NOT_VISIBLE', 'Move back a little: I must see your chest.'),
+    breath: { activity: 0.95, exhaling: true, holding: false, quality: 18, stable: false },
+    overallQuality: 52,
+    judgingReady: false,
+    breathJudgingReady: false,
+    faceJudgingReady: true,
+    pulseJudgingReady: true,
+  });
+  const approachSnap = stepSeconds(engine, 1.5, 0.05, chestLostSignal);
+  assert.equal(approachSnap.pausedWeakSignal, false);
+  assert.ok(approachSnap.phaseElapsed >= 1.4, 'Approach should keep advancing when only chest is lost');
+
+  // During SNIFF_1 with chest lost: exhaling does NOT fail, but smiling STILL fails!
+  engine.jumpToPracticePart(1);
+  stepSeconds(engine, 1.5, 0.05, makeSignal());
+  assert.equal(engine.phase, ROUND_PHASES.SNIFF_1);
+
+  stepSeconds(engine, 0.8, 0.05, chestLostSignal);
+  assert.notEqual(engine.outcome, 'failed', 'Exhale while chest is lost must not fail on breath');
+
+  const chestLostSmile = makeSignal({
+    ...chestLostSignal,
+    face: { smile: { detected: true, score: 0.9, quality: 88, stable: true } },
+  });
+  stepSeconds(engine, 0.6, 0.05, chestLostSmile);
+  assert.equal(engine.phase, ROUND_PHASES.FAIL_OFFENDED);
+  assert.match(engine.causeOfLife, /smiled at the bear/i);
+
+  // Practice shortcuts 1, 2, 3 jump directly into each test part preserving baseline.
+  assert.equal(engine.jumpToPracticePart(2), true);
+  assert.equal(engine.phase, ROUND_PHASES.CHEST_LISTEN_WARN);
+  assert.equal(engine.baseline.pulseBpm, 68);
+  // Chest lost during CHEST_LISTEN must NOT pause heartbeat check!
+  stepSeconds(engine, 2.0, 0.05, chestLostSignal);
+  assert.equal(engine.phase, ROUND_PHASES.CHEST_LISTEN);
+  assert.equal(engine.pausedWeakSignal, false);
+
+  assert.equal(engine.jumpToPracticePart(3), true);
+  assert.equal(engine.phase, ROUND_PHASES.SNIFF_2_WARN);
+});

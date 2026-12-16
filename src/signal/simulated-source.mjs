@@ -25,6 +25,7 @@ export class SimulatedSignalSource {
     this.calmPulseBpm = options.calmPulseBpm ?? 68;
     this.calmBreathRate = options.calmBreathRate ?? 14;
     this.pulseLagSeconds = options.pulseLagSeconds ?? 4.0; // Feels responsive while clearly showing pulse lag
+    this.noPulse = Boolean(options.noPulse);
     this.reset();
   }
 
@@ -40,6 +41,7 @@ export class SimulatedSignalSource {
     this.talkKey = false;
     this.weakSignalToggle = false;
     this.motionToggle = false;
+    this.chestMissingToggle = false;
 
     // Short release exhale burst when the player releases breath hold.
     this.releaseExhaleTimer = 0;
@@ -103,6 +105,11 @@ export class SimulatedSignalSource {
           this.motionToggle = !this.motionToggle;
         }
         return true;
+      case 'KeyC':
+        if (isDown) {
+          this.chestMissingToggle = !this.chestMissingToggle;
+        }
+        return true;
       default:
         return false;
     }
@@ -110,6 +117,14 @@ export class SimulatedSignalSource {
 
   setWeakSignal(weak) {
     this.weakSignalToggle = Boolean(weak);
+  }
+
+  setChestMissing(missing) {
+    this.chestMissingToggle = Boolean(missing);
+  }
+
+  setNoPulse(disabled) {
+    this.noPulse = Boolean(disabled);
   }
 
   setTargetPulse(bpm) {
@@ -169,12 +184,19 @@ export class SimulatedSignalSource {
       validation = buildValidationState('TOO_DARK', 'Simulated weak signal (press Q to restore).');
     } else if (this.motionToggle) {
       validation = buildValidationState('EXCESSIVE_MOTION', 'Simulated motion (press M to hold still).');
+    } else if (this.chestMissingToggle) {
+      validation = buildValidationState('CHEST_NOT_VISIBLE', 'Simulated chest out of view (press C to restore).');
     } else {
       validation = buildValidationState('OK', 'Simulated signal steady.');
     }
 
-    const q = validation.ok ? 92 : 18;
-    const pulseWarmup = clamp(this.elapsedSec / 2.5, 0, 1);
+    const faceOk = !this.weakSignalToggle && !this.motionToggle;
+    const breathOk = faceOk && !this.chestMissingToggle;
+    const faceQ = faceOk ? 92 : 18;
+    const breathQ = breathOk ? 92 : 18;
+    const pulseWarmup = this.noPulse ? 0 : clamp(this.elapsedSec / 2.5, 0, 1);
+    const hasPulse = !this.noPulse && pulseWarmup >= 0.4;
+    const pulseQ = this.noPulse ? 0 : faceOk ? Math.round(40 + pulseWarmup * 54) : 15;
 
     const frame = {
       source: 'simulated',
@@ -183,44 +205,77 @@ export class SimulatedSignalSource {
       validation,
       breath: {
         rateBpm: this.holdingBreathKey ? 0 : this.calmBreathRate,
+        rateConfidence: breathOk ? 88 : 15,
         traceValue: Math.round(traceValue * 1000) / 1000,
         activity: Math.round(breathActivity * 1000) / 1000,
         exhaling,
         holding: this.holdingBreathKey,
-        quality: q,
-        stable: validation.ok,
+        quality: breathQ,
+        stable: breathOk,
         warmupProgress: clamp(this.elapsedSec / 3.0, 0, 1),
       },
       pulse: {
-        bpm: pulseWarmup >= 0.4 ? Math.round(this.displayedPulseBpm) : null,
-        traceValue: Math.round(apWave * 1000) / 1000,
-        quality: validation.ok ? Math.round(40 + pulseWarmup * 54) : 15,
-        stable: validation.ok && pulseWarmup >= 0.5,
+        bpm: hasPulse ? Math.round(this.displayedPulseBpm) : null,
+        rawValue: hasPulse ? Math.round(this.displayedPulseBpm) : null,
+        rawConfidence: pulseQ,
+        rawStable: !this.noPulse && faceOk && pulseWarmup >= 0.5,
+        traceValue: this.noPulse ? null : Math.round(apWave * 1000) / 1000,
+        quality: pulseQ,
+        stable: !this.noPulse && faceOk && pulseWarmup >= 0.5,
         delaySeconds: PULSE_WINDOW_SECONDS,
         warmupProgress: pulseWarmup,
       },
       face: {
-        blink: { detected: this.blinkKey, quality: q, stable: validation.ok },
+        blink: { detected: this.blinkKey, quality: faceQ, stable: faceOk },
         smile: {
           detected: this.smileKey,
           score: this.smileKey ? 0.92 : 0.04,
-          quality: q,
-          stable: validation.ok,
+          quality: faceQ,
+          stable: faceOk,
         },
-        talk: { detected: this.talkKey, quality: q, stable: validation.ok },
+        talk: { detected: this.talkKey, quality: faceQ, stable: faceOk },
         stillness: {
           score: this.motionToggle ? 0.2 : 0.96,
-          quality: q,
-          stable: validation.ok,
+          quality: faceQ,
+          stable: faceOk,
         },
+      },
+      diagnostics: {
+        measuredFps: 30,
+        frameWidth: 1280,
+        frameHeight: 720,
+        framesSentThrough: Math.floor(this.elapsedSec * 30),
+        framesDropped: 0,
+        metricsPackets: Math.floor(this.elapsedSec * 10),
+        groupCounts: {
+          breathingRate: Math.floor(this.elapsedSec * 2),
+          breathingUpperTrace: Math.floor(this.elapsedSec * 30),
+          breathingLowerTrace: 0,
+          cardioPulseRate: hasPulse ? Math.floor(this.elapsedSec * 2) : 0,
+          cardioPulseRateNonZeroConf: hasPulse ? Math.floor(this.elapsedSec * 2) : 0,
+          cardioApTrace: this.noPulse ? 0 : Math.floor(this.elapsedSec * 30),
+          cardioApTraceNonZeroConf: this.noPulse ? 0 : Math.floor(this.elapsedSec * 30),
+          cardioHrv: 0,
+          faceLandmarks: Math.floor(this.elapsedSec * 30),
+          faceBlink: Math.floor(this.elapsedSec * 10),
+          faceTalk: Math.floor(this.elapsedSec * 10),
+          faceExpression: Math.floor(this.elapsedSec * 10),
+        },
+        lastErrorCode: null,
       },
       overallQuality: 0,
       judgingReady: false,
+      breathJudgingReady: false,
+      faceJudgingReady: false,
+      pulseJudgingReady: false,
     };
 
     const readiness = evaluateJudgingReadiness(frame);
     frame.overallQuality = readiness.overallQuality;
     frame.judgingReady = readiness.judgingReady;
+    frame.breathJudgingReady = readiness.breathJudgingReady;
+    frame.faceJudgingReady = readiness.faceJudgingReady;
+    frame.pulseJudgingReady = readiness.pulseJudgingReady;
     return frame;
   }
 }

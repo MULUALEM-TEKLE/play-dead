@@ -12,10 +12,15 @@ import {
   computeBreathThresholdFromCalm,
 } from '../src/game/bear-round.mjs';
 import { SimulatedSignalSource } from '../src/signal/simulated-source.mjs';
-import { analyzeTuneRecords, formatTuneReport } from '../scripts/read-tune.mjs';
+import {
+  analyzeTuneRecords,
+  formatTuneReport,
+  readTuneFile,
+  replayTuneRecords,
+} from '../scripts/read-tune.mjs';
 
 const require = createRequire(import.meta.url);
-const { TuneLogger, sanitizeTuneRecord } = require('../src/main/tune-logger.cjs');
+const { TuneLogger, sanitizeTuneRecord, sanitizeDiagnosticEvent } = require('../src/main/tune-logger.cjs');
 const { translateSdkError } = require('../src/main/sdk-bridge.cjs');
 
 test('start check sets breath threshold from player own calm breathing', () => {
@@ -48,9 +53,11 @@ test('start check sets breath threshold from player own calm breathing', () => {
   assert.ok(engine.getActiveBreathThreshold() < 0.3);
 });
 
-test('guided 40-second tune warm-up walks all 6 steps and calibrates personal threshold', () => {
+test('guided tune warm-up walks all 7 steps (40 s calibration + 30 s pulse still) and calibrates threshold', () => {
   const totalDur = TUNE_WARMUP_STEPS.reduce((a, s) => a + s.durationSec, 0);
-  assert.equal(totalDur, 40);
+  assert.equal(totalDur, 70);
+  assert.equal(TUNE_WARMUP_STEPS[TUNE_WARMUP_STEPS.length - 1].id, 'pulse_still');
+  assert.equal(TUNE_WARMUP_STEPS[TUNE_WARMUP_STEPS.length - 1].durationSec, 30);
 
   const engine = new BearRoundEngine();
   const sim = new SimulatedSignalSource({ calmPulseBpm: 67 });
@@ -59,13 +66,15 @@ test('guided 40-second tune warm-up walks all 6 steps and calibrates personal th
 
   const seenSteps = new Set();
   let t = 0;
-  while (!engine.warmup.done && t < 50) {
+  while (!engine.warmup.done && t < 85) {
     const curStep = TUNE_WARMUP_STEPS[engine.warmup.stepIndex];
     if (curStep) seenSteps.add(curStep.id);
 
     sim.setKeyState('Space', curStep?.kind === 'hold');
     sim.setKeyState('KeyS', curStep?.kind === 'smile');
     sim.setKeyState('KeyT', curStep?.kind === 'talk');
+    // Verify chest-only loss during pulse_still does NOT stall the 30 s countdown!
+    sim.setChestMissing(curStep?.id === 'pulse_still' && engine.warmup.stepElapsedSec > 10 && engine.warmup.stepElapsedSec < 13);
 
     const frame = sim.step(0.1, t * 1000);
     engine.step(0.1, frame);
@@ -75,13 +84,14 @@ test('guided 40-second tune warm-up walks all 6 steps and calibrates personal th
   assert.equal(engine.warmup.done, true);
   assert.deepEqual(
     [...seenSteps],
-    ['breathe_1', 'hold_1', 'breathe_2', 'hold_2', 'smile', 'talk'],
+    ['breathe_1', 'hold_1', 'breathe_2', 'hold_2', 'smile', 'talk', 'pulse_still'],
   );
   assert.equal(engine.baseline.thresholdSource, 'tune_warmup');
   assert.ok(engine.warmup.breatheMedian > 0.5);
   assert.ok(engine.warmup.holdMedian < 0.15);
   assert.ok(engine.warmup.smilePeak > 0.8);
   assert.ok(engine.warmup.talkDetectedCount > 10);
+  assert.equal(engine.warmup.pulseStillMedian, 67);
   assert.ok(engine.getActiveBreathThreshold() > engine.warmup.holdMedian);
   assert.ok(engine.getActiveBreathThreshold() < engine.warmup.breatheMedian);
 });
@@ -134,6 +144,24 @@ test('TuneLogger writes nothing when disabled and strips images/landmarks/keys w
     assert.equal(parsed.breath.activity, 0.04);
     assert.equal(parsed.apiKey, undefined);
     assert.equal(parsed.landmarks, undefined);
+
+    // Diagnostic events sanitize cleanly and never pass images/keys.
+    const cleanDiag = sanitizeDiagnosticEvent(
+      {
+        event: 'sdk_validation',
+        source: 'sdk',
+        validationCodeInt: 7,
+        validationCode: 'CHEST_NOT_VISIBLE',
+        sdkTimestampUs: 123456,
+        hint: 'Move back a little',
+        apiKey: 'SECRET_KEY',
+        frameImage: 'RAW_PIXELS',
+      },
+      0,
+    );
+    assert.equal(cleanDiag.validationCode, 'CHEST_NOT_VISIBLE');
+    assert.equal(JSON.stringify(cleanDiag).includes('SECRET_KEY'), false);
+    assert.equal(JSON.stringify(cleanDiag).includes('RAW_PIXELS'), false);
   } finally {
     fs.rmSync(tmpDir, { recursive: true, force: true });
   }
@@ -216,4 +244,95 @@ test('read-tune analyzer computes separation, lag, weak time, and flags wrong ju
   assert.match(text, /Breath vs Hold Separation/);
   assert.match(text, /Reading Delay/);
   assert.match(text, /Flagged Wrong Judgements/);
+});
+
+test('missing pulse is the FIRST line of read-tune summary and never reports None detected', () => {
+  const noPulseRecords = [];
+  for (let i = 0; i < 200; i++) {
+    noPulseRecords.push({
+      tMs: i * 100,
+      event: 'sample',
+      source: 'sdk',
+      phase: 'start_check',
+      askedFor: 'breathe_normally',
+      breath: { activity: 0.6, rawTrace: Math.sin(i * 0.3), exhaling: false, holding: false, threshold: 0.4, quality: 60, stable: true },
+      pulse: { bpm: null, rawValue: null, rawConfidence: 0, rawStable: false, traceValue: null, quality: 0, stable: false },
+      quality: { overall: 65, judgingReady: true, breathReady: true, faceReady: true, pulseReady: false, validationCode: 'OK' },
+      face: { smileScore: 0.02, talk: false },
+      diagnostics: {
+        measuredFps: 30,
+        frameWidth: 1280,
+        frameHeight: 720,
+        framesSentThrough: i * 3,
+        framesDropped: 0,
+        metricsPackets: i,
+        groupCounts: { breathingUpperTrace: i * 3, cardioPulseRate: 0, cardioPulseRateNonZeroConf: 0, cardioApTrace: 0, cardioApTraceNonZeroConf: 0 },
+      },
+    });
+  }
+  const summary = analyzeTuneRecords(noPulseRecords);
+  assert.equal(summary.pulseMissing, true);
+  const report = formatTuneReport(summary, 'no-pulse.jsonl');
+  const firstLine = report.split('\n')[0];
+  assert.match(firstLine, /^WARNING: NO PULSE READING/i);
+  assert.equal(report.includes('None detected.'), false);
+  assert.match(report, /1280x720/);
+  assert.match(report, /cardioPulseRate=0/);
+});
+
+test('camera replay test proves fewer false pauses and lower breath/hold overlap', () => {
+  const realCameraFile = path.resolve(
+    process.cwd(),
+    '_',
+    'tune',
+    'tune-20261216-122538-camera.jsonl',
+  );
+
+  if (fs.existsSync(realCameraFile)) {
+    const raw = readTuneFile(realCameraFile);
+    const before = analyzeTuneRecords(raw);
+    const replayed = replayTuneRecords(raw);
+    const after = analyzeTuneRecords(replayed);
+
+    assert.equal(before.pulseMissing, true);
+    assert.ok(before.weakSignal.seconds >= 55, `Expected ~60.2 s weak before (got ${before.weakSignal.seconds})`);
+    assert.ok(after.weakSignal.seconds <= 22, `Expected <= 22 s weak after (got ${after.weakSignal.seconds})`);
+    assert.ok(after.weakSignal.faceSeconds <= 3.0, `Expected <= 3 s face weak after (got ${after.weakSignal.faceSeconds})`);
+    assert.ok(
+      (after.weakSignal.codes.OK ?? 0) < (before.weakSignal.codes.OK ?? 0) / 10,
+      `Expected OK false pauses to drop sharply (${before.weakSignal.codes.OK} -> ${after.weakSignal.codes.OK})`,
+    );
+    assert.ok(
+      after.overlapPct <= 15 && after.overlapPct < before.overlapPct - 10,
+      `Expected breath/hold overlap to drop sharply (${before.overlapPct}% -> ${after.overlapPct}%)`,
+    );
+    return;
+  }
+
+  // Fallback synthetic replay when local _/tune camera log is absent (e.g. fresh clone).
+  const synth = [];
+  for (let i = 0; i < 300; i++) {
+    const tMs = i * 100;
+    const isHold = i >= 120 && i < 180;
+    const shortChestGlitch = i >= 60 && i < 66; // 0.6 s < 1 s grace
+    const longChestLoss = i >= 220 && i < 245; // 2.5 s -> breath weak, face stays ready
+    const code = shortChestGlitch || longChestLoss ? 'CHEST_NOT_VISIBLE' : 'OK';
+    const trace = isHold ? 0.05 * Math.sin(i * 0.2) : 2.2 * Math.sin(i * 0.25);
+    synth.push({
+      tMs,
+      event: 'sample',
+      source: 'sdk',
+      phase: 'tune_warmup',
+      askedFor: isHold ? 'hold_breath' : 'breathe_normally',
+      breath: { rawTrace: trace, rateBpm: 15, quality: 35, stable: false, activity: isHold ? 0.25 : 0.7 },
+      pulse: { bpm: 68, quality: 80, stable: true },
+      quality: { overall: 50, judgingReady: false, validationCode: code },
+      face: { smileScore: 0.02, talk: false },
+    });
+  }
+  const before = analyzeTuneRecords(synth);
+  const after = analyzeTuneRecords(replayTuneRecords(synth));
+  assert.ok(after.weakSignal.seconds < before.weakSignal.seconds);
+  assert.equal(after.weakSignal.faceSeconds, 0);
+  assert.ok(after.overlapPct < 15);
 });

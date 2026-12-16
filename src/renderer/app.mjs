@@ -34,6 +34,7 @@ const els = {
   btnMute: $('btn-mute'),
   btnRetryHud: $('btn-retry-hud'),
   simLegend: $('sim-legend'),
+  practiceLegend: $('practice-legend'),
   vitalBreath: $('vital-breath'),
   vitalPulse: $('vital-pulse'),
   vitalQuality: $('vital-quality'),
@@ -57,6 +58,8 @@ const els = {
   // Start Check screen
   screenStartCheck: $('screen-start-check'),
   checkModePill: $('check-mode-pill'),
+  svgHeadGroup: $('svg-head-group'),
+  svgChestGroup: $('svg-chest-group'),
   chkLight: $('chk-light'),
   chkDistance: $('chk-distance'),
   chkStillness: $('chk-stillness'),
@@ -67,6 +70,8 @@ const els = {
   baselinePulseVal: $('baseline-pulse-val'),
   baselineBreathVal: $('baseline-breath-val'),
   baselineQualityVal: $('baseline-quality-val'),
+  breathOnlyOffer: $('breath-only-offer'),
+  btnPlayBreathOnly: $('btn-play-breath-only'),
   btnBeginRound: $('btn-begin-round'),
   btnBackConsent: $('btn-back-consent'),
 
@@ -78,13 +83,19 @@ const els = {
   warmupStepsRow: $('warmup-steps-row'),
   warmupProgressFill: $('warmup-progress-fill'),
   warmupWeakBanner: $('warmup-weak-banner'),
+  warmupChestTip: $('warmup-chest-tip'),
   warmupActivityVal: $('warmup-activity-val'),
+  warmupPulseVal: $('warmup-pulse-val'),
   warmupTraceVal: $('warmup-trace-val'),
   warmupThreshVal: $('warmup-thresh-val'),
   warmupDoneSummary: $('warmup-done-summary'),
   warmupLogPath: $('warmup-log-path'),
   btnWarmupStartBear: $('btn-warmup-start-bear'),
   btnWarmupBack: $('btn-warmup-back'),
+  warmupPracticeRow: $('warmup-practice-row'),
+  btnWarmupP1: $('btn-warmup-p1'),
+  btnWarmupP2: $('btn-warmup-p2'),
+  btnWarmupP3: $('btn-warmup-p3'),
 
   // Result Card
   screenResult: $('screen-result'),
@@ -98,6 +109,9 @@ const els = {
   btnInstantRetry: $('btn-instant-retry'),
   btnRecheck: $('btn-recheck'),
   btnResultConsent: $('btn-result-consent'),
+  btnResultP1: $('btn-result-p1'),
+  btnResultP2: $('btn-result-p2'),
+  btnResultP3: $('btn-result-p3'),
 };
 
 const api = window.playDeadApi || null;
@@ -208,7 +222,10 @@ async function endTuneFileIfActive() {
 
 function buildTunePayload(snap, eventType, judgementObj = null, override = null) {
   const sig = snap.signal;
-  const breathState = !sig?.judgingReady
+  const breathReady = sig?.breathJudgingReady ?? Boolean(sig?.judgingReady);
+  const faceReady = sig?.faceJudgingReady ?? Boolean(sig?.judgingReady);
+  const pulseReady = sig?.pulseJudgingReady ?? Boolean(sig?.pulse?.bpm != null && sig?.pulse?.stable);
+  const breathState = !breathReady
     ? 'weak'
     : sig.breath.holding
       ? 'holding'
@@ -227,6 +244,7 @@ function buildTunePayload(snap, eventType, judgementObj = null, override = null)
       state: breathState,
       rawTrace: sig?.breath?.traceValue ?? null,
       rateBpm: sig?.breath?.rateBpm ?? null,
+      rateConfidence: sig?.breath?.rateConfidence ?? 0,
       activity: sig?.breath?.activity ?? 0,
       exhaling: Boolean(sig?.breath?.exhaling),
       holding: Boolean(sig?.breath?.holding),
@@ -236,6 +254,9 @@ function buildTunePayload(snap, eventType, judgementObj = null, override = null)
     },
     pulse: {
       bpm: sig?.pulse?.bpm ?? null,
+      rawValue: sig?.pulse?.rawValue ?? null,
+      rawConfidence: sig?.pulse?.rawConfidence ?? 0,
+      rawStable: Boolean(sig?.pulse?.rawStable),
       traceValue: sig?.pulse?.traceValue ?? null,
       baselineBpm: snap.baseline.pulseBpm,
       deltaBpm: snap.lastPulseDelta,
@@ -245,6 +266,9 @@ function buildTunePayload(snap, eventType, judgementObj = null, override = null)
     quality: {
       overall: sig?.overallQuality ?? 0,
       judgingReady: Boolean(sig?.judgingReady),
+      breathReady: Boolean(breathReady),
+      faceReady: Boolean(faceReady),
+      pulseReady: Boolean(pulseReady),
       validationCode: sig?.validation?.code ?? 'UNKNOWN',
     },
     face: {
@@ -257,6 +281,7 @@ function buildTunePayload(snap, eventType, judgementObj = null, override = null)
       talkQuality: sig?.face?.talk?.quality ?? 0,
       stillness: sig?.face?.stillness?.score ?? 1,
     },
+    diagnostics: sig?.diagnostics || null,
     judgement: judgementObj,
   };
 }
@@ -366,15 +391,42 @@ function advanceFromStartCheck() {
   }
 }
 
+function chooseBreathOnlyFallback() {
+  sound.unlockFromGesture();
+  if (engine.phase !== ROUND_PHASES.START_CHECK) return;
+  if (!engine.baseline.pulseTimedOut && !engine.baseline.breathOnlyMode) return;
+  engine.enableBreathOnlyMode();
+  advanceFromStartCheck();
+}
+
 function advanceFromTuneWarmup() {
   sound.unlockFromGesture();
   if (engine.phase !== ROUND_PHASES.TUNE_WARMUP || !engine.warmup.done) return;
   engine.startRound();
 }
 
+function canUsePracticeShortcuts() {
+  if (engine.phase === ROUND_PHASES.CONSENT) return false;
+  if (engine.phase === ROUND_PHASES.START_CHECK) return Boolean(engine.baseline.ready);
+  if (engine.phase === ROUND_PHASES.TUNE_WARMUP) return Boolean(engine.warmup.done);
+  return true;
+}
+
+function jumpToPractice(partNumber) {
+  if (!canUsePracticeShortcuts()) return false;
+  sound.unlockFromGesture();
+  return engine.jumpToPracticePart(partNumber);
+}
+
 function retryBearRound() {
   sound.unlockFromGesture();
   engine.retryRound();
+}
+
+function setTextIfChanged(el, text) {
+  if (el && el.textContent !== text) {
+    el.textContent = text;
+  }
 }
 
 function setCheckClass(el, state) {
@@ -400,6 +452,7 @@ function syncScreens(snap) {
   els.bottomHud.classList.toggle('hidden', isConsent);
   els.promptBanner.classList.toggle('hidden', !isPlay);
   els.btnRetryHud.classList.toggle('hidden', !isPlay);
+  els.practiceLegend.classList.toggle('hidden', !isPlay);
 
   updateModeBadges(Boolean(snap.signal?.cameraActive));
 
@@ -409,19 +462,35 @@ function syncScreens(snap) {
     setCheckClass(els.chkLight, b.lightOk);
     setCheckClass(els.chkDistance, b.distanceOk);
     setCheckClass(els.chkStillness, b.stillnessOk);
-    setCheckClass(els.chkBaseline, b.ready ? true : null);
+    setCheckClass(els.chkBaseline, b.ready ? true : b.pulseTimedOut ? false : null);
 
-    els.chkBaselineDesc.textContent = b.ready
-      ? 'Calm baseline locked.'
-      : b.pulseBpm === null
-        ? 'Waiting for 12 s pulse baseline & calm breath...'
-        : 'Hold steady to lock your calm baseline...';
+    // Update simple head & chest outline colors (no camera image).
+    setCheckClass(els.svgHeadGroup, b.faceOk && b.lightOk && b.stillnessOk);
+    setCheckClass(els.svgChestGroup, b.chestOk);
 
-    els.checkHintBar.textContent = sig?.validation?.hint || 'Checking signal...';
-    const progPct = Math.round((b.ready ? 1 : b.steadyProgress * 0.9) * 100);
+    setTextIfChanged(
+      els.chkBaselineDesc,
+      b.ready
+        ? b.breathOnlyMode && b.pulseBpm === null
+          ? 'Breath-only ready (no pulse read).'
+          : `Calm pulse locked (${b.pulseBpm} bpm).`
+        : b.pulseBpm === null
+          ? `Waiting for real pulse (${Math.floor(b.pulseWaitSec)} s / ${Math.round(b.pulseFallbackSec)} s)...`
+          : `Pulse ${b.pulseBpm} bpm read. Hold steady...`,
+    );
+
+    setTextIfChanged(els.checkHintBar, b.guidanceLine || sig?.validation?.hint || 'Checking signal...');
+    const pulsePct = b.pulseBpm !== null ? 0.5 : Math.min(0.45, (b.pulseWaitSec / 15) * 0.45);
+    const progPct = Math.round((b.ready ? 1 : pulsePct + b.steadyProgress * 0.5) * 100);
     els.baselineProgressFill.style.width = `${progPct}%`;
 
-    els.baselinePulseVal.textContent = b.pulseBpm !== null ? `${b.pulseBpm} bpm` : '-- (warming up)';
+    const shownPulse = b.livePulseBpm ?? b.pulseBpm;
+    els.baselinePulseVal.textContent =
+      shownPulse !== null
+        ? `${shownPulse} bpm`
+        : b.pulseTimedOut
+          ? '-- (not read)'
+          : '-- (waiting)';
     els.baselineBreathVal.textContent =
       b.breathRateBpm !== null
         ? `${b.breathRateBpm} /min`
@@ -430,8 +499,10 @@ function syncScreens(snap) {
           : '--';
     els.baselineQualityVal.textContent = `${b.breathThreshold.toFixed(2)} / ${sig?.overallQuality ?? 0}%`;
 
+    els.breathOnlyOffer.classList.toggle('hidden', !b.canOfferBreathOnly);
+
     els.btnBeginRound.textContent = bootConfig.tuneMode
-      ? 'Start 40 s Tune Warm-Up (Enter)'
+      ? 'Start Tune Warm-Up + 30 s Pulse Check (Enter)'
       : 'Lie Down in the Snow (Enter)';
     els.btnBeginRound.disabled = !b.ready;
   }
@@ -442,9 +513,15 @@ function syncScreens(snap) {
     const step = w.step;
 
     if (w.done) {
-      els.warmupTitle.textContent = 'Warm-Up Complete';
+      els.warmupTitle.textContent = 'Warm-Up & 30 s Pulse Check Complete';
+      const pulseSummary =
+        w.pulseStillMedian !== null
+          ? `Pulse still median: ${w.pulseStillMedian} bpm`
+          : snap.baseline.pulseBpm !== null
+            ? `Baseline pulse: ${snap.baseline.pulseBpm} bpm`
+            : 'Pulse: none read';
       els.warmupInstruction.textContent =
-        `Calm breath median: ${w.breatheMedian ?? '--'} | Hold median: ${w.holdMedian ?? '--'} | Smile peak: ${w.smilePeak.toFixed(2)} | Talk hits: ${w.talkDetectedCount}`;
+        `Breathe: ${w.breatheMedian ?? '--'} | Hold: ${w.holdMedian ?? '--'} | Smile: ${w.smilePeak.toFixed(2)} | Talk: ${w.talkDetectedCount} | ${pulseSummary}`;
       els.warmupCountdown.textContent = 'Ready';
     } else if (step) {
       els.warmupTitle.textContent = step.label;
@@ -459,27 +536,46 @@ function syncScreens(snap) {
     stepNodes.forEach((node, idx) => {
       const def = TUNE_WARMUP_STEPS[idx];
       node.classList.toggle('hold', def?.kind === 'hold');
+      node.classList.toggle('pulse-still', def?.kind === 'pulse_still');
       node.classList.toggle('done', w.done || idx < w.stepIndex);
       node.classList.toggle('active', !w.done && idx === w.stepIndex);
     });
 
     els.warmupWeakBanner.classList.toggle('hidden', !snap.pausedWeakSignal);
     if (snap.pausedWeakSignal) {
-      els.warmupWeakBanner.textContent = `Signal weak — warm-up paused. ${snap.weakSignalHint}`;
+      setTextIfChanged(
+        els.warmupWeakBanner,
+        `Signal weak — paused. ${snap.weakSignalHint}`,
+      );
+    }
+
+    const showChestTip = !snap.pausedWeakSignal && Boolean(snap.chestHint);
+    els.warmupChestTip.classList.toggle('hidden', !showChestTip);
+    if (showChestTip) {
+      setTextIfChanged(els.warmupChestTip, snap.chestHint);
     }
 
     els.warmupActivityVal.textContent = (sig?.breath?.activity ?? 0).toFixed(2);
+    els.warmupPulseVal.textContent =
+      sig?.pulse?.bpm != null
+        ? `${sig.pulse.bpm} bpm (${sig.pulse.quality}%)`
+        : `-- (conf ${sig?.pulse?.rawConfidence ?? 0}%)`;
     els.warmupTraceVal.textContent =
       sig?.breath?.traceValue != null ? sig.breath.traceValue.toFixed(3) : '--';
     els.warmupThreshVal.textContent = snap.baseline.breathThreshold.toFixed(2);
 
     els.warmupDoneSummary.classList.toggle('hidden', !w.done);
     if (w.done) {
-      els.warmupDoneSummary.textContent = `Breath threshold set to ${snap.baseline.breathThreshold.toFixed(2)} from your own calm breathing (${w.breatheMedian ?? '--'}) and holds (${w.holdMedian ?? '--'}).`;
+      const pulseNote =
+        w.pulseStillMedian !== null
+          ? ` 30 s pulse check median: ${w.pulseStillMedian} bpm (clean OK ${w.pulseStillCleanOkSec} s).`
+          : ` No pulse read during 30 s still check (clean OK ${w.pulseStillCleanOkSec} s).`;
+      els.warmupDoneSummary.textContent = `Breath cutoff set to ${snap.baseline.breathThreshold.toFixed(2)} from breathe (${w.breatheMedian ?? '--'}) and holds (${w.holdMedian ?? '--'}).${pulseNote}`;
     }
     const shortTunePath = tuneFilePath ? tuneFilePath.replace(/^.*\/_\/tune\//, '_/tune/') : '';
     els.warmupLogPath.textContent = shortTunePath ? `Saving numbers only to: ${shortTunePath}` : '';
     els.btnWarmupStartBear.disabled = !w.done;
+    els.warmupPracticeRow.classList.toggle('hidden', !w.done);
   }
 
   if (isPlay) {
@@ -529,14 +625,20 @@ function syncScreens(snap) {
   els.timerPill.textContent = snap.deadDurationText;
   const sig = snap.signal;
   if (sig) {
-    els.vitalBreath.textContent = !sig.judgingReady
+    const breathReady = sig.breathJudgingReady ?? sig.judgingReady;
+    els.vitalBreath.textContent = !breathReady
       ? 'Weak'
       : sig.breath.holding
         ? 'Holding'
         : sig.breath.exhaling
           ? 'Exhaling'
           : 'Breathing';
-    els.vitalPulse.textContent = sig.pulse.bpm !== null ? `${sig.pulse.bpm} bpm` : '--';
+    els.vitalPulse.textContent =
+      sig.pulse.bpm !== null
+        ? `${sig.pulse.bpm} bpm`
+        : snap.baseline.breathOnlyMode
+          ? 'Breath only'
+          : '--';
     els.vitalQuality.textContent = `${sig.overallQuality}%`;
   }
 
@@ -552,12 +654,19 @@ els.btnConsentFallbackSim.addEventListener('click', startSimulated);
 els.btnErrorSimulated.addEventListener('click', startSimulated);
 els.btnErrorConsent.addEventListener('click', stopCameraAndReturnToConsent);
 els.btnBeginRound.addEventListener('click', advanceFromStartCheck);
+els.btnPlayBreathOnly.addEventListener('click', chooseBreathOnlyFallback);
 els.btnWarmupStartBear.addEventListener('click', advanceFromTuneWarmup);
 els.btnWarmupBack.addEventListener('click', stopCameraAndReturnToConsent);
+els.btnWarmupP1.addEventListener('click', () => jumpToPractice(1));
+els.btnWarmupP2.addEventListener('click', () => jumpToPractice(2));
+els.btnWarmupP3.addEventListener('click', () => jumpToPractice(3));
 els.btnBackConsent.addEventListener('click', stopCameraAndReturnToConsent);
 els.btnStopCamera.addEventListener('click', stopCameraAndReturnToConsent);
 els.btnInstantRetry.addEventListener('click', retryBearRound);
 els.btnRetryHud.addEventListener('click', retryBearRound);
+els.btnResultP1.addEventListener('click', () => jumpToPractice(1));
+els.btnResultP2.addEventListener('click', () => jumpToPractice(2));
+els.btnResultP3.addEventListener('click', () => jumpToPractice(3));
 els.btnRecheck.addEventListener('click', () => {
   engine.beginStartCheck();
 });
@@ -598,6 +707,25 @@ window.addEventListener('keydown', (event) => {
     if (engine.phase === ROUND_PHASES.RESULT || engine.isActivePlayPhase()) {
       event.preventDefault();
       retryBearRound();
+      return;
+    }
+  }
+
+  // Direct keyboard practice shortcuts: 1 first sniff, 2 heartbeat check, 3 second sniff.
+  if (!event.repeat && canUsePracticeShortcuts()) {
+    if (event.code === 'Digit1' || event.code === 'Numpad1') {
+      event.preventDefault();
+      jumpToPractice(1);
+      return;
+    }
+    if (event.code === 'Digit2' || event.code === 'Numpad2') {
+      event.preventDefault();
+      jumpToPractice(2);
+      return;
+    }
+    if (event.code === 'Digit3' || event.code === 'Numpad3') {
+      event.preventDefault();
+      jumpToPractice(3);
       return;
     }
   }
@@ -660,10 +788,18 @@ window.__playDeadDebug = {
     roundElapsed: Math.round(lastSnapshot.roundElapsed * 100) / 100,
     phaseElapsed: Math.round(lastSnapshot.phaseElapsed * 100) / 100,
     pausedWeakSignal: lastSnapshot.pausedWeakSignal,
+    practicePart: lastSnapshot.practicePart,
     baselineReady: lastSnapshot.baseline.ready,
     baselinePulseBpm: lastSnapshot.baseline.pulseBpm,
+    livePulseBpm: lastSnapshot.baseline.livePulseBpm,
+    breathOnlyMode: lastSnapshot.baseline.breathOnlyMode,
+    canOfferBreathOnly: lastSnapshot.baseline.canOfferBreathOnly,
+    pulseWaitSec: lastSnapshot.baseline.pulseWaitSec,
     breathThreshold: lastSnapshot.baseline.breathThreshold,
     thresholdSource: lastSnapshot.baseline.thresholdSource,
+    breathJudgingReady: Boolean(lastSnapshot.signal?.breathJudgingReady),
+    faceJudgingReady: Boolean(lastSnapshot.signal?.faceJudgingReady),
+    pulseJudgingReady: Boolean(lastSnapshot.signal?.pulseJudgingReady),
     maxObservedHoldSec: lastSnapshot.maxObservedHoldSec,
     holdsSurvived: lastSnapshot.holdsSurvived,
     hasApiKey: bootConfig.hasApiKey,

@@ -12,6 +12,8 @@
  * - Immediately releases the camera on stop, window close, or app exit.
  */
 
+const fs = require('fs');
+const os = require('os');
 const path = require('path');
 const { pathToFileURL } = require('url');
 
@@ -96,7 +98,7 @@ class MainSdkBridge {
     return this.mapper;
   }
 
-  async startCameraSession({ onFrame, onError, onCameraState, requestMacPermission }) {
+  async startCameraSession({ onFrame, onError, onCameraState, onDiagnosticEvent, requestMacPermission }) {
     if (this._stoppingPromise) {
       await this._stoppingPromise;
     }
@@ -131,19 +133,60 @@ class MainSdkBridge {
     this.onFrameCb = onFrame;
     this.onErrorCb = onError;
     this.onCameraStateCb = onCameraState;
+    this.onDiagnosticEventCb = onDiagnosticEvent || null;
+
+    const requestedMetrics = [
+      ...core.breathingMetrics,
+      ...core.cardioMetrics,
+      ...core.faceMetrics,
+    ];
 
     const sdk = new core.SmartSpectraSDK({
       apiKey: this._readKeyForSdkOnly(),
-      requestedMetrics: [
-        ...core.breathingMetrics,
-        ...core.cardioMetrics,
-        ...core.faceMetrics,
-      ],
+      requestedMetrics,
       enableTelemetry: false,
       logLevel: core.SmartSpectraLogLevel.kWarning,
     });
 
     this.sdk = sdk;
+
+    let cameraCount = null;
+    try {
+      const cams = core.SmartSpectraSDK.availableCameras();
+      cameraCount = Array.isArray(cams) ? cams.length : null;
+    } catch {
+      cameraCount = null;
+    }
+
+    let sdkCacheFileCount = null;
+    try {
+      const cacheDir = path.join(os.homedir(), 'Library', 'Caches', 'SmartSpectraSDK');
+      if (fs.existsSync(cacheDir)) {
+        sdkCacheFileCount = fs.readdirSync(cacheDir).length;
+      } else {
+        sdkCacheFileCount = -1;
+      }
+    } catch {
+      sdkCacheFileCount = null;
+    }
+
+    const requestedCamera = { width: 1280, height: 720, fps: 30 };
+
+    if (this.onDiagnosticEventCb) {
+      this.onDiagnosticEventCb({
+        event: 'sdk_session_start',
+        source: 'sdk',
+        sdkVersion: core.SmartSpectraSDK.version,
+        requestedMetrics,
+        requestedWidth: requestedCamera.width,
+        requestedHeight: requestedCamera.height,
+        requestedFps: requestedCamera.fps,
+        cameraCount,
+        sdkCacheFileCount,
+      });
+    }
+
+    let lastRawValidationCode = null;
 
     sdk.on('processingStatus', (status) => {
       const statusNames = {
@@ -157,13 +200,42 @@ class MainSdkBridge {
       const label = statusNames[status] || 'unknown';
       const isRunning = status === core.ProcessingStatus.kRunning;
       mapper.setCameraActive(isRunning || status === core.ProcessingStatus.kStarting, Date.now());
+      if (this.onDiagnosticEventCb) {
+        this.onDiagnosticEventCb({
+          event: 'sdk_status',
+          source: 'sdk',
+          status: label,
+          statusCode: status,
+        });
+      }
       if (this.onCameraStateCb) {
         this.onCameraStateCb({ active: this.active && (isRunning || status === core.ProcessingStatus.kStarting), status: label });
       }
     });
 
-    sdk.on('validationStatus', (code, _tsUs, hint) => {
-      mapper.onValidationStatus(code, hint || '', Date.now());
+    sdk.on('validationStatus', (code, tsUs, hint) => {
+      const now = Date.now();
+      mapper.onValidationStatus(code, hint || '', now);
+      if (this.onDiagnosticEventCb && code !== lastRawValidationCode) {
+        lastRawValidationCode = code;
+        this.onDiagnosticEventCb({
+          event: 'sdk_validation',
+          source: 'sdk',
+          validationCodeInt: code,
+          validationCode: mapper.currentValidationKey || 'UNKNOWN',
+          sdkTimestampUs: Number(tsUs || 0),
+          hint: String(hint || '').slice(0, 120),
+        });
+      }
+    });
+
+    sdk.on('frameSentThrough', (sent, tsUs) => {
+      mapper.onFrameSentThrough(Boolean(sent), tsUs, Date.now());
+    });
+
+    // Metadata only: record width/height integers; NEVER read or store pixel buffer!
+    sdk.on('videoOutput', (_buf, width, height) => {
+      mapper.onVideoFrameMeta(width, height);
     });
 
     sdk.on('metrics', (buf) => {
@@ -171,6 +243,15 @@ class MainSdkBridge {
         const decoded = messages.decodeMetrics(buf);
         mapper.onMetrics(decoded, Date.now());
       } catch (err) {
+        if (this.onDiagnosticEventCb) {
+          this.onDiagnosticEventCb({
+            event: 'sdk_error',
+            source: 'sdk',
+            errorCode: 'DECODE_ERROR',
+            errorMessage: 'Could not decode metrics packet.',
+            retryable: true,
+          });
+        }
         if (this.onErrorCb) {
           this.onErrorCb({
             code: 'DECODE_ERROR',
@@ -185,6 +266,16 @@ class MainSdkBridge {
       // Never leak key text if an upstream error string ever echoed anything sensitive.
       const safeRaw = sanitizeErrorMessage(message, this._readKeyForSdkOnly());
       const friendly = translateSdkError(code, safeRaw);
+      mapper.onSdkError(code);
+      if (this.onDiagnosticEventCb) {
+        this.onDiagnosticEventCb({
+          event: 'sdk_error',
+          source: 'sdk',
+          errorCode: code,
+          errorMessage: safeRaw,
+          retryable: Boolean(retryable),
+        });
+      }
       if (this.onErrorCb) {
         this.onErrorCb({
           code,
@@ -196,15 +287,20 @@ class MainSdkBridge {
     });
 
     try {
-      sdk.useCamera(core.CameraSelection.default, {
-        width: 1280,
-        height: 720,
-        fps: 30,
-      });
+      sdk.useCamera(core.CameraSelection.default, requestedCamera);
       sdk.start();
     } catch (err) {
       const safeRaw = sanitizeErrorMessage(err?.message || String(err), this._readKeyForSdkOnly());
       const friendly = translateSdkError(err?.code, safeRaw);
+      if (this.onDiagnosticEventCb) {
+        this.onDiagnosticEventCb({
+          event: 'sdk_error',
+          source: 'sdk',
+          errorCode: err?.code ?? 'START_FAILED',
+          errorMessage: safeRaw,
+          retryable: Boolean(err?.retryable),
+        });
+      }
       await this.stopCameraSession();
       return { ok: false, errorCode: err?.code ?? 'START_FAILED', error: friendly };
     }

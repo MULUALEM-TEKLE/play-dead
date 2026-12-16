@@ -137,6 +137,11 @@ ipcMain.handle('playdead:startLiveCamera', async () => {
         mainWindow.webContents.send('playdead:cameraState', state);
       }
     },
+    onDiagnosticEvent: (ev) => {
+      if (TUNE_MODE) {
+        tuneLogger.writeDiagnostic(ev);
+      }
+    },
   });
 });
 

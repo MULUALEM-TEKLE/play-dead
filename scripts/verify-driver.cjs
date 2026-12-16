@@ -287,6 +287,7 @@ async function runTuneVerify(win, consoleErrors) {
   await waitForState(win, (s) => s.phase === 'tune_warmup', 5000);
 
   let savedWarmupShot = false;
+  let savedPulseStillShot = false;
   let heldSpace = false;
   let heldSmile = false;
   let heldTalk = false;
@@ -297,9 +298,9 @@ async function runTuneVerify(win, consoleErrors) {
     return shouldHold;
   };
 
-  // Drive all 6 steps of the real 40-second guided warm-up using real keys!
+  // Drive all 7 steps of the real 70-second guided warm-up (40 s calibration + 30 s pulse still)!
   const warmupStart = Date.now();
-  while (Date.now() - warmupStart < 55000) {
+  while (Date.now() - warmupStart < 85000) {
     const st = await getDebug(win);
     if (st.warmupDone) break;
 
@@ -311,6 +312,10 @@ async function runTuneVerify(win, consoleErrors) {
     if (step === 'hold_1' && st.phaseElapsed >= 2.2 && !savedWarmupShot) {
       await saveShot(win, '12-tune-warmup-hold.png');
       savedWarmupShot = true;
+    }
+    if (step === 'pulse_still' && st.phaseElapsed >= 2.0 && !savedPulseStillShot) {
+      await saveShot(win, '14-tune-pulse-still.png');
+      savedPulseStillShot = true;
     }
     await sleep(100);
   }
@@ -324,11 +329,15 @@ async function runTuneVerify(win, consoleErrors) {
   await sleep(300);
   await saveShot(win, '13-tune-warmup-done.png');
 
-  // Press Enter -> start Bear Round with calibrated threshold, pass Sniff 1,
-  // test brief weak-signal pause (Q), then intentionally breathe during Sniff 2 or Sniff 1
-  // so the JSONL log contains warm-up + hold_survived + pause_weak + fail!
-  await pressKey(win, 'Return', 80);
-  await waitForState(win, (s) => s.phase === 'sniff_1_warn' || s.phase === 'sniff_1', 10000);
+  // Verify keyboard practice shortcuts directly from warm-up done (2 -> heartbeat check, 3 -> second sniff, 1 -> first sniff)!
+  await pressKey(win, '2', 70);
+  const p2St = await waitForState(win, (s) => s.phase === 'chest_listen_warn' || s.phase === 'chest_listen', 4000);
+  console.log('[verify:tune] practice 2 (heartbeat check) phase:', p2St.phase);
+  await pressKey(win, '3', 70);
+  const p3St = await waitForState(win, (s) => s.phase === 'sniff_2_warn' || s.phase === 'sniff_2', 4000);
+  console.log('[verify:tune] practice 3 (second sniff) phase:', p3St.phase);
+  await pressKey(win, '1', 70);
+  await waitForState(win, (s) => s.phase === 'sniff_1_warn' || s.phase === 'sniff_1', 4000);
   sendKey(win, 'keyDown', 'Space');
   await waitForState(win, (s) => s.phase === 'breathe_pause_1', 10000);
   sendKey(win, 'keyUp', 'Space');
@@ -337,17 +346,23 @@ async function runTuneVerify(win, consoleErrors) {
   await sleep(400);
   await pressKey(win, 'Q', 70);
   await waitForState(win, (s) => s.pausedWeakSignal === true, 3000);
-  await sleep(900);
+  await sleep(700);
   await pressKey(win, 'Q', 70);
   await waitForState(win, (s) => s.pausedWeakSignal === false, 3000);
 
-  // Wait for Sniff 2 and intentionally breathe to test fail judgement logging!
-  await waitForState(win, (s) => s.phase === 'sniff_2', 26000);
+  // Jump to practice 3 (second sniff) and intentionally breathe to test fail judgement logging!
+  await pressKey(win, '3', 70);
+  await waitForState(win, (s) => s.phase === 'sniff_2', 5000);
   const failSt = await waitForState(win, (s) => s.phase === 'result', 10000);
   console.log('[verify:tune] round finished:', JSON.stringify(failSt));
 
+  // Verify pressing 2 from RESULT immediately starts heartbeat check without ending the tune file!
+  await pressKey(win, '2', 70);
+  await waitForState(win, (s) => s.phase === 'chest_listen_warn' || s.phase === 'chest_listen', 4000);
+
   // Return to consent to close the JSONL file cleanly.
-  await clickId(win, 'btn-result-consent');
+  await pressKey(win, 'Escape', 70);
+  await waitForState(win, (s) => s.phase === 'consent', 4000);
   await sleep(250);
 
   if (!failSt.tuneFilePath || !fs.existsSync(failSt.tuneFilePath)) {

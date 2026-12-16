@@ -58,7 +58,15 @@
       <span><kbd>S</kbd> Smile</span>
       <span><kbd>T</kbd> Talk</span>
       <span><kbd>↑</kbd>/<kbd>↓</kbd> Pulse</span>
+      <span><kbd>C</kbd> Hide chest</span>
       <span><kbd>Q</kbd> Weak signal</span>
+    </div>
+
+    <div id="practice-legend" class="practice-legend hidden" aria-label="Practice part shortcuts">
+      <span class="practice-legend-title">PRACTISE</span>
+      <span><kbd>1</kbd> First sniff</span>
+      <span><kbd>2</kbd> Heartbeat check</span>
+      <span><kbd>3</kbd> Second sniff</span>
     </div>
 
     <div id="vitals-strip" class="vitals-strip" aria-label="Live signal status">
@@ -165,38 +173,65 @@
         <span id="check-mode-pill" class="pill pill-sim">SIMULATED</span>
       </div>
 
-      <div class="check-grid">
-        <div id="chk-light" class="check-item">
-          <span class="check-dot"></span>
-          <div>
-            <strong>Light</strong>
-            <div class="check-desc">Even light on your face</div>
-          </div>
+      <div class="check-body">
+        <div class="framing-panel">
+          <svg
+            id="framing-guide-svg"
+            class="framing-svg"
+            role="img"
+            aria-labelledby="framing-svg-title"
+            viewBox="0 0 180 156"
+          >
+            <title id="framing-svg-title">Sitting guide: head and upper chest centered inside the frame</title>
+            <rect class="svg-frame" x="10" y="8" width="160" height="140" rx="12" />
+            <g id="svg-head-group" class="svg-part">
+              <ellipse cx="90" cy="48" rx="24" ry="29" class="svg-stroke" />
+              <circle cx="81" cy="44" r="2.2" class="svg-eye" />
+              <circle cx="99" cy="44" r="2.2" class="svg-eye" />
+              <text x="90" y="100" text-anchor="middle" class="svg-label-head hidden">Head</text>
+            </g>
+            <g id="svg-chest-group" class="svg-part">
+              <path d="M 36 144 C 38 106, 58 92, 90 92 C 122 92, 142 106, 144 144" class="svg-stroke" />
+              <line x1="60" y1="118" x2="120" y2="118" class="svg-chest-band" />
+              <text x="90" y="136" text-anchor="middle" class="svg-label">Upper chest</text>
+            </g>
+          </svg>
+          <div class="framing-caption">Head &amp; chest in frame (no video shown)</div>
         </div>
-        <div id="chk-distance" class="check-item">
-          <span class="check-dot"></span>
-          <div>
-            <strong>Distance &amp; Framing</strong>
-            <div class="check-desc">Face and upper chest in view</div>
+
+        <div class="check-grid">
+          <div id="chk-light" class="check-item">
+            <span class="check-dot"></span>
+            <div>
+              <strong>Light</strong>
+              <div class="check-desc">Even front light on your face</div>
+            </div>
           </div>
-        </div>
-        <div id="chk-stillness" class="check-item">
-          <span class="check-dot"></span>
-          <div>
-            <strong>Stillness</strong>
-            <div class="check-desc">Hold still; steady laptop</div>
+          <div id="chk-distance" class="check-item">
+            <span class="check-dot"></span>
+            <div>
+              <strong>Face &amp; Chest</strong>
+              <div class="check-desc">Head and upper chest in view</div>
+            </div>
           </div>
-        </div>
-        <div id="chk-baseline" class="check-item">
-          <span class="check-dot"></span>
-          <div>
-            <strong>Your Calm Baseline</strong>
-            <div id="chk-baseline-desc" class="check-desc">Measuring calm pulse (12 s avg) &amp; breath...</div>
+          <div id="chk-stillness" class="check-item">
+            <span class="check-dot"></span>
+            <div>
+              <strong>Stillness</strong>
+              <div class="check-desc">Hold still; steady laptop</div>
+            </div>
+          </div>
+          <div id="chk-baseline" class="check-item">
+            <span class="check-dot"></span>
+            <div>
+              <strong>Real Pulse &amp; Breath</strong>
+              <div id="chk-baseline-desc" class="check-desc">Waiting for a real pulse reading...</div>
+            </div>
           </div>
         </div>
       </div>
 
-      <div id="check-hint-bar" class="hint-bar">Checking signal...</div>
+      <div id="check-hint-bar" class="hint-bar" role="status" aria-live="polite">Checking signal...</div>
 
       <div class="baseline-progress-wrap">
         <div id="baseline-progress-fill" class="baseline-progress-fill"></div>
@@ -204,21 +239,30 @@
 
       <div class="baseline-readouts">
         <div class="readout-box">
-          <span class="readout-label">Your Calm Pulse (12 s avg)</span>
-          <strong id="baseline-pulse-val">--</strong>
+          <span class="readout-label">Live Pulse (12 s avg)</span>
+          <strong id="baseline-pulse-val">-- (waiting)</strong>
         </div>
         <div class="readout-box">
           <span class="readout-label">Your Calm Breath</span>
           <strong id="baseline-breath-val">--</strong>
         </div>
         <div class="readout-box">
-          <span class="readout-label">Breath Threshold / Signal</span>
+          <span class="readout-label">Breath Cutoff / Signal</span>
           <strong id="baseline-quality-val">--</strong>
         </div>
       </div>
 
+      <div id="breath-only-offer" class="breath-only-box hidden" role="status" aria-live="polite">
+        <div class="breath-only-text">
+          <strong>No pulse reading after 45 seconds.</strong> Keep sitting still in brighter front light to wait for pulse, or play with breath only (no pulse number will be invented).
+        </div>
+        <button id="btn-play-breath-only" class="btn btn-secondary btn-sm" type="button">
+          Play with Breath Only
+        </button>
+      </div>
+
       <p class="pulse-delay-note">
-        Note: Pulse rate takes about 12 seconds to fill its window and lags behind quick changes. Your breath threshold is set from your own calm breathing, not a fixed number.
+        Note: The bear waits until a real pulse number is read (about 12 s of clean signal). After 45 s without a pulse, you can choose breath-only play.
       </p>
 
       <div class="action-row">
@@ -232,12 +276,12 @@
     </div>
   </section>
 
-  <!-- SCREEN 2B: Guided 40 s Tune Warm-Up (shown only in `pnpm run tune`) -->
+  <!-- SCREEN 2B: Guided Tune Warm-Up + 30 s Pulse Still Check (shown only in `pnpm run tune`) -->
   <section id="screen-tune-warmup" class="overlay-screen hidden" aria-labelledby="title-tune-warmup">
     <div class="paper-card warmup-card">
       <div class="check-header">
         <div>
-          <div class="card-ribbon ribbon-tune">Tune Mode • Guided 40 s Warm-Up</div>
+          <div class="card-ribbon ribbon-tune">Tune Mode • 40 s Warm-Up + 30 s Pulse Still Check</div>
           <h2 id="title-tune-warmup" class="warmup-title">Breathe normally</h2>
           <p id="warmup-instruction" class="muted-copy">Breathe calmly and evenly.</p>
         </div>
@@ -251,25 +295,31 @@
         <span class="wstep" data-step="hold_2">4. Hold 5s</span>
         <span class="wstep" data-step="smile">5. Smile 5s</span>
         <span class="wstep" data-step="talk">6. Talk 5s</span>
+        <span class="wstep" data-step="pulse_still">7. Still 30s</span>
       </div>
 
       <div class="baseline-progress-wrap">
         <div id="warmup-progress-fill" class="baseline-progress-fill"></div>
       </div>
 
-      <div id="warmup-weak-banner" class="hint-bar hidden">Signal weak — warm-up paused. Hold still in even light.</div>
+      <div id="warmup-weak-banner" class="hint-bar hidden" role="status" aria-live="polite">Signal weak — warm-up paused. Hold still in even light.</div>
+      <div id="warmup-chest-tip" class="hint-bar hint-soft hidden"></div>
 
-      <div class="baseline-readouts">
+      <div class="baseline-readouts warmup-readouts-4">
         <div class="readout-box">
           <span class="readout-label">Breath Activity</span>
           <strong id="warmup-activity-val">0.00</strong>
+        </div>
+        <div class="readout-box">
+          <span class="readout-label">Live Pulse</span>
+          <strong id="warmup-pulse-val">--</strong>
         </div>
         <div class="readout-box">
           <span class="readout-label">Raw Chest Trace</span>
           <strong id="warmup-trace-val">--</strong>
         </div>
         <div class="readout-box">
-          <span class="readout-label">Calibrated Threshold</span>
+          <span class="readout-label">Calibrated Cutoff</span>
           <strong id="warmup-thresh-val">--</strong>
         </div>
       </div>
@@ -287,6 +337,12 @@
         <button id="btn-warmup-back" class="btn btn-ghost" type="button">
           Stop &amp; Return to Consent
         </button>
+      </div>
+      <div id="warmup-practice-row" class="practice-row hidden">
+        <span class="practice-row-label">Or practise one part directly:</span>
+        <button id="btn-warmup-p1" class="btn btn-ghost btn-sm" type="button">1: First Sniff</button>
+        <button id="btn-warmup-p2" class="btn btn-ghost btn-sm" type="button">2: Heartbeat Check</button>
+        <button id="btn-warmup-p3" class="btn btn-ghost btn-sm" type="button">3: Second Sniff</button>
       </div>
     </div>
   </section>
@@ -325,6 +381,13 @@
         <button id="btn-result-consent" class="btn btn-ghost" type="button">
           Consent &amp; Source
         </button>
+      </div>
+
+      <div class="practice-row">
+        <span class="practice-row-label">Practise a part (keeps your baseline &amp; tune log):</span>
+        <button id="btn-result-p1" class="btn btn-ghost btn-sm" type="button">1: First Sniff</button>
+        <button id="btn-result-p2" class="btn btn-ghost btn-sm" type="button">2: Heartbeat Check</button>
+        <button id="btn-result-p3" class="btn btn-ghost btn-sm" type="button">3: Second Sniff</button>
       </div>
     </div>
   </section>

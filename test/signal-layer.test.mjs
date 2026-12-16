@@ -54,10 +54,20 @@ test('SDK mapper never invents pulse before confidence > 0 and maps real protobu
   assert.equal(warmFrame.pulse.bpm, null, 'Must never invent a pulse value at 0 confidence');
   assert.ok(warmFrame.breath.activity > 0.25, 'Chest trace should register active breathing fast');
 
-  // After 12 s warm-up, stable pulse & face expression decode cleanly.
+  // After 12 s warm-up, stable pulse & face expression decode cleanly (with fresh breath trace).
   mapper.onMetrics(
     {
-      cardio: { pulseRate: [{ value: 64.4, confidence: 76, stable: true, timestamp: 13_000_000 }] },
+      breathing: {
+        upperTrace: Array.from({ length: 10 }, (_, i) => ({
+          value: Math.sin(i * 0.4) * 0.5,
+          stable: true,
+          timestamp: 12_600_000 + i * 33_000,
+        })),
+      },
+      cardio: {
+        pulseRate: [{ value: 64.4, confidence: 76, stable: true, timestamp: 13_000_000 }],
+        arterialPressureTrace: [{ value: 0.42, confidence: 76, stable: true, timestamp: 13_000_000 }],
+      },
       face: {
         blinking: [{ detected: true, stable: true, timestamp: 13_000_000 }],
         talking: [{ detected: false, stable: true, timestamp: 13_000_000 }],
@@ -69,11 +79,84 @@ test('SDK mapper never invents pulse before confidence > 0 and maps real protobu
 
   const readyFrame = mapper.getFrame(13000);
   assert.equal(readyFrame.pulse.bpm, 64);
+  assert.equal(readyFrame.pulse.rawValue, 64.4);
+  assert.equal(readyFrame.pulse.rawConfidence, 76);
+  assert.equal(readyFrame.pulse.rawStable, true);
   assert.equal(readyFrame.pulse.stable, true);
   assert.equal(readyFrame.face.blink.detected, true);
   assert.equal(readyFrame.face.smile.detected, true);
   assert.equal(readyFrame.face.talk.detected, false);
   assert.equal(readyFrame.judgingReady, true);
+  assert.equal(readyFrame.breathJudgingReady, true);
+  assert.equal(readyFrame.faceJudgingReady, true);
+  assert.equal(readyFrame.pulseJudgingReady, true);
+  assert.equal(readyFrame.diagnostics.groupCounts.cardioPulseRate, 2);
+  assert.equal(readyFrame.diagnostics.groupCounts.cardioPulseRateNonZeroConf, 1);
+  assert.equal(readyFrame.diagnostics.groupCounts.cardioApTrace, 1);
+  assert.equal(readyFrame.diagnostics.groupCounts.cardioApTraceNonZeroConf, 1);
+});
+
+test('short faults (< 1 s) do not pause judging; chest-only loss keeps face & pulse ready', () => {
+  const mapper = new SmartSpectraSignalMapper();
+  mapper.setCameraActive(true, 0);
+  mapper.onValidationStatus(0, 'OK', 1000);
+  mapper.onMetrics(
+    {
+      breathing: {
+        rate: [{ value: 14, confidence: 36, stable: false, timestamp: 1_500_000 }],
+        upperTrace: Array.from({ length: 12 }, (_, i) => ({
+          value: Math.sin(i * 0.5) * 0.6,
+          stable: true,
+          timestamp: 1_100_000 + i * 33_000,
+        })),
+      },
+      cardio: { pulseRate: [{ value: 68, confidence: 80, stable: true, timestamp: 1_500_000 }] },
+      face: {
+        expression: [{ stable: true, timestamp: 1_500_000, scores: [{ type: 5, confidence: 10 }] }],
+      },
+    },
+    1500,
+  );
+
+  // OK validation with periodic breathing-rate conf=36 must stay ready when chest trace is fresh!
+  const okFrame = mapper.getFrame(1500);
+  assert.equal(okFrame.breathJudgingReady, true);
+  assert.equal(okFrame.faceJudgingReady, true);
+  assert.equal(okFrame.pulseJudgingReady, true);
+
+  // Short CHEST_NOT_VISIBLE glitch (600 ms < 1000 ms grace) must NOT pause breath judging.
+  mapper.onValidationStatus(7, 'Chest not visible', 2000);
+  const shortGlitch = mapper.getFrame(2600);
+  assert.equal(shortGlitch.breathJudgingReady, true);
+  assert.equal(shortGlitch.faceJudgingReady, true);
+
+  // Sustained CHEST_NOT_VISIBLE (1200 ms >= 1000 ms) pauses breath, keeps face & pulse ready!
+  const longChestLoss = mapper.getFrame(3200);
+  assert.equal(longChestLoss.breathJudgingReady, false);
+  assert.equal(longChestLoss.faceJudgingReady, true);
+  assert.equal(longChestLoss.pulseJudgingReady, true);
+
+  // Sustained EXCESSIVE_MOTION (>= 1000 ms) pauses both breath and face.
+  mapper.onValidationStatus(12, 'Excessive motion', 4000);
+  const shortMotion = mapper.getFrame(4600);
+  assert.equal(shortMotion.faceJudgingReady, true);
+  const longMotion = mapper.getFrame(5100);
+  assert.equal(longMotion.faceJudgingReady, false);
+  assert.equal(longMotion.breathJudgingReady, false);
+
+  // Diagnostics track FPS, frame size, frames sent/dropped, and SDK error code.
+  mapper.onVideoFrameMeta(1280, 720);
+  for (let i = 0; i < 10; i++) {
+    mapper.onFrameSentThrough(i !== 5, 6_000_000 + i * 33_333, 6000 + i * 33);
+  }
+  mapper.onSdkError(14);
+  const diagFrame = mapper.getFrame(6400);
+  assert.equal(diagFrame.diagnostics.frameWidth, 1280);
+  assert.equal(diagFrame.diagnostics.frameHeight, 720);
+  assert.ok(diagFrame.diagnostics.measuredFps >= 25 && diagFrame.diagnostics.measuredFps <= 35);
+  assert.equal(diagFrame.diagnostics.framesSentThrough, 9);
+  assert.equal(diagFrame.diagnostics.framesDropped, 1);
+  assert.equal(diagFrame.diagnostics.lastErrorCode, 14);
 });
 
 test('simulated source responds to breath hold, face keys, pulse keys, and weak-signal toggle', () => {

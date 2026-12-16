@@ -10,6 +10,12 @@ export const PULSE_WINDOW_SECONDS = 12;
 export const BREATH_RATE_WINDOW_SECONDS = 30;
 
 /**
+ * Short transient validation faults under this duration (ms) do not pause judging.
+ */
+export const SHORT_FAULT_GRACE_MS = 1000;
+export const NO_FACE_GRACE_MS = 600;
+
+/**
  * Mirrors SmartSpectra ValidationCode integer values.
  * @see https://smartspectra.presagetech.com/docs/nodejs/api-reference
  */
@@ -32,37 +38,43 @@ export const VALIDATION_CODE_TO_KEY = Object.freeze({
   17: 'FACE_NOT_FORWARD',
 });
 
+/**
+ * One plain, actionable instruction per validation code (STE).
+ */
 export const VALIDATION_HINTS = Object.freeze({
-  OK: 'Good signal.',
-  NO_FACE_FOUND: 'Show your face to the camera.',
-  MULTIPLE_FACES_FOUND: 'Keep only one person in view.',
-  FACE_NOT_CENTERED: 'Center your face in the frame.',
-  FACE_SIZE_OUT_OF_RANGE: 'Adjust your distance from the camera.',
-  TOO_DARK: 'Add even light on your face.',
-  TOO_BRIGHT: 'Reduce bright light or backlight.',
-  CHEST_NOT_VISIBLE: 'Tilt the screen so your upper chest is in view.',
-  CAMERA_TUNING: 'Wait a moment while the camera adjusts.',
+  OK: 'Good position.',
+  NO_FACE_FOUND: 'Sit in front of the screen so I can see your face.',
+  MULTIPLE_FACES_FOUND: 'Keep only one person in front of the camera.',
+  FACE_NOT_CENTERED: 'Center your face and chest in the frame.',
+  FACE_SIZE_OUT_OF_RANGE: 'Move slightly back or closer so your face fits the outline.',
+  TOO_DARK: 'Add front light on your face.',
+  TOO_BRIGHT: 'Reduce bright light behind or on your face.',
+  CHEST_NOT_VISIBLE: 'Move back a little: I must see your chest.',
+  CAMERA_TUNING: 'Hold still while the camera adjusts.',
   FRAME_RATE_TOO_LOW: 'Add light or close heavy apps for a steady frame rate.',
   EXCESSIVE_MOTION: 'Hold still.',
-  FACE_TOO_CLOSE: 'Move slightly back from the camera.',
-  FACE_TOO_FAR: 'Move closer to the camera.',
-  FACE_TOO_HIGH: 'Move slightly down or tilt the camera up.',
-  FACE_TOO_LOW: 'Move slightly up or tilt the camera down.',
-  FACE_NOT_FORWARD: 'Face the camera directly.',
-  SIGNAL_WEAK: 'Reading is weak. Hold still in even light.',
+  FACE_TOO_CLOSE: 'Move back a little.',
+  FACE_TOO_FAR: 'Move closer a little.',
+  FACE_TOO_HIGH: 'Tilt the screen up or sit slightly lower.',
+  FACE_TOO_LOW: 'Tilt the screen down or sit slightly taller.',
+  FACE_NOT_FORWARD: 'Face the screen directly.',
+  SIGNAL_WEAK: 'Hold still in even front light.',
 });
 
-export const MIN_BREATH_QUALITY_FOR_JUDGING = 40;
-export const MIN_OVERALL_QUALITY_FOR_JUDGING = 40;
+export const MIN_BREATH_QUALITY_FOR_JUDGING = 30;
+export const MIN_FACE_QUALITY_FOR_JUDGING = 35;
+export const MIN_OVERALL_QUALITY_FOR_JUDGING = 30;
 
 /**
  * Build structured validation flags from a validation code key and hint.
  */
 export function buildValidationState(codeKey, rawHint = '') {
   const code = VALIDATION_HINTS[codeKey] ? codeKey : 'SIGNAL_WEAK';
-  const hint = rawHint && rawHint.trim().length > 0 ? rawHint.trim() : VALIDATION_HINTS[code];
+  const hint = VALIDATION_HINTS[code] || rawHint || 'Hold still in even front light.';
+  const rawSdkHint = rawHint && rawHint.trim().length > 0 ? rawHint.trim() : hint;
 
   const lightOk = code !== 'TOO_DARK' && code !== 'TOO_BRIGHT' && code !== 'FRAME_RATE_TOO_LOW';
+  const chestOk = code !== 'CHEST_NOT_VISIBLE';
   const distanceOk =
     code !== 'FACE_TOO_CLOSE' &&
     code !== 'FACE_TOO_FAR' &&
@@ -84,7 +96,9 @@ export function buildValidationState(codeKey, rawHint = '') {
     ok: code === 'OK',
     code,
     hint,
+    rawSdkHint,
     lightOk,
+    chestOk,
     distanceOk,
     stillnessOk,
     faceOk,
@@ -102,6 +116,7 @@ export function createEmptySignalFrame(source, timestampMs = 0) {
     validation: buildValidationState('CAMERA_TUNING', 'Waiting for signal.'),
     breath: {
       rateBpm: null,
+      rateConfidence: 0,
       traceValue: null,
       activity: 0,
       exhaling: false,
@@ -112,6 +127,9 @@ export function createEmptySignalFrame(source, timestampMs = 0) {
     },
     pulse: {
       bpm: null,
+      rawValue: null,
+      rawConfidence: 0,
+      rawStable: false,
       traceValue: null,
       quality: 0,
       stable: false,
@@ -124,35 +142,80 @@ export function createEmptySignalFrame(source, timestampMs = 0) {
       talk: { detected: false, quality: 0, stable: false },
       stillness: { score: 1, quality: 0, stable: false },
     },
+    diagnostics: {
+      measuredFps: null,
+      frameWidth: null,
+      frameHeight: null,
+      framesSentThrough: 0,
+      framesDropped: 0,
+      metricsPackets: 0,
+      groupCounts: {
+        breathingRate: 0,
+        breathingUpperTrace: 0,
+        breathingLowerTrace: 0,
+        cardioPulseRate: 0,
+        cardioPulseRateNonZeroConf: 0,
+        cardioApTrace: 0,
+        cardioApTraceNonZeroConf: 0,
+        cardioHrv: 0,
+        faceLandmarks: 0,
+        faceBlink: 0,
+        faceTalk: 0,
+        faceExpression: 0,
+      },
+      lastErrorCode: null,
+    },
     overallQuality: 0,
     judgingReady: false,
+    breathJudgingReady: false,
+    faceJudgingReady: false,
+    pulseJudgingReady: false,
   };
 }
 
 /**
- * Compute overall quality and whether judging may run.
- * Judging pauses whenever validation fails or breath/overall quality is weak.
+ * Compute overall quality and per-channel judging readiness.
+ *
+ * Key rules:
+ * - Short transient faults (< 1 s) are absorbed via `faultGraceActive` so brief
+ *   glitches do not pause the game.
+ * - When ONLY the chest is lost (`CHEST_NOT_VISIBLE`), `faceJudgingReady` and
+ *   `pulseJudgingReady` remain true while `breathJudgingReady` pauses.
  */
-export function evaluateJudgingReadiness(frame) {
-  const valOk = Boolean(frame.validation && frame.validation.ok);
+export function evaluateJudgingReadiness(frame, options = {}) {
+  const breathFaultActive = options.breathFaultActive ?? !frame.validation?.ok;
+  const faceFaultActive =
+    options.faceFaultActive ??
+    Boolean(frame.validation && !frame.validation.ok && frame.validation.code !== 'CHEST_NOT_VISIBLE');
+
   const breathQ = clamp(frame.breath?.quality ?? 0, 0, 100);
   const pulseQ = clamp(frame.pulse?.quality ?? 0, 0, 100);
   const faceQ = clamp(frame.face?.stillness?.quality ?? 0, 0, 100);
 
-  // Breath is the primary fast signal for the bear round; pulse warms up over 12 s.
-  // Weight breath and face readiness heavily; include pulse when it has warmed up.
   let overall = breathQ * 0.55 + faceQ * 0.25 + (pulseQ > 0 ? pulseQ * 0.2 : breathQ * 0.2);
-  if (!valOk) {
+  if (breathFaultActive && faceFaultActive) {
     overall = Math.min(overall, 25);
+  } else if (breathFaultActive) {
+    // Chest lost only: face still valid, keep honest partial overall quality.
+    overall = Math.min(overall, 55);
   }
   overall = Math.round(clamp(overall, 0, 100));
 
-  const judgingReady =
-    valOk &&
-    breathQ >= MIN_BREATH_QUALITY_FOR_JUDGING &&
-    overall >= MIN_OVERALL_QUALITY_FOR_JUDGING;
+  const breathJudgingReady = !breathFaultActive && breathQ >= MIN_BREATH_QUALITY_FOR_JUDGING;
+  const faceJudgingReady = !faceFaultActive && faceQ >= MIN_FACE_QUALITY_FOR_JUDGING;
+  const pulseJudgingReady = !faceFaultActive && pulseQ >= 40 && frame.pulse?.bpm != null;
 
-  return { overallQuality: overall, judgingReady };
+  // Overall judgingReady is true when breath (primary) is ready; phase-specific
+  // logic in BearRoundEngine checks breathJudgingReady vs faceJudgingReady directly.
+  const judgingReady = breathJudgingReady && overall >= MIN_OVERALL_QUALITY_FOR_JUDGING;
+
+  return {
+    overallQuality: overall,
+    judgingReady,
+    breathJudgingReady,
+    faceJudgingReady,
+    pulseJudgingReady,
+  };
 }
 
 export function clamp(value, min, max) {

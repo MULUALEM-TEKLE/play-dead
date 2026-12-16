@@ -7,10 +7,11 @@ Play Dead is a macOS desktop game built with Electron, Three.js, and the Presage
 ## What this first playable includes
 
 - **Signal layer:** One interface with two sources: the real SmartSpectra SDK (`3.5.0`) and a keyboard simulated source. The game logic does not change between sources. The screen always shows `SIMULATED` when the simulated source runs. Weak readings pause the judging.
-- **Consent screen and start check:** Camera is off by default. Before the round starts, the app checks light, distance, stillness, and your own calm pulse and breath baseline. Your breath threshold is set from your own calm breathing, not from a fixed number.
-- **Tune mode (`pnpm run tune`):** Runs a 40-second guided warm-up (breathe 10 s, hold 5 s, breathe 10 s, hold 5 s, smile 5 s, talk 5 s) before the bear round and writes numbers only to `_/tune/<run>.jsonl` (outside git). Normal `pnpm start` writes nothing.
-- **The Bear round:** Full round from approach to result card, with instant retry (`R` or `Enter`).
+- **Consent screen and truthful start check:** Camera is off by default. Before the round starts, a simple drawn head-and-chest outline (no camera image) and one plain instruction line at a time help you sit in frame. The bear waits until a real live pulse number is read (never invented). After 45 seconds without a pulse, the screen says so and offers to play with breath only.
+- **Tune mode (`pnpm run tune`):** Runs a 40-second guided calibration (`breathe 10 s`, `hold 5 s`, `breathe 10 s`, `hold 5 s`, `smile 5 s`, `talk 5 s`) followed by a **30-second stillness check for the pulse** with a countdown, and writes numbers & SDK stream diagnostics only to `_/tune/<run>.jsonl` (outside git). Normal `pnpm start` writes nothing.
+- **The Bear round & practice keys:** Full round from approach to result card, with instant retry (`R` or `Enter`) and direct keyboard practice shortcuts (`1` first sniff, `2` heartbeat check, `3` second sniff) so one lost round does not end a camera test sitting.
   - Breath holds last at most **8 seconds**, with clear pauses to breathe between holds.
+  - Short validation glitches under 1 second do not pause the game. When only the chest is lost (`CHEST_NOT_VISIBLE`), face signals still judge and the heartbeat check does not pause.
   - Pulse readings average the last **12 seconds**. During the chest listen, you may breathe softly, and the game compares your pulse only to your own calm baseline. Slower pulse makes the bear lose interest faster.
   - Fail is funny, not frightening: the bear sits down in the snow, crosses its arms, and stares at you.
   - Plain-English error recovery: if camera permission, internet, key validation, or quota fails, the screen says what to do and offers a direct switch to Simulated mode.
@@ -53,15 +54,17 @@ Use tune mode to check how well breath holds separate from normal breathing on y
 pnpm run tune
 ```
 
-1. Read the tune notice on the consent screen. Tune mode saves numbers only on this Mac in `_/tune/tune-<timestamp>-<source>.jsonl` (outside git). It never saves pictures, video frames, face points, or your API key. Normal `pnpm start` writes nothing.
-2. Complete the start check and follow the 40-second guided warm-up (`breathe 10 s`, `hold 5 s`, `breathe 10 s`, `hold 5 s`, `smile 5 s`, `talk 5 s`), then play the bear round.
-3. Summarize the run file:
+1. Read the tune notice on the consent screen. Tune mode saves numbers and stream diagnostics only on this Mac in `_/tune/tune-<timestamp>-<source>.jsonl` (outside git). It never saves pictures, video frames, face points, or your API key. Normal `pnpm start` writes nothing.
+2. Complete the truthful Start Check (sit so head and upper chest fit the drawn outline; wait for a live pulse number, or use the 45-second breath-only option if no pulse arrives).
+3. Follow the 70-second tune sequence: 40 s breath/hold/smile/talk calibration (`breathe 10 s`, `hold 5 s`, `breathe 10 s`, `hold 5 s`, `smile 5 s`, `talk 5 s`) followed by the **30 s pulse still check** with a countdown.
+4. Play the bear round, and use `1` (first sniff), `2` (heartbeat check), or `3` (second sniff) at any time after calibration to practise individual parts in the same tune run.
+5. Summarize the run file (add `--replay` to compare before/after breath gating on recorded data):
 
 ```sh
 node scripts/read-tune.mjs _/tune/<file>.jsonl
 ```
 
-The summary reports breathe-vs-hold separation, reading delay, weak-signal time, warm-up smile and talk checks, every judgement, and any flagged wrong judgements.
+If no pulse arrived during the run, the very first line of the summary prints a missing-pulse warning. The summary also reports metric group arrival rates, raw pulse confidence/stability, FPS, frame size, validation status timeline, SDK errors, breathe-vs-hold separation, reading delay, breath & face weak-signal time, and flagged judgements.
 
 ## Set up the Presage API key for Live Camera mode
 
@@ -97,9 +100,11 @@ Click **Play Simulated (No Camera)** on the consent screen. The screen always sh
 | `B` | Blink |
 | `S` | Smile |
 | `T` | Talk |
-| `Up Arrow` / `Down Arrow` | Raise or lower target pulse |
+| `ArrowUp` / `ArrowDown` | Raise or lower target pulse |
+| `C` | Toggle chest-not-visible (tests face-only judging while chest is lost) |
 | `Q` | Toggle weak signal (pauses judging) |
 | `M` | Toggle motion warning during start check |
+| `1` / `2` / `3` | Practise first sniff / heartbeat check / second sniff (keeps baseline & tune log) |
 | `R` | Instant retry |
 | `Esc` | Stop session and return to consent screen |
 
