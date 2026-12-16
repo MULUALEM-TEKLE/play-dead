@@ -68,6 +68,7 @@ class Pose:
         self.p = self.B.copy()
         self.r = np.tile(I, (len(self.B), 1, 1))
         self.sit = 0
+        self.step_weight = 0
         self.feet = [(self.B[k].copy(), I) for _, _, k, _ in legs]
 
     def trunk(self, shift, rot=I, pivot=(0, 0.68, -0.78)):
@@ -92,18 +93,35 @@ class Pose:
             d = target - start
             la, lb = length(self.B[b] - self.B[a]), length(self.B[k] - self.B[b])
             direction = unit(d)
-            distance = np.clip(length(d), abs(la - lb) + 0.025, la + lb - 0.00057)
+            reach = length(d)
+            if self.step_weight:
+                # The bend radius shrinks as sqrt(remaining reach). Ease the
+                # girdle toward the paw before full extension, with 11 mm
+                # in reserve. Blend from the standing length on the first step.
+                cap, softness = la + lb - 0.011, 0.032
+                distance = cap - softness * np.logaddexp(0, (cap - reach) / softness)
+                rest = length(self.B[k] - self.B[a])
+                distance = rest + self.step_weight * (distance - rest)
+            else:
+                distance = np.clip(reach, abs(la - lb) + 0.025, la + lb - 0.00057)
+            assert abs(la - lb) < distance < la + lb
             start = target - direction * distance
             along = (la * la - lb * lb + distance * distance) / (2 * distance)
             radius = sqrt(max(0, la * la - along * along))
             original = unit(self.B[k] - self.B[a])
             pole = self.B[b] - self.B[a]
             pole -= original * (pole @ original)
-            bend = self.r[a] @ (pole + (-1 if front else 1) * Z * max(0, radius - length(pole)) * 2)
-            if not front and self.sit:
-                side = 1 if index == 2 else -1
-                # Fold the hind limb out beside the seated body.
-                bend = (1 - self.sit) * bend + self.sit * (side * 0.137 * X - 0.036 * Y - 0.094 * Z)
+            if self.step_weight:
+                # Keep the pole independent of the bend radius. During a sit,
+                # swing each hock around the flank and then under the rump.
+                side = 1 if index % 2 == 0 else -1
+                angle = 0.13 + 2.52 * self.sit
+                axis = -Z + side * X * 0.12 if front else cos(angle) * Z + side * sin(angle) * X
+                bend = self.r[a] @ ((1 - self.step_weight) * unit(pole) + self.step_weight * axis)
+            else:
+                bend = self.r[a] @ (
+                    pole + (-1 if front else 1) * Z * max(0, radius - length(pole)) * 2
+                )
             elbow = start + direction * along + unit(bend - direction * (bend @ direction)) * radius
             self.p[a], self.p[b], self.p[k] = start, elbow, target
             self.p[toe] = target + foot_r @ (self.B[toe] - self.B[k])
@@ -257,11 +275,12 @@ def look(p, t):
 def offended(p, t):
     # Hitch back. Step the hind paws under the centre of mass one at
     # a time. The forefeet hang free only once the haunches take over.
-    recoil = pulse(t, 0.04, 0.31, 1.29)
+    p.step_weight = ease(t, 0, 0.36)
+    recoil = pulse(t, 0.04, 0.405, 1.29)
     brace = ease(t, 0.69, 1.96)
-    sit = ease(t, 1.03, 2.28)
+    sit = ease(t, 1.16, 2.28)
     settle = pulse(t, 2.05, 2.32, 2.79)
-    huff = pulse(t, 3.08, 3.27, 3.76)
+    huff = pulse(t, 3.08, 3.305, 3.76)
     blinked = blink(t, 0.065, 0.085, 0.04, 0.18)
     p.sit = ease(t, 0.86, 2.17)
     lean = -53 * sit + 2.3 * settle + 1.4 * huff
@@ -274,17 +293,18 @@ def offended(p, t):
         [0, 0.52, -0.78],
     )
     for j in (2, 3):
-        u = ease(t, 0.32 if j == 2 else 0.83, 0.85 if j == 2 else 1.34)
+        a = np.clip((t * 30 - (9 if j == 2 else 25)) / 17, 0, 1)
+        u = ease(a, 0, 1)
         side = 1 if j == 2 else -1
         wrist = legs[j][2]
         p.feet[j] = (
-            p.B[wrist] + Z * 0.302 * u + Y * 0.078 * sin(pi * u) + X * 0.036 * side * u,
+            p.B[wrist] + Z * 0.302 * u + Y * 0.063 * sin(pi * a) ** 2 + X * 0.014 * side * u,
             rotation(0, side * 16 * u),
         )
-        p.p[legs[j][0]] += p.sit * (Y * 0.133 + X * side * 0.047 + Z * 0.085)
+        p.p[legs[j][0]] += p.sit * (Y * 0.175 + X * side * 0.006 + Z * 0.085)
     for j in (0, 1):
         side = 1 if j == 0 else -1
-        u = ease(t, 1.17 + j * 0.085, 2.21 + j * 0.085)
+        u = ease(t, 1.30 + j * 0.1, 1.96 + j * 0.1)
         a, k, wrist, toe = legs[j]
         paw = p.p[a] + [side * -0.05, -0.438, 0.184]
         paw += Y * (0.04 * sin(pi * u) + 0.014 * huff - 0.005 * side * sit)
@@ -312,20 +332,30 @@ def offended(p, t):
 
 stride = 0.88
 period = 40 / 30
-swing = 0.375
+swing = 22 / 40
 phases = [0.2, 0.7, 0, 0.5]
 
 
-def lifted(u, front):
-    # The toes break last and clear the ground before the foot swings.
+def stroke(u):
+    # Spread acceleration over the whole swing. The two halves have
+    # matching velocity at mid-stride and zero speed at each plant.
+    r = min(u, 1 - u)
+    progress = r * r * (2 + 0.085 * (1 - 2 * r))
+    return progress if u < 0.5 else 1 - progress
+
+
+def lifted(u, front, scale=1):
+    # A squared arc lands with zero vertical and angular velocity.
     arc = sin(pi * u) ** 2
-    pitch = (24 if front else 14) * pulse(u, 0, 0.32, 0.69) - 6 * pulse(u, 0.62, 0.81, 1)
-    height = (0.086 if front else 0.070) * arc + 0.026 * sin(pi * u)
-    return height, pitch
+    pitch = (10 if front else 7) * arc * cos(pi * u)
+    height = (0.057 if front else 0.048) * arc
+    return height * scale, pitch * scale
 
 
 def walk(p, t):
-    s = t / period
+    p.step_weight = 1
+    # Wrap with a planted diagonal during the transfer of weight.
+    s = (t + 6 / 30) / period
     phase = 2 * pi * s
     stride_roll = sin(phase - 0.56)
     p.trunk(
@@ -343,13 +373,13 @@ def walk(p, t):
         u = (s - phases[j]) % 1
         a = min(1, u / swing)
         side = 1 if j % 2 == 0 else -1
-        advance = stride * (ease(a, 0, 1) - u - 0.5 * (1 - swing))
+        advance = stride * (stroke(a) - u - 0.5 * (1 - swing))
         height, pitch = lifted(a, j < 2)
         p.feet[j] = (
-            p.B[k] + Z * advance + Y * height + X * (side * 0.024 * sin(pi * a) ** 2),
+            p.B[k] + Z * advance + Y * height + X * (side * 0.016 * sin(pi * a) ** 2),
             rotation(pitch),
         )
-        p.p[top] += Z * 0.31 * advance + Y * 0.012 * sin(2 * pi * u - 0.62)
+        p.p[top] += Z * 0.31 * advance + Y * (0.8 * height + 0.012 * sin(2 * pi * u - 0.62))
 
 
 def leave(p, t):
@@ -358,13 +388,15 @@ def leave(p, t):
     # space between picks, including during the change of heading.
     center = np.array([0.0, 0.0, -0.4])
     turn = 162
-    heading = lambda time: turn * ease(time, 0.17, 3.42)
-    progress = ease(t, 3.3, 4.98)
+    yaw = turn * ease(t, 0.10, 3.56)
+    progress = ease(t, 3.42, 5.07)
     away = rotation(0, turn) @ Z
     steps = 0.564
-    sway = sin(2 * pi * (t - 0.16) / 1.02)
+    frame = t * 30
+    cycle_frames = 34
+    sway = sin(2 * pi * (t - 0.16) / (cycle_frames / 30))
     moving = ease(t, 0, 0.23) * (1 - ease(t, 4.59, 5.17))
-    yaw = heading(t)
+    p.step_weight = ease(t, 0, 0.33) * (1 - ease(t, 4.88, 5.2))
     shift = rotation(0, yaw) @ (X * 0.026 * sway - Y * (0.014 + 0.009 * sway * sway)) * moving
     p.trunk(shift + steps * progress * away, rotation(0, yaw, 2.5 * sway * moving), center)
     lead = pulse(t, 0.02, 0.68, 3.27)
@@ -374,29 +406,25 @@ def leave(p, t):
     p.child(25, rotation(1.6 * sin(t * 5 - 0.36) * moving, 7 * lead))
     p.face(lids=blink(t, 0.21), ears=(11 * lead, 17 * lead), gaze=10 * lead, down=3 * moving)
     for j, (top, _, k, _) in enumerate(legs):
+        # The forepaw follows the opposite hind paw six frames later.
+        # Move along the chord between plants. A circular path whips
+        # the toes sideways at peak swing speed.
         first = j in (0, 3)
-        start = (0.08 if first else 0.58) + (0.065 if j < 2 else 0)
-        elapsed = (t - start) / 1.02
-        cycle = int(np.floor(elapsed))
-        stance = 0
-        height = pitch = distance = 0
-        if cycle >= 0:
-            target = lambda c: (
-                0 if c < 0 else (turn if c >= 2 else heading(start + 1.02 * c + 0.74))
-            )
-            a = max(0, min(1, (elapsed - cycle) / 0.43))
-            if cycle <= 2:
-                stance = target(cycle - 1) + (target(cycle) - target(cycle - 1)) * ease(a, 0, 1)
-                height, pitch = lifted(a, j < 2)
-            else:
-                stance = turn
-        start_step = [3.62, 4.36, 3.29, 4.06][j]
-        u = np.clip((t - start_step) / 0.57, 0, 1)
-        if u > 0:
-            height, pitch = lifted(u, j < 2)
-            distance = steps * ease(u, 0, 1)
-        offset = rotation(0, stance) @ (p.B[k] - center)
-        target = center + offset + Y * height + away * distance
+        start = (1 if first else 18) + (6 if j < 2 else 0)
+        elapsed = (frame - start) / cycle_frames
+        cycle = int(np.clip(np.floor(elapsed), 0, 2))
+        a = np.clip(2 * (elapsed - cycle), 0, 1)
+        bias = -4 if first else 4
+        headings = (0, turn / 3 + bias, 2 * turn / 3 + bias, turn)
+        prev, end = headings[cycle : cycle + 2]
+        blend = stroke(a)
+        stance = prev + (end - prev) * blend
+        offset = p.B[k] - center
+        pivot = (1 - blend) * (rotation(0, prev) @ offset) + blend * (rotation(0, end) @ offset)
+        start_step = [111, 131, 105, 125][j]
+        u = np.clip((frame - start_step) / 20, 0, 1)
+        height, pitch = lifted(u, j < 2) if u > 0 else lifted(a, j < 2, 0.75)
+        target = center + pivot + Y * height + away * steps * stroke(u)
         p.feet[j] = (target, rotation(pitch, stance))
         p.p[top] += 0.31 * (target - p.skin(top, p.B[k])) * [1, 0, 1]
 

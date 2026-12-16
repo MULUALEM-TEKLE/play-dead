@@ -1,4 +1,4 @@
-"""Reload a GLB in factory Blender. Check the actual skinned vertices at 30 Hz."""
+"""Reload a GLB in factory Blender. Check skinned contact at keys and between keys."""
 
 import json
 from pathlib import Path
@@ -49,6 +49,24 @@ def coordinates(obj):
     return points.reshape(-1, 3)[:, [0, 2, 1]] * [1, 1, -1]
 
 
+def check_spikes(name, frames):
+    # Sample the reimported animation at half a 24 fps frame, as in jerk.py.
+    # Include the second difference across a loop's repeated endpoint.
+    count = round(frames * 48 / scene.render.fps)
+    points = []
+    for t in np.linspace(0, frames, count + 1):
+        scene.frame_set(int(t), subframe=t % 1)
+        points.append([tuple(bone.matrix.translation) for bone in arm.pose.bones])
+    if name in ("breathe", "sniff", "walk"):
+        points.append(points[1])
+    spikes = np.linalg.norm(np.diff(points, n=2, axis=0), axis=2)
+    sample, joint = np.unravel_index(spikes.argmax(), spikes.shape)
+    peak = spikes[sample, joint]
+    bone = arm.pose.bones[int(joint)].name
+    print(name, "peak spike %.3f mm" % (1000 * peak), bone)
+    assert peak < 0.005, (name, bone, sample + 1, peak)
+
+
 body, head = objects["BodyCoat"], objects["HeadCoat"]
 rest = coordinates(body)
 skull = coordinates(head)
@@ -77,9 +95,18 @@ for name in expected:
     arm.animation_data.action = action
     arm.animation_data.action_slot = action.slots[0]
     frames = round(action.frame_range[1])
+    check_spikes(name, frames)
     floor, drift = 1, 0
     prev = [None] * 4
     for frame in range(frames + 1):
+        if frame:
+            # Interpolating local rotations can move a paw between two
+            # identical world-space plants. Check that midpoint as well.
+            scene.frame_set(frame - 1, subframe=0.5)
+            midpoint = coordinates(body.evaluated_get(depg))
+            floor = min(floor, midpoint[:, 1].min())
+            if name == "walk":
+                midpoint[:, 2] += 0.66 * (frame - 0.5) / 30
         scene.frame_set(frame)
         mesh = coordinates(body.evaluated_get(depg))
         face = coordinates(head.evaluated_get(depg))
@@ -100,7 +127,8 @@ for name in expected:
                 continue
             supports += 1
             if prev[index] is not None:
-                drift = max(drift, np.linalg.norm(pad - prev[index], axis=1).max())
+                for sample in (pad, midpoint[mask]):
+                    drift = max(drift, np.linalg.norm(sample - prev[index], axis=1).max())
             prev[index] = pad
         assert supports > 0, (name, frame)
         if frame == 0:

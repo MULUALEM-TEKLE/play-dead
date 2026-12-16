@@ -44,10 +44,21 @@ All clips use 30 fps. Loop clips include the first pose again at the end.
 
 ## Checks
 
-59,640 triangles, 44 bones, 10.90 MB. A fresh Blender import passed all 909 frame samples. No paw sank into the ground beyond rounding error. The largest measured change between consecutive planted sole positions was 0.053 mm. The walk check includes the forward speed above. The three loops close and the end of lean-in matches the start of ear-to-chest.
+59,640 triangles, 44 bones, 10.90 MB. A fresh Blender import passed all 909 keyed poses. Planted paws moved less than 0.001 mm between keys at 30 fps. At the midpoint between keys the worst drift was 0.239 mm. The lowest point was 0.225 mm below ground. The walk check includes the forward speed above. The three loops close and the end of lean-in matches the start of ear-to-chest.
 
 The side views in [Nature Track](https://www.nature-track.com/Mar-8-25_Black_or_Grizzly_Bear.html) and [The Spokesman-Review](https://www.spokesman.com/stories/2016/aug/30/grizzly-bears-ranging-montanas-big-hole-valley/) helped set the stride and the order of paw lifts. The timing is hand keyed. The photos stay outside the project.
 
-## Remaining visual limitation
+## Leg motion
 
-The hind knees splay out a little too far in the seated pose.
+The old solver let a leg nearly straighten before moving its shoulder or hip. The bend then collapsed in one frame. The stepping clips now move the shoulder or hip earlier and keep the bend direction independent of leg extension. The new paw paths ease into lift and landing. The seated knees are 0.34 m apart, down from 0.42 m.
+
+Each spike is the change in a joint's displacement over two successive sample intervals. Blender sampled the imported file at about 48 Hz.
+
+| Peak spike | Before | After |
+|---|---:|---:|
+| walk | 24.68 mm | 4.84 mm |
+| walk across the loop boundary | 50.77 mm | 4.62 mm |
+| offended | 34.48 mm | 4.25 mm |
+| leave | 29.01 mm | 4.43 mm |
+
+The right elbow's last step in walk fell from 59.16 mm to 8.63 mm. The other five clips are unchanged. The seated forepaws still hang quite stiffly.
