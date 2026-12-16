@@ -269,8 +269,11 @@ test('smile and talk during close inspection trigger funny causes of life and in
   assert.equal(engine.baseline.pulseBpm, 68);
 });
 
-test('formatDeadDuration formats minutes and seconds cleanly', () => {
-  assert.equal(formatDeadDuration(0), '0 min 0 s');
-  assert.equal(formatDeadDuration(44), '0 min 44 s');
+test('formatDeadDuration uses seconds under 60 s and minutes only from 60 s', () => {
+  assert.equal(formatDeadDuration(0), '0 seconds');
+  assert.equal(formatDeadDuration(1), '1 second');
+  assert.equal(formatDeadDuration(39), '39 seconds');
+  assert.equal(formatDeadDuration(59), '59 seconds');
+  assert.equal(formatDeadDuration(60), '1 min 0 s');
   assert.equal(formatDeadDuration(102), '1 min 42 s');
 });

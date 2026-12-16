@@ -58,7 +58,8 @@ async function waitForState(win, predicate, timeoutMs = 25000, pollMs = 80) {
   throw new Error(`Timed out waiting for state. Last state: ${JSON.stringify(last)}`);
 }
 
-module.exports = async function runVerifyDriver(win, app) {
+module.exports = async function runVerifyDriver(win, app, options = {}) {
+  const tuneMode = Boolean(options.tuneMode);
   fs.mkdirSync(SHOTS_DIR, { recursive: true });
   fs.rmSync(FRAMES_DIR, { recursive: true, force: true });
   fs.mkdirSync(FRAMES_DIR, { recursive: true });
@@ -71,6 +72,16 @@ module.exports = async function runVerifyDriver(win, app) {
 
   await new Promise((resolve) => win.webContents.once('did-finish-load', resolve));
   await waitForState(win, (s) => s.frameCount >= 20, 10000);
+
+  if (tuneMode) {
+    await runTuneVerify(win, consoleErrors);
+    app.exit(0);
+    return;
+  }
+
+  // Record existing _/tune count before normal mode to prove normal mode writes NOTHING.
+  const tuneDir = path.resolve(__dirname, '..', '_', 'tune');
+  const tuneFilesBefore = fs.existsSync(tuneDir) ? fs.readdirSync(tuneDir).length : 0;
 
   // 1. Verify boot state (Keychain key read, telemetry off, camera NOT opened).
   const boot = await getDebug(win);
@@ -237,6 +248,11 @@ module.exports = async function runVerifyDriver(win, app) {
   );
   fs.rmSync(FRAMES_DIR, { recursive: true, force: true });
 
+  const tuneFilesAfter = fs.existsSync(tuneDir) ? fs.readdirSync(tuneDir).length : 0;
+  if (tuneFilesAfter !== tuneFilesBefore) {
+    throw new Error(`Normal mode must not write files to _/tune/ (before=${tuneFilesBefore}, after=${tuneFilesAfter})`);
+  }
+
   // Write machine-readable summary outside git.
   const summary = {
     boot,
@@ -244,6 +260,7 @@ module.exports = async function runVerifyDriver(win, app) {
     victory: winState,
     clipFrames: frameIdx,
     clipOut,
+    normalModeWroteTuneFile: false,
     consoleErrors,
   };
   fs.writeFileSync(path.join(SHOTS_DIR, 'verify-summary.json'), JSON.stringify(summary, null, 2));
@@ -255,3 +272,89 @@ module.exports = async function runVerifyDriver(win, app) {
 
   app.exit(0);
 };
+
+async function runTuneVerify(win, consoleErrors) {
+  const boot = await getDebug(win);
+  console.log('[verify:tune] boot state:', JSON.stringify(boot));
+  if (!boot.tuneMode) throw new Error('Expected tuneMode=true');
+  await sleep(450);
+  await saveShot(win, '11-tune-consent.png');
+
+  // Start simulated -> wait for Start Check baseline -> enter 40 s Tune Warm-Up
+  await clickId(win, 'btn-start-simulated');
+  await waitForState(win, (s) => s.phase === 'start_check' && s.baselineReady === true, 10000);
+  await pressKey(win, 'Return', 80);
+  await waitForState(win, (s) => s.phase === 'tune_warmup', 5000);
+
+  let savedWarmupShot = false;
+  let heldSpace = false;
+  let heldSmile = false;
+  let heldTalk = false;
+
+  const setHoldKey = (key, shouldHold, currentlyHeld) => {
+    if (shouldHold && !currentlyHeld) sendKey(win, 'keyDown', key);
+    if (!shouldHold && currentlyHeld) sendKey(win, 'keyUp', key);
+    return shouldHold;
+  };
+
+  // Drive all 6 steps of the real 40-second guided warm-up using real keys!
+  const warmupStart = Date.now();
+  while (Date.now() - warmupStart < 55000) {
+    const st = await getDebug(win);
+    if (st.warmupDone) break;
+
+    const step = st.warmupStep;
+    heldSpace = setHoldKey('Space', step === 'hold_1' || step === 'hold_2', heldSpace);
+    heldSmile = setHoldKey('S', step === 'smile', heldSmile);
+    heldTalk = setHoldKey('T', step === 'talk', heldTalk);
+
+    if (step === 'hold_1' && st.phaseElapsed >= 2.2 && !savedWarmupShot) {
+      await saveShot(win, '12-tune-warmup-hold.png');
+      savedWarmupShot = true;
+    }
+    await sleep(100);
+  }
+
+  heldSpace = setHoldKey('Space', false, heldSpace);
+  heldSmile = setHoldKey('S', false, heldSmile);
+  heldTalk = setHoldKey('T', false, heldTalk);
+
+  const doneSt = await waitForState(win, (s) => s.warmupDone === true, 5000);
+  console.log('[verify:tune] warm-up complete:', JSON.stringify(doneSt));
+  await sleep(300);
+  await saveShot(win, '13-tune-warmup-done.png');
+
+  // Press Enter -> start Bear Round with calibrated threshold, pass Sniff 1,
+  // test brief weak-signal pause (Q), then intentionally breathe during Sniff 2 or Sniff 1
+  // so the JSONL log contains warm-up + hold_survived + pause_weak + fail!
+  await pressKey(win, 'Return', 80);
+  await waitForState(win, (s) => s.phase === 'sniff_1_warn' || s.phase === 'sniff_1', 10000);
+  sendKey(win, 'keyDown', 'Space');
+  await waitForState(win, (s) => s.phase === 'breathe_pause_1', 10000);
+  sendKey(win, 'keyUp', 'Space');
+
+  // Brief weak-signal pause during breathe_pause_1
+  await sleep(400);
+  await pressKey(win, 'Q', 70);
+  await waitForState(win, (s) => s.pausedWeakSignal === true, 3000);
+  await sleep(900);
+  await pressKey(win, 'Q', 70);
+  await waitForState(win, (s) => s.pausedWeakSignal === false, 3000);
+
+  // Wait for Sniff 2 and intentionally breathe to test fail judgement logging!
+  await waitForState(win, (s) => s.phase === 'sniff_2', 26000);
+  const failSt = await waitForState(win, (s) => s.phase === 'result', 10000);
+  console.log('[verify:tune] round finished:', JSON.stringify(failSt));
+
+  // Return to consent to close the JSONL file cleanly.
+  await clickId(win, 'btn-result-consent');
+  await sleep(250);
+
+  if (!failSt.tuneFilePath || !fs.existsSync(failSt.tuneFilePath)) {
+    throw new Error(`Expected tune JSONL file to exist: ${failSt.tuneFilePath}`);
+  }
+  if (consoleErrors.length > 0) {
+    throw new Error(`Console errors occurred in tune mode: ${consoleErrors.join('; ')}`);
+  }
+  console.log('[verify:tune] JSONL_PATH=' + failSt.tuneFilePath);
+}

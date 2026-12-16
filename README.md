@@ -6,12 +6,14 @@ Play Dead is a macOS desktop game built with Electron, Three.js, and the Presage
 
 ## What this first playable includes
 
-- **Signal layer:** One interface with two sources: the real SmartSpectra SDK and a keyboard simulated source. The game logic does not change between sources. The screen always shows `SIMULATED` when the simulated source runs. Weak readings pause the judging.
-- **Consent screen and start check:** Camera is off by default. Before the round starts, the app checks light, distance, stillness, and your own calm pulse and breath baseline.
+- **Signal layer:** One interface with two sources: the real SmartSpectra SDK (`3.5.0`) and a keyboard simulated source. The game logic does not change between sources. The screen always shows `SIMULATED` when the simulated source runs. Weak readings pause the judging.
+- **Consent screen and start check:** Camera is off by default. Before the round starts, the app checks light, distance, stillness, and your own calm pulse and breath baseline. Your breath threshold is set from your own calm breathing, not from a fixed number.
+- **Tune mode (`pnpm run tune`):** Runs a 40-second guided warm-up (breathe 10 s, hold 5 s, breathe 10 s, hold 5 s, smile 5 s, talk 5 s) before the bear round and writes numbers only to `_/tune/<run>.jsonl` (outside git). Normal `pnpm start` writes nothing.
 - **The Bear round:** Full round from approach to result card, with instant retry (`R` or `Enter`).
   - Breath holds last at most **8 seconds**, with clear pauses to breathe between holds.
   - Pulse readings average the last **12 seconds**. During the chest listen, you may breathe softly, and the game compares your pulse only to your own calm baseline. Slower pulse makes the bear lose interest faster.
   - Fail is funny, not frightening: the bear sits down in the snow, crosses its arms, and stares at you.
+  - Plain-English error recovery: if camera permission, internet, key validation, or quota fails, the screen says what to do and offers a direct switch to Simulated mode.
 
 ## Requirements
 
@@ -37,11 +39,29 @@ To start the app muted (no speaker output):
 pnpm run start:muted
 ```
 
-To run the unit tests for the round logic and signal layer:
+To run the unit tests for the round logic, signal layer, and tune tools:
 
 ```sh
 pnpm test
 ```
+
+## Tune mode (optional calibration run)
+
+Use tune mode to check how well breath holds separate from normal breathing on your camera and to inspect each judgement:
+
+```sh
+pnpm run tune
+```
+
+1. Read the tune notice on the consent screen. Tune mode saves numbers only on this Mac in `_/tune/tune-<timestamp>-<source>.jsonl` (outside git). It never saves pictures, video frames, face points, or your API key. Normal `pnpm start` writes nothing.
+2. Complete the start check and follow the 40-second guided warm-up (`breathe 10 s`, `hold 5 s`, `breathe 10 s`, `hold 5 s`, `smile 5 s`, `talk 5 s`), then play the bear round.
+3. Summarize the run file:
+
+```sh
+node scripts/read-tune.mjs _/tune/<file>.jsonl
+```
+
+The summary reports breathe-vs-hold separation, reading delay, weak-signal time, warm-up smile and talk checks, every judgement, and any flagged wrong judgements.
 
 ## Set up the Presage API key for Live Camera mode
 
