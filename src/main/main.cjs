@@ -42,9 +42,11 @@ function readArgValue(flagName, envName) {
   return process.env[envName] || null;
 }
 
-const SCENE_MODE = readArgValue('--scene', 'PLAY_DEAD_SCENE') || 'theatre';
+const SCENE_MODE = readArgValue('--scene', 'PLAY_DEAD_SCENE') || 'bear-round';
 const CAPTURE_WIDTH = Number(readArgValue('--width', 'PLAY_DEAD_WIDTH')) || 0;
 const CAPTURE_HEIGHT = Number(readArgValue('--height', 'PLAY_DEAD_HEIGHT')) || 0;
+const ROUND_CAPTURE = process.env.PLAY_DEAD_ROUND_CAPTURE === '1' &&
+  FORCE_SIMULATED && MUTE_AUDIO && !TUNE_MODE;
 const HEADLESS_HIDDEN = argv.includes('--hidden') || process.env.PLAY_DEAD_HIDDEN === '1';
 
 // Register secure standard scheme before app.whenReady() so fetch() works cleanly without file://.
@@ -228,7 +230,12 @@ function createWindow() {
   win.loadURL('playdead://app/src/renderer/index.html');
   mainWindow = win;
 
-  if (process.env.PLAY_DEAD_VERIFY === '1') {
+  if (ROUND_CAPTURE) {
+    require('../../scripts/capture-bear-round.cjs')(win, app).catch(err => {
+      console.error('[round-capture]', err);
+      app.exit(1);
+    });
+  } else if (process.env.PLAY_DEAD_VERIFY === '1') {
     const runVerifyDriver = require('../../scripts/verify-driver.cjs');
     runVerifyDriver(win, app, { muteAudio: MUTE_AUDIO, tuneMode: TUNE_MODE }).catch((err) => {
       console.error('[verify] failed:', err);
@@ -254,6 +261,7 @@ ipcMain.handle('playdead:getBootConfig', () => {
     muted: MUTE_AUDIO,
     tuneMode: TUNE_MODE,
     sceneMode: SCENE_MODE,
+    roundCapture: ROUND_CAPTURE,
     hasOwnBear: Boolean(resolveOwnBearPath()),
     captureSize:
       CAPTURE_WIDTH > 0 && CAPTURE_HEIGHT > 0

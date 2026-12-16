@@ -16,7 +16,7 @@ import {
   createScarfTexture,
   createStitchedPatchTexture,
 } from './textures.mjs';
-import { ROUND_PHASES } from '../game/bear-round.mjs';
+import { ROUND_PHASES, isPulseReadingValid } from '../game/bear-round.mjs';
 
 function lerp(a, b, t) {
   return a + (b - a) * t;
@@ -590,7 +590,7 @@ export class BearPuppet {
     const phase = snapshot?.phase ?? ROUND_PHASES.APPROACH;
     const pausedWeak = Boolean(snapshot?.pausedWeakSignal);
     const phaseElapsed = snapshot?.phaseElapsed ?? 0;
-    const pulseBpm = snapshot?.signal?.pulse?.bpm ?? 68;
+    const pulseBpm = snapshot && isPulseReadingValid(snapshot) ? snapshot.signal.pulse.bpm : 0;
     const breathDanger = snapshot?.breathDanger ?? 0;
 
     // Natural puppet blink timer
@@ -603,7 +603,8 @@ export class BearPuppet {
     // Heartbeat pulse wave (used for subtle ear/paw tap during chest listen)
     const bps = pulseBpm / 60;
     const beatPhase = (this.time * bps) % 1;
-    if (beatPhase < this.lastBeatPhase) {
+    if (!pulseBpm) this.heartbeatPulse = 0;
+    else if (beatPhase < this.lastBeatPhase) {
       this.heartbeatPulse = 1.0;
     }
     this.lastBeatPhase = beatPhase;

@@ -956,3 +956,49 @@ kbd {
 .btn-ghost:hover:not(:disabled) {
   background: #fffaf0;
 }
+
+/* In the clearing, keep the instructions readable against both sky and fur.
+   The existing paper screens stay in place for consent, tuning and results. */
+.winter-round.playing .prompt-banner {
+  --accent: #fbefd7;
+  min-width: 320px;
+  max-width: min(450px, 42vw);
+  padding: 10px 22px 12px;
+  border: 1px solid #ffffff36;
+  border-radius: 12px;
+  color: #fff;
+  background: rgba(17, 31, 42, 0.86);
+  box-shadow: 0 3px 14px #101c2a28;
+}
+.winter-round .prompt-banner.tone-breathe { --accent: #9ceacc; }
+.winter-round .prompt-banner:is(.tone-hold,.tone-alert,.tone-warn) { --accent: #ffd27a; }
+.winter-round .prompt-banner.tone-pulse { --accent: #ffbbb2; }
+.winter-round .prompt-headline {
+  color: var(--accent);
+  font-size: clamp(16px, 1.2vw, 22px);
+  letter-spacing: 0.025em;
+  text-transform: uppercase;
+}
+.winter-round :is(.prompt-subline, .interest-bar-wrap) {
+  color: #fff;
+  font-size: clamp(13px, 0.82vw, 16px);
+}
+.winter-round :is(.interest-track, .hold-bar-wrap) { background: #ffffff38; }
+.winter-round :is(.interest-bar-fill, .hold-bar-fill) { background: var(--accent); }
+.winter-round.playing :is(.vitals-strip, .sim-legend, .practice-legend, .pill-neutral, .btn-ghost) {
+  color: #fff;
+  background: rgba(17, 31, 42, 0.83);
+  border: 1px solid #ffffff40;
+  box-shadow: none;
+}
+.winter-round.playing .vital-label { color: #cbd8e1; }
+.winter-round.playing .vital-value { color: #fff; }
+.winter-round.playing .btn-ghost:hover { background: #315066; }
+.winter-round .hud-right { flex-wrap: wrap; }
+.winter-round :is(.sim-legend,.practice-legend) span { white-space: nowrap; }
+@media (max-width: 1300px) {
+  .winter-round .bottom-hud { gap: 8px; }
+  .winter-round :is(.sim-legend,.practice-legend) { gap: 6px 10px; padding: 6px 9px; }
+  .winter-round :is(.sim-legend-title,.practice-legend-title) { display: none; }
+  .winter-round .hud-left { flex-wrap: wrap; }
+}

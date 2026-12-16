@@ -362,7 +362,22 @@ export function buildWinterForestEnvironment(scene, renderer, sharedUniforms) {
   });
   const snowGround = new THREE.Mesh(snowGroundGeo, snowGroundMat);
   snowGround.rotation.x = -Math.PI / 2;
-  snowGround.position.y = -0.02;
+  // The soles in the game rig land at y=0. Let the loose snow take the
+  // first few millimetres. Darken the snow under each paw even in shade.
+  snowGround.position.y = 0.004;
+  const prints = Array.from({ length: 4 }, () => new THREE.Vector3(0, 5, 0));
+  snowGroundMat.onBeforeCompile = shader => {
+    shader.uniforms.paws = { value: prints };
+    shader.vertexShader = 'varying vec2 vSnow;\n' + shader.vertexShader.replace(
+      '#include <begin_vertex>', '#include <begin_vertex>\n vSnow = (modelMatrix * vec4(position,1.)).xz;');
+    shader.fragmentShader = 'uniform vec3 paws[4]; varying vec2 vSnow;\n' + shader.fragmentShader.replace(
+      '#include <color_fragment>', `#include <color_fragment>
+      for (int i = 0; i < 4; ++i) {
+        vec2 p = (paws[i].xz - vSnow) * vec2(7.2, 5.8);
+        float lift = smoothstep(0.065, 0.19, paws[i].y);
+        diffuseColor.rgb *= 1.0 - (0.82 - 0.82 * lift) * exp(-dot(p, p));
+      }`);
+  };
   snowGround.receiveShadow = true;
   envGroup.add(snowGround);
   disposables.push(snowGroundGeo, snowGroundMat);
@@ -377,7 +392,7 @@ export function buildWinterForestEnvironment(scene, renderer, sharedUniforms) {
   });
   const river = new THREE.Mesh(riverGeo, riverMat);
   river.rotation.x = -Math.PI / 2;
-  river.position.set(0, -0.005, -13.5);
+  river.position.set(0, 0.006, -13.5);
   envGroup.add(river);
   disposables.push(riverGeo, riverMat);
 
@@ -583,6 +598,7 @@ export function buildWinterForestEnvironment(scene, renderer, sharedUniforms) {
     envTexture: envPMREM.texture,
     reflection: cubeRT.texture,
     emitNostrilPuff,
+    pawContacts: prints,
     resetSteam,
     update: updateEnvironment,
     dispose,

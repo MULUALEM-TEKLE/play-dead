@@ -5,6 +5,7 @@
  *   - envGroup                        the root group of the place
  *   - reflection                      cube texture for eyes and wet surfaces
  *   - emitNostrilPuff(origin, dir, k) one cold breath puff (bear or player)
+ *   - pawContacts (optional)          four world positions for snow contact shadows
  *   - resetSteam()                    clear all breath puffs
  *   - update(dt, t, camera, focusDist, pixelHeight)
  *   - dispose()

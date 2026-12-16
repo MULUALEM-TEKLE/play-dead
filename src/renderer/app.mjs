@@ -3,15 +3,16 @@
  *
  * Connects the unified SignalFrame stream (either real SmartSpectra SDK via
  * main-process IPC or local SimulatedSignalSource) to BearRoundEngine,
- * TheatreStage (Three.js), SoundEngine, optional tune-mode JSONL logging,
+ * BearRoundScene or TheatreStage (Three.js), SoundEngine, optional tune-mode JSONL logging,
  * and the storybook paper UI.
  */
 
-import { BearRoundEngine, ROUND_PHASES, TUNE_WARMUP_STEPS } from '../game/bear-round.mjs';
+import { BearRoundEngine, isPulseReadingValid, ROUND_PHASES, TUNE_WARMUP_STEPS } from '../game/bear-round.mjs';
 import { SimulatedSignalSource } from '../signal/simulated-source.mjs';
 import { createEmptySignalFrame } from '../signal/signal-types.mjs';
 import { TheatreStage } from '../scene/theatre-stage.mjs';
 import { BearCloseScene } from '../scene/bear-close-scene.mjs';
+import { BearRoundScene, REAL_BEAR_TIMING } from '../scene/bear-round-scene.mjs';
 import { SoundEngine } from '../audio/sound-engine.mjs';
 
 const $ = (id) => document.getElementById(id);
@@ -136,7 +137,7 @@ let bootConfig = {
   forceSimulated: false,
   muted: false,
   tuneMode: false,
-  sceneMode: 'theatre',
+  sceneMode: 'bear-round',
   hasOwnBear: false,
   captureSize: null,
 };
@@ -165,7 +166,7 @@ function resetPerfStats() {
 }
 
 function recordFrameTiming(dtMs) {
-  if (dtMs <= 0 || (!bearCloseScene && dtMs > 500)) return;
+  if (dtMs <= 0) return;
   perfStats.frameCount += 1;
   perfStats.frameDeltasMs.push(dtMs);
   // Hold the entire 8.2 s close-up measurement, including slow frames.
@@ -214,11 +215,11 @@ function updateMuteUi() {
 function updateModeBadges(cameraActive) {
   const isSim = activeSourceKind === 'simulated';
   const badgeText = isSim ? 'SIMULATED' : cameraActive ? 'LIVE CAMERA • ON' : 'LIVE CAMERA • STARTING';
-  els.modeBadge.textContent = badgeText;
-  els.modeBadge.className = `pill ${isSim ? 'pill-sim' : 'pill-live'}`;
-
-  els.checkModePill.textContent = badgeText;
-  els.checkModePill.className = `pill ${isSim ? 'pill-sim' : 'pill-live'}`;
+  for (const el of [els.modeBadge, els.checkModePill]) {
+    const style = `pill ${isSim ? 'pill-sim' : 'pill-live'}`;
+    setTextIfChanged(el, badgeText);
+    if (el.className !== style) el.className = style;
+  }
 
   els.tuneBadge.classList.toggle('hidden', !bootConfig.tuneMode);
   els.btnStopCamera.classList.toggle('hidden', isSim);
@@ -457,6 +458,35 @@ function setCheckClass(el, state) {
   else if (state === false) el.classList.add('bad');
 }
 
+// Let the bear deliver the joke with a look before the next instruction.
+// Never cover a weak-signal hint, breath timer or absent pulse reading.
+function roundPrompt(snap) {
+  const p = snap.prompt;
+  if (activeBearKind !== 'own-brown-round' || snap.pausedWeakSignal || snap.chestHint) return p;
+  const t = snap.phaseElapsed;
+  switch (snap.phase) {
+    case ROUND_PHASES.APPROACH:
+      return { ...p, headline: 'Breathe normally', subline:
+        t < 5 ? 'Lie still in the snow.' :
+        t < 12 ? 'You are a perfectly ordinary snowdrift.' :
+        t < 19.9 ? 'Snowdrifts don’t smile.' : 'The bear is about to sniff you.' };
+    case ROUND_PHASES.BREATHE_PAUSE_1:
+      return { ...p, headline: 'Breathe now', subline: 'Take a few easy breaths.' };
+    case ROUND_PHASES.BREATHE_PAUSE_2:
+      return { ...p, headline: 'Breathe now', subline: t < 3.2 ? 'Looks like you fooled it.' : 'Oh. One more sniff.' };
+    case ROUND_PHASES.SNIFF_2:
+      if (t > 3.1) return { ...p, subline: `Don’t smile. Just ${p.holdRemainingSec.toFixed(1)} s left.` };
+      break;
+    case ROUND_PHASES.FAIL_OFFENDED:
+      if (t > 2.8) return { ...p, headline: 'Caught alive', subline: 'The bear took that personally.' };
+      break;
+    case ROUND_PHASES.VICTORY_DEPART:
+      if (t > 2.3) return { ...p, headline: 'Breathe freely', subline: 'Excellent work, snowdrift.' };
+      break;
+  }
+  return p;
+}
+
 function syncScreens(snap) {
   const phase = snap.phase;
   const isConsent = phase === ROUND_PHASES.CONSENT;
@@ -464,6 +494,7 @@ function syncScreens(snap) {
   const isWarmup = phase === ROUND_PHASES.TUNE_WARMUP;
   const isResult = phase === ROUND_PHASES.RESULT;
   const isPlay = !isConsent && !isCheck && !isWarmup && !isResult;
+  document.body.classList.toggle('playing', isPlay);
 
   els.screenConsent.classList.toggle('hidden', !isConsent);
   els.screenStartCheck.classList.toggle('hidden', !isCheck);
@@ -601,10 +632,11 @@ function syncScreens(snap) {
   }
 
   if (isPlay) {
-    const p = snap.prompt;
-    els.promptBanner.className = `prompt-banner tone-${p.tone}`;
-    els.promptHeadline.textContent = p.headline;
-    els.promptSubline.textContent = p.subline;
+    const p = roundPrompt(snap);
+    const tone = `prompt-banner tone-${p.tone}`;
+    if (els.promptBanner.className !== tone) els.promptBanner.className = tone;
+    setTextIfChanged(els.promptHeadline, p.headline);
+    setTextIfChanged(els.promptSubline, p.subline);
 
     if (p.holdRemainingSec !== null && p.holdMaxSec) {
       els.holdBarWrap.classList.remove('hidden');
@@ -614,7 +646,7 @@ function syncScreens(snap) {
       els.holdBarWrap.classList.add('hidden');
     }
 
-    const showInterest = phase === ROUND_PHASES.CHEST_LISTEN && !snap.pausedWeakSignal;
+    const showInterest = phase === ROUND_PHASES.CHEST_LISTEN && isPulseReadingValid(snap);
     els.interestBarWrap.classList.toggle('hidden', !showInterest);
     if (showInterest) {
       els.interestBarFill.style.width = `${Math.round(snap.bearInterest * 100)}%`;
@@ -644,24 +676,24 @@ function syncScreens(snap) {
   }
 
   // Shared HUD readouts
-  els.timerPill.textContent = snap.deadDurationText;
+  setTextIfChanged(els.timerPill, snap.deadDurationText);
   const sig = snap.signal;
   if (sig) {
     const breathReady = sig.breathJudgingReady ?? sig.judgingReady;
-    els.vitalBreath.textContent = !breathReady
+    setTextIfChanged(els.vitalBreath, !breathReady
       ? 'Weak'
       : sig.breath.holding
         ? 'Holding'
         : sig.breath.exhaling
           ? 'Exhaling'
-          : 'Breathing';
-    els.vitalPulse.textContent =
-      sig.pulse.bpm !== null
+          : 'Breathing');
+    setTextIfChanged(els.vitalPulse,
+      (isPlay ? isPulseReadingValid(snap) : sig.pulse.bpm !== null)
         ? `${sig.pulse.bpm} bpm`
         : snap.baseline.breathOnlyMode
           ? 'Breath only'
-          : '--';
-    els.vitalQuality.textContent = `${sig.overallQuality}%`;
+          : '--');
+    setTextIfChanged(els.vitalQuality, `${sig.overallQuality}%`);
   }
 
   // Heartbeat vignette pulse during CHEST_LISTEN
@@ -734,7 +766,8 @@ window.addEventListener('keydown', (event) => {
   }
 
   if (event.code === 'KeyR' && !event.repeat) {
-    if (engine.phase === ROUND_PHASES.RESULT || engine.isActivePlayPhase()) {
+    if (engine.phase === ROUND_PHASES.RESULT || engine.isActivePlayPhase() ||
+        engine.phase === ROUND_PHASES.FAIL_OFFENDED || engine.phase === ROUND_PHASES.VICTORY_DEPART) {
       event.preventDefault();
       retryBearRound();
       return;
@@ -851,6 +884,7 @@ window.__playDeadDebug = {
     sceneMode: bootConfig.sceneMode,
     activeBearKind,
     fallbackLine,
+    bearRound: stage?.getDebugInfo?.() ?? null,
     bearClose: bearCloseScene ? bearCloseScene.getDebugInfo() : null,
   }),
 };
@@ -915,19 +949,25 @@ function tick(now) {
     return;
   }
 
-  recordFrameTiming(dtMs);
+  if (!roundStepped) {
+    recordFrameTiming(dtMs);
+    advance(Math.min(Math.max(dtMs / 1000, 0.001), 0.1));
+  }
+  requestAnimationFrame(tick);
+}
 
-  const dtSec = Math.min(Math.max(dtMs / 1000, 0.001), 0.1);
+let roundStepped = false;
+function advance(dtSec, draw = true) {
   const signal =
     activeSourceKind === 'simulated' ? simSource.step(dtSec, Date.now()) : latestSdkFrame;
 
   lastSnapshot = engine.step(dtSec, signal);
   flushTuneLogs(dtSec, lastSnapshot);
-  stage.update(dtSec, lastSnapshot);
-  sound.update(dtSec, lastSnapshot);
-  syncScreens(lastSnapshot);
-
-  requestAnimationFrame(tick);
+  stage.update(dtSec, lastSnapshot, draw);
+  const cues = stage.drainCues?.();
+  sound.update(dtSec, lastSnapshot, cues);
+  if (draw) syncScreens(lastSnapshot);
+  return cues;
 }
 
 function showFallbackLine(line) {
@@ -978,13 +1018,32 @@ async function boot() {
 
     candidate.dispose();
     showFallbackLine(`Using felt bear: ${loadRes.reason}`);
+  } else if (bootConfig.sceneMode === 'bear-round' && bootConfig.hasOwnBear) {
+    const candidate = new BearRoundScene(els.canvas);
+    const cap = bootConfig.captureSize;
+    const result = await candidate.load({
+      width: cap?.width, height: cap?.height,
+      pixelRatio: cap ? 1 : Math.min(window.devicePixelRatio || 1, 1.5),
+    });
+    if (result.ok) {
+      stage = candidate;
+      activeBearKind = 'own-brown-round';
+      Object.assign(engine.config, REAL_BEAR_TIMING);
+      document.body.classList.add('winter-round');
+      if (__ROUND_CAPTURE__ && bootConfig.roundCapture) {
+        const { installRoundCapture } = await import('../../scripts/round-capture.mjs');
+        installRoundCapture({ advance, engine, simSource, stage, startSimulated,
+          stepMode: enabled => { roundStepped = enabled; } });
+      }
+    } else {
+      candidate.dispose();
+      showFallbackLine(`Using felt bear: ${result.reason}`);
+    }
   } else if (!bootConfig.hasOwnBear) {
     showFallbackLine('Using felt bear: assets/own/bear.glb is missing.');
   }
 
-  // Present felt bear theatre stage (default mode or clean fallback)
-  activeBearKind = 'felt';
-  stage = new TheatreStage(els.canvas);
+  if (!stage) stage = new TheatreStage(els.canvas);
 
   els.tuneConsentNotice.classList.toggle('hidden', !bootConfig.tuneMode);
 

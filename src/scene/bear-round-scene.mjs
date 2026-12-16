@@ -15,24 +15,16 @@
 
 import * as THREE from 'three';
 import { BearCloseScene } from './bear-close-scene.mjs';
-import { ROUND_PHASES as P } from '../game/bear-round.mjs';
-import { isPulseReadingValid } from '../audio/sound-engine.mjs';
+import { ROUND_PHASES as P, isPulseReadingValid } from '../game/bear-round.mjs';
 
-const WALK_SPEED = 0.66; // m/s, from bear.md
-const WALK_LOOPS = 8; // 8 x 0.88 m
-const WALK_START_SEC = 0.8;
-const FADE_TAIL_M = WALK_SPEED * 0.4 * 0.5; // extra travel while walk fades out over 0.4 s
-const WALK_START_Z = -(WALK_LOOPS * 0.88) - FADE_TAIL_M;
+const WALK_START_SEC = 2.6;
+const EYE = new THREE.Vector3(-0.135, 0.223, 1.206);
+const IDLE_GAZE = new THREE.Vector3(1.7, 2.9, -2.35);
 
-// The player lies on the back at the bear's right side, head towards -X.
-const EYE = new THREE.Vector3(-0.33, 0.165, 0.92);
-const IDLE_GAZE = new THREE.Vector3(3.6, 1.5, 0.2);
-
-/** Timing the real bear needs. Holds and judging stay as they are. */
 export const REAL_BEAR_TIMING = Object.freeze({
-  approachSec: 16.0,
-  victoryDepartSec: 5.0,
-  failOffendedSec: 4.4,
+  approachSec: 23,
+  victoryDepartSec: 6.3,
+  failOffendedSec: 5.9,
 });
 
 const PLAYER_LIDS_VERTEX = /* glsl */ `
@@ -49,9 +41,9 @@ varying vec2 vP;
 void main() {
   float x = vP.x;
   float arch = 1.0 - x * x;
-  float top = 1.08 - uClose * (0.50 + 0.30 * arch);
-  float bottom = -1.08 + uClose * (0.20 + 0.16 * arch);
-  float aTop = smoothstep(top - 0.22, top + 0.03, vP.y);
+  float top = 1.14 - uClose * (0.56 + 0.22 * arch);
+  float bottom = -1.13 + uClose * (0.30 + 0.16 * arch);
+  float aTop = smoothstep(top - 0.21, top + 0.10, vP.y);
   float aBottom = 1.0 - smoothstep(bottom - 0.03, bottom + 0.18, vP.y);
   // A soft, constant edge darkening: the cheek and brow of the player.
   vec2 q = vec2(vP.x * uAspect * 0.56, vP.y);
@@ -84,97 +76,65 @@ export class BearRoundScene extends BearCloseScene {
   async load(options = {}) {
     const res = await super.load(options);
     if (!res.ok) return res;
+    const clips = ['walk', 'look', 'leanIn', 'sniff', 'earToChest', 'offended', 'leave', 'breathe'];
+    if (!this.rig.profile.paws || clips.some(key => !this.rig.clips[key])) {
+      return { ok: false, reason: 'The game rig or one of its clips is missing.' };
+    }
     this._initRound();
     return res;
   }
 
   _initRound() {
     const rig = this.rig;
-    // Replace the close-up mixer with one that knows every clip.
-    this.mixer.stopAllAction();
-    this.mixer.uncacheRoot(this.gltf.scene);
-    this._restoreRestBones();
-    this.mixer = new THREE.AnimationMixer(this.gltf.scene);
-    this.acts = {};
-    for (const key of ['walk', 'look', 'leanIn', 'sniff', 'earToChest', 'offended', 'leave', 'breathe']) {
-      const clip = rig.clips[key];
-      if (!clip) continue;
-      const act = this.mixer.clipAction(clip);
-      act.clampWhenFinished = true;
-      this.acts[key] = act;
-    }
-    // Sniff as an additive layer on the head, ears, brows and nostrils only.
-    const overlay = new Set(rig.profile.sniffOverlayBones || []);
-    if (rig.clips.sniff) {
-      const clip = rig.clips.sniff.clone();
-      clip.name = 'sniff-layer';
-      clip.tracks = clip.tracks.filter((t) => overlay.has(t.name.split('.')[0]));
-      THREE.AnimationUtils.makeClipAdditive(clip, 0, clip, 30);
-      this.sniffLayer = this.mixer.clipAction(clip, undefined, THREE.AdditiveAnimationBlendMode);
-      this.sniffLayer.setLoop(THREE.LoopRepeat, Infinity);
-      this.sniffLayer.setEffectiveWeight(0);
-      this.sniffLayer.play();
-    }
-    this.base = null;
-    this.baseKey = '';
-
-    // Paws for step sounds.
-    this._paws = ['ForePaw_L', 'ForePaw_R', 'HindPaw_L', 'HindPaw_R']
-      .map((name) => rig.boneMap.get(name))
-      .filter(Boolean)
-      .map((bone) => ({ bone, restY: 0, down: true }));
     this._restoreRestBones();
     this.bearRigRoot.position.set(0, 0, 0);
-    this.bearRigRoot.updateMatrixWorld(true);
-    const v = new THREE.Vector3();
-    for (const p of this._paws) p.restY = p.bone.getWorldPosition(v).y;
-    this._nostrilRestX = rig.bones.nostrilLeft ? rig.bones.nostrilLeft.position.x : 0;
+    this._paws = rig.profile.paws.map(name => {
+      const bone = rig.boneMap.get(name);
+      const mark = bone.getWorldPosition(new THREE.Vector3());
+      const hind = name.startsWith('Hind');
+      return {
+        bone, mark, hind, down: true, restY: mark.y, left: name.endsWith('_L'),
+        swing: hind ? [-1.01, -0.56] : [-0.77, -0.3],
+      };
+    });
+    this._plantTurn = new THREE.Quaternion();
+    this._plantParent = new THREE.Quaternion();
+    this._plantPaw = new THREE.Quaternion();
+    const cycle = rig.clips.walk.duration;
+    this.walkSec = (9 + 31.5 / 40) * cycle;
+    this.walkSpeed = rig.profile.clips.walkSpeedMps;
+    this.walkDistance = this.walkSec * this.walkSpeed;
+    this.poseSampler.play('walk', 0);
+    this.poseSampler.sample(this.walkSec, 0, true);
+    for (const p of this._paws) {
+      const landing = p.bone.getWorldPosition(this._tmpA);
+      p.landingZ = landing.z;
+      p.lift = landing.y - p.restY;
+    }
+    this._nostrilRestX = this._restBonePos.get(rig.bones.nostrilLeft.name).x;
 
-    // Player: body under the eye and lids in front of it.
     this._buildPlayer();
-    this.camera.fov = 55;
+    const shadow = this.sunLight.shadow;
+    shadow.mapSize.set(1024, 1024);
+    shadow.map?.dispose();
+    shadow.map = null;
+    shadow.normalBias = 0.003;
+    shadow.bias = -0.00015;
+    this.sunOffset = this.sunLight.position.clone().sub(this.sunLight.target.position);
+    this.sunLight.target.position.set(0, 0.4, -0.28);
+    this.sunLight.position.copy(this.sunLight.target.position).add(this.sunOffset);
+    this.camera.fov = 58;
     this.camera.near = 0.03;
     this.camera.updateProjectionMatrix();
     this.poseState.focusDist = 0.6;
-
     this.state = {
-      walking: false,
-      sniffW: 0,
-      sniffTarget: 0,
-      aimW: 0,
-      aimTarget: 0,
-      aimRate: 2.5,
-      aimPoint: new THREE.Vector3(),
-      aimGoal: new THREE.Vector3(),
-      lookAway: false,
-      stare: 0,
-      stareTarget: 0,
-      alert: 0,
-      bored: 0,
-      browKick: 0,
-      oneEar: -1,
-      blinkT: -1,
-      blinkDur: 0.22,
-      nextBlink: 2.4,
-      saccadeT: 0,
-      saccade: new THREE.Vector2(),
-      saccadeNow: new THREE.Vector2(),
-      gaze: EYE.clone().add(IDLE_GAZE),
-      gazeVel: new THREE.Vector3(),
-      gazeW: 0,
-      playerLid: 0,
-      pulseClock: 0,
-      steamCooldown: 0,
-      playerSteam: 0,
-      lastExhaling: false,
-      huffDone: false,
-      sniffWasOpen: false,
-      lastClipTime: 0,
-      breathClock: 0,
+      blinkDur: 0.22, nextBlink: 2.4,
+      saccadeT: 0, saccade: new THREE.Vector2(), saccadeNow: new THREE.Vector2(),
+      gaze: new THREE.Vector3(), gazeVel: new THREE.Vector3(),
+      pulseClock: 0, breathClock: 0,
     };
     this.rand = seeded(4242);
     this._phase = null;
-    this._phaseT = 0;
     this._fired = new Set();
     this._resetBearFar(false);
     this._roundReady = true;
@@ -182,24 +142,62 @@ export class BearRoundScene extends BearCloseScene {
   }
 
   _buildPlayer() {
-    const jacket = new THREE.MeshStandardMaterial({ color: '#29323d', roughness: 0.93, metalness: 0 });
-    const group = new THREE.Group();
-    group.name = 'PlayerBody';
-    const torso = new THREE.Mesh(new THREE.CapsuleGeometry(0.17, 0.34, 6, 18), jacket);
-    torso.rotation.z = Math.PI / 2;
-    torso.scale.set(0.82, 1, 1.12);
-    torso.position.set(0.18, 0.045, 0.92);
-    const legs = new THREE.Mesh(new THREE.CapsuleGeometry(0.13, 0.75, 6, 14), jacket);
-    legs.rotation.z = Math.PI / 2;
-    legs.scale.set(0.7, 1, 1.35);
-    legs.position.set(0.86, 0.0, 0.92);
-    for (const m of [torso, legs]) {
-      m.castShadow = true;
-      m.receiveShadow = true;
-      group.add(m);
+    // A quilted winter coat, with a raised seam down the centre of the chest.
+    const jacket = new THREE.Group();
+    jacket.rotation.y = -0.73;
+    jacket.position.set(0.13, 0, 0.875);
+    this.scene.add(jacket);
+    const fabric = new THREE.MeshStandardMaterial({ color: '#32445b', roughness: 0.87 });
+    const scarf = new THREE.MeshStandardMaterial({ color: '#993e23', roughness: 0.95 });
+    // Pairs of slanting stitches, with light and dark yarn. A mipmapped
+    // swatch keeps the weave still when the gaze moves along the collar.
+    const swatch = document.createElement('canvas');
+    swatch.width = swatch.height = 128;
+    const ctx = swatch.getContext('2d');
+    ctx.fillStyle = '#888';
+    ctx.fillRect(0, 0, 128, 128);
+    const rng = seeded(413);
+    for (let j = -1; j <= 16; j++) {
+      for (let i = -1; i <= 8; i++) {
+        for (const side of [-1, 1]) {
+          ctx.beginPath();
+          ctx.ellipse(i * 16 + side * 3, j * 8, 2.7, 5, side * 0.48, 0, 2 * Math.PI);
+          const yarn = 178 + Math.floor(rng() * 76);
+          ctx.fillStyle = 'rgb(' + [yarn, yarn, yarn].join(',') + ')';
+          ctx.fill();
+        }
+      }
     }
-    this.scene.add(group);
-    this.disposables.push(jacket, torso.geometry, legs.geometry);
+    const knit = new THREE.CanvasTexture(swatch);
+    knit.wrapS = knit.wrapT = THREE.RepeatWrapping;
+    knit.repeat.set(36, 12);
+    knit.anisotropy = 4;
+    scarf.map = knit;
+    scarf.bumpMap = knit;
+    scarf.bumpScale = 0.0009;
+    this.disposables.push(fabric, scarf, knit);
+    const add = (geometry, material, x, y, z) => {
+      const part = new THREE.Mesh(geometry, material);
+      part.position.set(x, y, z);
+      part.castShadow = true;
+      part.receiveShadow = true;
+      jacket.add(part);
+      this.disposables.push(geometry);
+      return part;
+    };
+    for (let row = 0; row < 6; row++) {
+      const panel = add(new THREE.SphereGeometry(1, 48, 24), fabric, 0, 0.025 - row * 0.012, -row * 0.105);
+      panel.scale.set(0.242, 0.164, 0.132);
+    }
+    for (let i = 0; i < 2; i++) {
+      const collar = add(new THREE.SphereGeometry(1, 88, 56), scarf, -0.015, 0.091, 0.083 + i * 0.052);
+      collar.scale.set(0.21, 0.102 - 0.009 * i, 0.065);
+      collar.rotation.set(0, 0.12 - 0.14 * i, 0.052 + 0.045 * i);
+    }
+    for (const side of [-1, 1]) {
+      const sleeve = add(new THREE.CapsuleGeometry(0.096, 0.48, 10, 24), fabric, side * 0.25, 0.032, -0.28);
+      sleeve.rotation.x = Math.PI / 2;
+    }
 
     this.lidUniforms = { uClose: { value: 0 }, uAspect: { value: this.camera.aspect } };
     const lidMat = new THREE.ShaderMaterial({
@@ -224,91 +222,86 @@ export class BearRoundScene extends BearCloseScene {
   }
 
   drainCues() {
+    if (!this._cues.length) return this._cues;
     const out = this._cues;
     this._cues = [];
     return out;
   }
 
-  update(dtSec = 1 / 60, snapshot = null) {
+  update(dtSec = 1 / 60, snapshot = null, draw = true) {
     if (!this.loaded || this.disposed) return;
     this._snap = snapshot;
-    const dt = Math.min(Math.max(dtSec, 0.001), 0.1);
-    this._stepSimulation(dt, true);
+    const dt = THREE.MathUtils.clamp(dtSec, 0.001, 0.1);
+    this._stepSimulation(dt, draw);
   }
 
   stepFixed(dtSec, snapshot = this._snap) {
     this.update(dtSec, snapshot);
   }
 
-  // ---------------------------------------------------------------- clips
-
-  _play(key, { fade = 0.35, timeScale = 1, from = null, loop = false } = {}) {
-    const next = this.acts[key];
-    if (!next) return;
-    if (this.base === next) {
-      next.paused = false;
-      next.enabled = true;
-      next.timeScale = timeScale;
-      if (from !== null) next.time = from;
-      next.setEffectiveWeight(1);
-      return;
+  // The game clock stops on a weak signal. Sampling from phase time keeps the
+  // walk, the root, the sniff and the paused pose on that same clock.
+  _sample(key, seconds, elapsed = seconds, fade = 0.4, loop = false) {
+    const pose = this.poseSampler;
+    if (key !== pose.key) {
+      pose.play(key, fade);
+      if (fade) this._cue('fur', { gain: 0.7, len: Math.min(1.3, 2 * fade) });
     }
-    next.reset();
-    next.setLoop(loop ? THREE.LoopRepeat : THREE.LoopOnce, Infinity);
-    next.clampWhenFinished = !loop;
-    next.timeScale = timeScale;
-    next.time = from !== null ? from : timeScale < 0 ? next.getClip().duration : 0;
-    next.setEffectiveWeight(1);
-    next.play();
-    if (this.base && fade > 0) {
-      this.base.crossFadeTo(next, fade, false);
-    } else if (this.base) {
-      this.base.stop();
-    }
-    this.base = next;
-    this.baseKey = key;
-    if (key !== 'walk' && key !== 'breathe') this._cue('fur', { gain: 0.6, len: Math.min(1.6, next.getClip().duration * 0.5) });
-  }
-
-  _snapTo(key, opts = {}) {
-    for (const a of Object.values(this.acts)) a.stop();
-    this.base = null;
-    this._play(key, { ...opts, fade: 0 });
+    pose.sample(seconds, elapsed, loop);
   }
 
   _resetBearFar(visible) {
     this.bearRigRoot.visible = visible;
-    this.bearRigRoot.position.set(0, 0, WALK_START_Z);
-    this.state && (this.state.walking = false);
-    this._snapTo('walk', { loop: true, timeScale: 1 });
-    this.acts.walk.paused = true;
-    this.acts.walk.time = 0;
-    if (this.state) {
-      this.state.sniffTarget = 0;
-      this.state.sniffW = 0;
-      this.state.aimTarget = 0;
-      this.state.aimW = 0;
-      this.state.stareTarget = 0;
-      this.state.lookAway = false;
-      this.state.gazeW = 0;
-      this.state.huffDone = false;
-    }
+    this.bearRigRoot.position.set(0, 0, -this.walkDistance);
+    this.poseSampler.play('walk', 0);
+    this.poseSampler.sample(0);
     this.env.resetSteam();
+    this._cues.length = 0;
+    for (const p of this._paws) p.down = true;
+    for (const v of this.env.pawContacts || []) v.y = 5;
+    Object.assign(this.state, {
+      sniffW: 0, sniffTime: 0, aimW: 0, stare: 0, alert: 0, bored: 0, browKick: 0,
+      oneEar: -1, blinkT: -1, gazeW: 0, playerLid: 0, huff: 0,
+      lastExhaling: false, playerSteam: 0, steamCooldown: 0, exhale: false,
+    });
+    this.state.gaze.copy(EYE).add(IDLE_GAZE);
+    this.state.gazeVel.set(0, 0, 0);
+    this.camera.position.copy(EYE);
+    this.camera.lookAt(this.state.gaze);
   }
 
-  _ensureNear() {
-    const far = this.bearRigRoot.position.z < -0.05 || !this.bearRigRoot.visible;
-    const wrongClip = ['walk', 'leave', 'offended'].includes(this.baseKey);
-    if (far || wrongClip) {
-      this.bearRigRoot.visible = true;
-      this.bearRigRoot.position.set(0, 0, 0);
-      this.state.walking = false;
-      this._snapTo('breathe', { loop: true });
-      this.state.gazeW = 1;
+  _enterPhase(phase) {
+    const s = this.state;
+    this._fired.clear();
+    s.sniffTarget = 0;
+    s.stareTarget = 0;
+    s.lookAway = false;
+    s.aimTarget = 0;
+    if ([P.CONSENT, P.START_CHECK, P.TUNE_WARMUP, P.APPROACH].includes(phase)) {
+      this._resetBearFar(phase === P.APPROACH);
+      return;
+    }
+    this.bearRigRoot.visible = true;
+    this.bearRigRoot.position.z = 0;
+    s.gazeW = 1;
+    if (phase === P.SNIFF_1 || phase === P.SNIFF_2) {
+      s.sniffTime = 0;
+      s.sniffWasOpen = false;
+      s.sniffTarget = 1;
+    }
+    if (phase === P.FAIL_OFFENDED) {
+      s.browKick = 1;
+    }
+    // A practice jump has no walk or previous lean to blend from.
+    this._practiceStart = this._snap.practicePart && this._snap.roundElapsed < 0.2;
+    if (this._practiceStart) {
+      this.env.resetSteam();
+      this.poseSampler.play('leanIn', 0);
+      this.poseSampler.sample(0);
+      s.gaze.set(0, 0.66, 0.5);
+      s.gazeVel.set(0, 0, 0);
     }
   }
-
-  // ------------------------------------------------------------- director
 
   _once(key, cond, fn) {
     if (!cond || this._fired.has(key)) return;
@@ -316,155 +309,139 @@ export class BearRoundScene extends BearCloseScene {
     fn();
   }
 
-  _enterPhase(phase, prev) {
+  _runPhase(phase, t) {
     const s = this.state;
-    this._fired = new Set();
-    s.lookAway = false;
-    s.aimRate = 2.5;
-    switch (phase) {
-      case P.CONSENT:
-      case P.START_CHECK:
-      case P.TUNE_WARMUP:
-        this._resetBearFar(false);
-        break;
-      case P.APPROACH:
-        this._resetBearFar(true);
-        break;
-      case P.SNIFF_1_WARN:
-      case P.SNIFF_2_WARN: {
-        const leaning = this.baseKey === 'leanIn' && this.base.timeScale > 0 && prev === P.APPROACH;
-        if (!leaning) {
-          this._ensureNear();
-          const warn = this.config?.sniffWarnSec ?? 1.3;
-          this._play('leanIn', { fade: 0.35, timeScale: 2.6 / Math.max(0.6, warn) });
-        }
-        s.aimTarget = 0.7;
-        s.gazeW = 1;
-        break;
-      }
-      case P.SNIFF_1:
-      case P.SNIFF_2:
-        this._ensureNearLean();
-        s.sniffTarget = 1;
-        this.sniffLayer.time = 0;
-        s.aimTarget = 0.85;
-        break;
-      case P.BREATHE_PAUSE_1:
-        s.sniffTarget = 0;
-        s.aimTarget = 0.55;
-        break;
-      case P.CHEST_LISTEN_WARN:
-        this._ensureNear();
-        s.sniffTarget = 0;
-        s.aimTarget = 0.25;
-        this._play('leanIn', { fade: 0.35, timeScale: 2.6 / 1.4, from: 0 });
-        break;
-      case P.CHEST_LISTEN:
-        this._ensureNear();
-        s.aimTarget = 0;
-        this._play('earToChest', { fade: 0.3 });
-        break;
-      case P.BREATHE_PAUSE_2:
-        s.aimTarget = 0.3;
-        s.sniffTarget = 0;
-        break;
-      case P.VICTORY_DEPART:
-        s.sniffTarget = 0;
-        s.aimTarget = 0;
-        s.stareTarget = 0;
-        this._play('leave', { fade: 0.45 });
-        break;
-      case P.FAIL_OFFENDED:
-        s.sniffTarget = 0;
-        s.aimTarget = 0;
-        s.stareTarget = 0;
-        s.huffDone = false;
-        this._play('offended', { fade: 0.4 });
-        break;
-      default:
-        break;
-    }
-  }
-
-  _ensureNearLean() {
-    if (this.baseKey !== 'leanIn') {
-      this._ensureNear();
-      this._play('leanIn', { fade: 0.35, from: 2.0, timeScale: 1 });
-    }
-  }
-
-  _runPhase(phase, t, snap) {
-    const s = this.state;
-    const cfg = snap?.config || {};
+    const clips = this.poseSampler.clips;
+    const lean = clips.leanIn.duration;
     switch (phase) {
       case P.APPROACH: {
-        const walkEnd = WALK_START_SEC + WALK_LOOPS * (this.acts.walk.getClip().duration);
-        const approachSec = this.approachSec || REAL_BEAR_TIMING.approachSec;
-        this._once('walk', t >= WALK_START_SEC, () => {
-          this.acts.walk.paused = false;
-          this.acts.walk.time = 0;
-          s.walking = true;
-        });
-        this._once('look-at-steps', t >= 3.0, () => { s.gazeW = 1; });
-        this._once('stop', t >= walkEnd, () => {
-          s.walking = false;
-          this._play('look', { fade: 0.4 });
-        });
-        this._once('lean', t >= approachSec - 0.8, () => {
-          this._play('leanIn', { fade: 0.45 });
-          s.aimTarget = 0.6;
-        });
-        break;
-      }
-      case P.BREATHE_PAUSE_1:
-        this._once('back', t >= 0.4, () => this._play('leanIn', { fade: 0.3, timeScale: -1.1 }));
-        this._once('stand', t >= 2.9, () => this._play('breathe', { fade: 0.45, loop: true }));
-        break;
-      case P.BREATHE_PAUSE_2:
-        // The trick: it backs off, looks away as if bored, then a double take.
-        this._once('back', t >= 0.1, () => this._play('leanIn', { fade: 0.45, timeScale: -1.15, from: 2.6 }));
-        this._once('stand', t >= 2.4, () => this._play('breathe', { fade: 0.45, loop: true }));
-        this._once('away', t >= 2.2, () => {
-          s.lookAway = true;
-          s.aimTarget = 0.9;
-          s.aimRate = 1.6;
-          s.bored = 1;
-        });
-        this._once('double-take', t >= 4.5, () => {
-          s.lookAway = false;
-          s.aimRate = 11;
-          s.aimTarget = 1;
-          s.bored = 0;
-          s.alert = 1;
-          s.browKick = 1;
-          this._cue('fur', { gain: 0.5, len: 0.4 });
-        });
-        break;
-      case P.SNIFF_2:
-        this._once('sniff-off', t >= 3.0, () => { s.sniffTarget = 0; });
-        this._once('stare', t >= 3.2, () => { s.stareTarget = 1; s.aimTarget = 1; });
-        this._once('slow-blink', t >= 4.1, () => { s.blinkT = 0; s.blinkDur = 0.95; });
-        this._once('one-ear', t >= 5.3, () => { s.oneEar = 0; });
-        break;
-      case P.FAIL_OFFENDED:
-      case P.RESULT:
-        if (this.baseKey === 'offended') {
-          const ct = this.base.time;
-          if (!s.huffDone && ct >= 3.18) {
-            s.huffDone = true;
-            this._cue('huff', { gain: 1 });
-            s.browKick = -1;
-          }
-          if (ct >= 3.4) { s.aimTarget = 0.6; s.stareTarget = 1; }
+        const walk = THREE.MathUtils.clamp(t - WALK_START_SEC, 0, this.walkSec);
+        const look = t - WALK_START_SEC - this.walkSec;
+        s.gazeW = THREE.MathUtils.smoothstep(t, 3.3, 6.0);
+        this.bearRigRoot.position.z = (walk - this.walkSec) * this.walkSpeed;
+        if (look < 0) {
+          this._sample('walk', walk, walk, 0, true);
+          this._plantLastStride(walk - this.walkSec);
+        } else if (look < clips.look.duration) {
+          this._sample('look', look, look, 0.48);
+          this._plantLastStride(look);
+          s.aimTarget = 0.45;
+        } else {
+          this._sample('leanIn', look - clips.look.duration);
+          s.aimTarget = 0.7;
         }
         break;
-      default:
+      }
+      case P.SNIFF_1_WARN:
+      case P.SNIFF_2_WARN:
+        this._sample('leanIn', this._practiceStart ? t * 2.1 : lean, t);
+        s.aimTarget = 0.7;
         break;
+      case P.SNIFF_1:
+      case P.SNIFF_2:
+        this._sample('leanIn', lean, lean);
+        s.sniffTime = t;
+        s.aimTarget = 0.8;
+        if (phase === P.SNIFF_2) {
+          if (t >= 3) { s.sniffTarget = 0; s.stareTarget = 1; s.aimTarget = 1; }
+          this._once('slow-blink', t >= 4.1, () => {
+            s.blinkT = 0; s.blinkDur = 0.95; s.nextBlink = 4;
+          });
+          this._once('one-ear', t >= 5.3, () => { s.oneEar = 0; });
+        }
+        break;
+      case P.BREATHE_PAUSE_1:
+        // Recoil in polite surprise at the first free breath. Settle back
+        // into the exact first frame of the listening clip before the check.
+        if (t < 2.4) this._sample('leanIn', lean - Math.max(0, t - 0.25) * 1.25, lean);
+        else if (t < 3.4) this._sample('breathe', t - 2.4);
+        else this._sample('leanIn', t - 3.4);
+        s.aimTarget = t < 3 ? 0.65 : 0;
+        break;
+      case P.CHEST_LISTEN_WARN:
+        if (this._practiceStart) this._sample('leanIn', t * 2, t);
+        else this._sample('earToChest', t);
+        break;
+      case P.CHEST_LISTEN:
+        this._sample('earToChest', t + (this._snap.practicePart === 2 ? 0 : 1.4), t);
+        break;
+      case P.BREATHE_PAUSE_2:
+        // Pretend to leave. One last suspicious look, then back to the nose.
+        if (t < 3.5) this._sample('breathe', t, t, 0.9);
+        else this._sample('leanIn', (t - 3.5) * 1.32);
+        s.lookAway = t > 1.05 && t < 3.18;
+        s.aimTarget = 0.7;
+        this._once('double-take', t >= 3.18, () => {
+          s.browKick = 1;
+          this._cue('fur', { gain: 0.55, len: 0.4 });
+        });
+        break;
+      case P.VICTORY_DEPART:
+      case P.FAIL_OFFENDED: {
+        // Stand up before the authored steps begin. Leave bakes its own travel.
+        const failed = phase === P.FAIL_OFFENDED;
+        const ct = Math.max(0, t - 0.9);
+        this._sample(failed ? 'offended' : 'leave', ct, t, 0.9);
+        if (failed) {
+          s.aimTarget = 0.75;
+          s.stareTarget = 1;
+          this._once('huff', ct >= 3.08, () => {
+            s.huff = 0.45;
+            s.browKick = -1;
+            this._cue('huff');
+          });
+        }
+        break;
+      }
+      case P.RESULT:
+        this._sample(this.baseKey, clips[this.baseKey].duration);
+        if (this.baseKey === 'offended') { s.aimTarget = 0.75; s.stareTarget = 1; }
+        break;
+      default:
+        this._sample('walk', 0);
     }
-    void cfg;
   }
 
-  // --------------------------------------------------------------- cues
+  get baseKey() { return this.poseSampler.key; }
+
+  // At frame 31.5 the two right paws are airborne. Shorten the last left
+  // strides while each paw is in the air, then pin them at their standing
+  // marks while the other two land. Rotate the limb from its upper joint,
+  // preserving paw orientation and taking up reach at the sliding shoulder.
+  _plantLastStride(relative) {
+    if (relative < -1.05 || relative >= 0.48) return;
+    for (const p of this._paws) {
+      if (!p.left && !p.hind && relative < 0) continue;
+      const u = p.left ? THREE.MathUtils.smoothstep(relative, ...p.swing)
+        : THREE.MathUtils.smoothstep(relative, -0.37, 0);
+      if (!u && relative < 0) continue;
+      const upper = p.bone.parent.parent;
+      const foot = p.bone.getWorldPosition(this._tmpA);
+      const target = this._tmpB.copy(foot);
+      if (relative < 0) {
+        target.z += (p.mark.z - p.landingZ) * u;
+      } else if (p.left) {
+        target.copy(p.mark);
+      } else {
+        // Bring the hind paw straight down first. Keep the other one
+        // above the snow until its forward swing has finished.
+        const duration = p.hind ? 0.24 : 0.46;
+        target.lerp(p.mark, THREE.MathUtils.smoothstep(relative, 0, duration * 0.86));
+        target.y = p.mark.y + p.lift * (1 - THREE.MathUtils.smoothstep(relative, 0, duration));
+      }
+      const pivot = upper.getWorldPosition(this._tmpC);
+      const q = upper.parent.getWorldQuaternion(this._plantParent).invert();
+      const a = foot.sub(pivot).applyQuaternion(q);
+      const reach = a.length();
+      const b = target.sub(pivot).applyQuaternion(q);
+      const turn = this._plantTurn.setFromUnitVectors(a.normalize(), this._tmpD.copy(b).normalize());
+      p.bone.getWorldQuaternion(this._plantPaw);
+      upper.position.addScaledVector(b, 1 - reach / b.length());
+      upper.quaternion.premultiply(turn);
+      p.bone.parent.getWorldQuaternion(q);
+      p.bone.quaternion.copy(q.invert().multiply(this._plantPaw));
+    }
+  }
 
   _cue(type, params = {}) {
     let dist = 1;
@@ -492,47 +469,32 @@ export class BearRoundScene extends BearCloseScene {
     const t = this.time;
 
     const phase = snap?.phase ?? P.CONSENT;
-    if (phase !== this._phase) {
-      const prev = this._phase;
+    if (phase !== this._phase || snap?.roundElapsed < this._elapsed) {
+      this._enterPhase(phase);
       this._phase = phase;
-      this._enterPhase(phase, prev);
     }
-    this._runPhase(phase, snap?.phaseElapsed ?? 0, snap);
+    this._elapsed = snap?.roundElapsed;
+    this._runPhase(phase, snap?.phaseElapsed ?? 0);
 
     const sig = snap?.signal;
-    const playerExhaling = Boolean(sig?.breathJudgingReady && sig?.breath?.exhaling);
+    const playerExhaling = this.bearRigRoot.visible && Boolean(sig?.breathJudgingReady && sig?.breath?.exhaling);
     const smiling = Boolean(sig?.faceJudgingReady && sig?.face?.smile?.detected);
     const near = this.bearRigRoot.visible && this.bearRigRoot.position.z > -2.5;
-    if (playerExhaling && near) s.alert = Math.max(s.alert, 1);
-    s.alert = Math.max(0, s.alert - dt * 0.8);
+    s.alert = approach(s.alert, playerExhaling && near ? 1 : 0, playerExhaling ? 9 : 2, dt);
     s.stare = approach(s.stare, Math.max(s.stareTarget, smiling && near ? 1 : 0), 5, dt);
     s.browKick = approach(s.browKick, 0, 1.4, dt);
-    s.bored = approach(s.bored, s.lookAway ? 1 : 0, 2, dt);
+    s.bored = approach(s.bored, s.lookAway ? 1 : 0, s.lookAway ? 2.5 : 6, dt);
 
     // 1. Base clips and the sniff layer.
     s.sniffW = approach(s.sniffW, s.sniffTarget, 5, dt);
-    if (this.sniffLayer) this.sniffLayer.setEffectiveWeight(s.sniffW);
-    this._restoreRestBones();
-    this.mixer.update(dt);
-
-    // Root travel for the walk only, tied to the walk weight so a fade never skates.
-    if (s.walking || (this.acts.walk.isRunning() && this.baseKey !== 'walk')) {
-      const w = this.acts.walk.isRunning() && !this.acts.walk.paused ? this.acts.walk.getEffectiveWeight() : 0;
-      this.bearRigRoot.position.z = Math.min(0, this.bearRigRoot.position.z + WALK_SPEED * w * this.acts.walk.timeScale * dt);
-    }
-    this.bearRigRoot.updateMatrixWorld(true);
-
-    // Sniff intake cue before any procedural nostril flare.
-    const nos = this.rig.bones.nostrilLeft;
-    if (nos) {
-      const open = nos.position.x - this._nostrilRestX > 0.0021;
-      if (open && !s.sniffWasOpen && this.bearRigRoot.visible) this._cue('sniff', { gain: 0.9 });
-      s.sniffWasOpen = open;
-    }
+    this.poseSampler.layerSniff(s.sniffTime, s.sniffW);
+    const open = s.sniffTarget && this.rig.bones.nostrilLeft.position.x - this._nostrilRestX > 0.003;
+    if (open && !s.sniffWasOpen) this._cue('sniff');
+    s.sniffWasOpen = open;
 
     // 2. Live layers that never touch the legs.
     this._layerBreath(dt, t);
-    this._layerHeadAim(dt);
+    this._layerHeadAim(dt, t);
     this._layerFace(dt, t);
 
     this.bearRigRoot.updateMatrixWorld(true);
@@ -547,9 +509,9 @@ export class BearRoundScene extends BearCloseScene {
     this._updatePlayer(dt, t, sig, near);
 
     // 5. Heartbeat, only from a valid pulse reading.
-    const chest = phase === P.CHEST_LISTEN || phase === P.CHEST_LISTEN_WARN;
-    if (chest && snap && !snap.pausedWeakSignal && isPulseReadingValid(snap)) {
-      const bpm = THREE.MathUtils.clamp(sig.pulse.bpm, 35, 180);
+    const chest = phase === P.CHEST_LISTEN;
+    if (chest && isPulseReadingValid(snap)) {
+      const bpm = sig.pulse.bpm;
       s.pulseClock += dt * bpm / 60;
       if (s.pulseClock >= 1) {
         s.pulseClock -= 1;
@@ -557,7 +519,8 @@ export class BearRoundScene extends BearCloseScene {
         this._cues.push({ type: 'heart', bpm, gain: 1, dist: 0, pan: 0 });
       }
     } else {
-      s.pulseClock = 0.85;
+      s.pulseClock = 0;
+      this.heartbeatGlow = 0;
     }
     this.heartbeatGlow = Math.max(0, this.heartbeatGlow - dt * 4);
 
@@ -571,7 +534,7 @@ export class BearRoundScene extends BearCloseScene {
       rigId: this.rig.profile.id,
       phase,
       clip: this.baseKey,
-      clipTime: this.base ? Math.round(this.base.time * 100) / 100 : 0,
+      clipTime: Math.round(this.poseSampler.time * 100) / 100,
       rootZ: Math.round(this.bearRigRoot.position.z * 1000) / 1000,
       noseDistanceCm: this._noseDist ? Math.round(this._noseDist * 1000) / 10 : null,
       blinkAmount: Math.round((this._blinkAmt || 0) * 1000) / 1000,
@@ -587,7 +550,7 @@ export class BearRoundScene extends BearCloseScene {
   _layerBreath(dt, t) {
     const s = this.state;
     const ctrl = this.rig.profile.controls;
-    const rate = this.baseKey === 'walk' && s.walking ? 0.55 : 0.32; // breaths per second
+    const rate = this.baseKey === 'walk' ? 0.55 : 0.32; // breaths per second
     s.breathClock += dt * rate;
     const b = Math.sin(s.breathClock * Math.PI * 2);
     if (this.rig.bones.belly) this._translateBone(this.rig.bones.belly, 0, b * ctrl.bellyBreathMaxM * 0.45, 0);
@@ -602,43 +565,20 @@ export class BearRoundScene extends BearCloseScene {
     this._bearBreathPhase = s.breathClock % 1;
   }
 
-  _layerHeadAim(dt) {
+  _layerHeadAim(dt, t) {
     const s = this.state;
-    s.aimW = approach(s.aimW, s.aimTarget, s.aimRate, dt);
-    const cam = this.camera.position;
-    // Goal: just below the player's eye, or a far point to the side when bored.
-    if (s.lookAway) s.aimGoal.set(-2.2, 0.6, -1.6);
-    else s.aimGoal.copy(cam).add(this._tmpC.set(0.03, -0.07, 0));
-    if (s.aimPoint.lengthSq() === 0) s.aimPoint.copy(s.aimGoal);
-    s.aimPoint.lerp(s.aimGoal, 1 - Math.exp(-s.aimRate * 2.2 * dt));
-    if (s.aimW < 0.003 || !this.bearRigRoot.visible) return;
-
-    const chain = [this.rig.bones.neck?.[0], this.rig.bones.neck?.[1], this.rig.bones.head].filter(Boolean);
-    const head = this.rig.bones.head;
-    if (!head) return;
-    const shares = [0.34, 0.5, 1.0];
-    const qParent = new THREE.Quaternion();
-    const qBone = new THREE.Quaternion();
-    const qDelta = new THREE.Quaternion();
-    const qId = new THREE.Quaternion();
-    const fwd = new THREE.Vector3();
-    const want = new THREE.Vector3();
-    const hp = new THREE.Vector3();
-    chain.forEach((bone, i) => {
-      head.updateWorldMatrix(true, false);
-      head.getWorldPosition(hp);
-      fwd.set(0, 0, 1).transformDirection(head.matrixWorld);
-      want.copy(s.aimPoint).sub(hp).normalize();
-      qDelta.setFromUnitVectors(fwd, want);
-      const angle = 2 * Math.acos(Math.min(1, Math.abs(qDelta.w)));
-      const maxAngle = 0.75;
-      const scale = angle > maxAngle ? maxAngle / angle : 1;
-      qDelta.copy(qId).slerp(qDelta.clone(), shares[i] * s.aimW * scale);
-      bone.parent.getWorldQuaternion(qParent);
-      bone.getWorldQuaternion(qBone);
-      qBone.premultiply(qDelta);
-      bone.quaternion.copy(qParent.invert().multiply(qBone));
-    });
+    s.aimW = approach(s.aimW, s.aimTarget, 4, dt);
+    const bones = this.rig.bones;
+    const tilt = (0.08 + Math.sin(t * 1.48) * 0.06 + 0.16 * s.stare) * s.aimW;
+    const yaw = -0.32 * s.aimW + s.bored * 0.94;
+    const pitch = (this.baseKey === 'look' || this.baseKey === 'offended' ||
+      this.baseKey === 'breathe') ? 0.33 : -0.056;
+    s.pitch = approach(s.pitch || 0, pitch * s.aimW, 3.8, dt);
+    for (const bone of [bones.neck[0], bones.neck[1], bones.head]) {
+      this._rotateBone(bone, this._axisYaw, yaw / 3);
+      this._rotateBone(bone, this._axisPitch, s.pitch / 3);
+      this._rotateBone(bone, this._axisTilt, tilt / 3);
+    }
   }
 
   _layerFace(dt, t) {
@@ -663,8 +603,8 @@ export class BearRoundScene extends BearCloseScene {
       if (!eye) continue;
       eye.parent.updateWorldMatrix(true, false);
       const d = eye.parent.worldToLocal(this._tmpD.copy(cam)).sub(eye.position);
-      const yaw = THREE.MathUtils.clamp(Math.atan2(d.x, d.z) + s.saccadeNow.x, -yawMax, yawMax);
-      const pitch = THREE.MathUtils.clamp(Math.atan2(-d.y, Math.hypot(d.x, d.z)) + s.saccadeNow.y, -pitchMax, pitchMax);
+      const yaw = THREE.MathUtils.clamp(0.42 * Math.atan2(d.x, d.z) + s.saccadeNow.x, -yawMax, yawMax);
+      const pitch = THREE.MathUtils.clamp(0.74 * Math.atan2(-d.y, Math.hypot(d.x, d.z)) + s.saccadeNow.y, -pitchMax, pitchMax);
       eye.rotation.set(pitch, yaw, 0);
     }
 
@@ -682,7 +622,8 @@ export class BearRoundScene extends BearCloseScene {
       if (u >= 1) s.blinkT = -1;
       else blink = u < 0.4 ? Math.sin((u / 0.4) * Math.PI / 2) : u < 0.55 ? 1 : Math.cos(((u - 0.55) / 0.45) * Math.PI / 2);
     }
-    const lidAmt = Math.min(1, Math.max(blink, 0.16 * s.stare + 0.12 * s.bored));
+    const authoredBlink = bones.lidLeftUpper.rotation.x / THREE.MathUtils.degToRad(ctrl.lidTopMaxDeg);
+    const lidAmt = Math.min(1, Math.max(authoredBlink, blink, 0.16 * s.stare + 0.12 * s.bored));
     this._blinkAmt = lidAmt;
     if (this.rig.capabilities.hasLids) {
       for (const [bone, max] of [
@@ -749,15 +690,20 @@ export class BearRoundScene extends BearCloseScene {
   _detectSteps() {
     if (!this.bearRigRoot.visible) return;
     const v = this._tmpI;
-    for (const p of this._paws) {
+    // Keep the sun direction fixed and its shadow map over the moving bear.
+    const centre = this.rig.bones.pelvis.getWorldPosition(v);
+    this.sunLight.target.position.set(centre.x, 0.4, centre.z + 0.18);
+    this.sunLight.position.copy(this.sunLight.target.position).add(this.sunOffset);
+    for (const [index, p] of this._paws.entries()) {
       const y = p.bone.getWorldPosition(v).y - p.restY;
+      this.env.pawContacts?.[index]?.copy(v);
       if (p.down && y > 0.035) p.down = false;
       else if (!p.down && y < 0.012) {
         p.down = true;
         const dist = v.distanceTo(this.camera.position);
         const right = this._tmpJ.set(1, 0, 0).applyQuaternion(this.camera.quaternion);
         const pan = THREE.MathUtils.clamp(v.sub(this.camera.position).normalize().dot(right), -1, 1);
-        const hind = p.bone.name.startsWith('Hind');
+        const hind = p.hind;
         this._cues.push({ type: 'step', dist, pan, gain: hind ? 0.8 : 1 });
         if (this.rand() < 0.5) this._cues.push({ type: 'fur', dist, pan, gain: 0.35, len: 0.35 });
       }
@@ -770,23 +716,35 @@ export class BearRoundScene extends BearCloseScene {
     // Breathing movement only from the real chest trace; still when it is missing.
     const breathReady = Boolean(sig?.breathJudgingReady);
     const trace = breathReady && Number.isFinite(sig?.breath?.traceValue) ? sig.breath.traceValue : 0;
-    s.bob = approach(s.bob || 0, trace, 6, dt);
+    s.bob = approach(s.bob || 0, THREE.MathUtils.clamp(trace, -1, 1), 6, dt);
     cam.position.copy(EYE);
     cam.position.y += s.bob * 0.004;
     cam.position.z += s.bob * 0.0015;
 
     // Gaze: idle sky and trees first, then the bear's eyes, always through a spring.
     const goal = this._tmpA;
-    if (s.gazeW > 0.5 && this.bearRigRoot.visible && this._eyeMid) {
-      goal.copy(this._eyeMid);
-      if (this.baseKey === 'leave' || this.baseKey === 'walk') goal.y -= 0.12;
+    if (s.gazeW > 0 && this.bearRigRoot.visible && this._eyeMid) {
+      goal.copy(this._eyeMid).lerp(this._noseTip, 0.38);
+      goal.y += 0.006;
+      if (this.baseKey === 'walk') goal.y -= 0.12;
+      if (this.baseKey === 'leave') {
+        goal.lerp(this.rig.bones.chest.getWorldPosition(this._tmpK), 0.64);
+        goal.y -= 0.10;
+      }
+      if (this.baseKey === 'offended') {
+        goal.y -= 0.34 * THREE.MathUtils.smoothstep(this.poseSampler.time, 0.8, 2.3);
+      }
+      if (this.baseKey === 'earToChest') {
+        goal.lerp(this.rig.bones.earLeft[0].getWorldPosition(this._tmpK), 0.36);
+      }
+      goal.lerp(this._tmpD.copy(EYE).add(IDLE_GAZE), 1 - s.gazeW);
     } else {
       goal.copy(EYE).add(IDLE_GAZE);
     }
     // Tiny eye drift of a person lying still.
     goal.x += Math.sin(t * 0.37) * 0.012;
     goal.y += Math.sin(t * 0.23 + 1) * 0.01;
-    const w = 2.4;
+    const w = near ? 7.5 : 3.3;
     const acc = this._tmpB.copy(goal).sub(s.gaze).multiplyScalar(w * w).addScaledVector(s.gazeVel, -2 * w);
     s.gazeVel.addScaledVector(acc, dt);
     s.gaze.addScaledVector(s.gazeVel, dt);
@@ -796,10 +754,10 @@ export class BearRoundScene extends BearCloseScene {
 
     // Eyes close a little when the bear is close; a real blink closes them.
     const nose = this._noseTip || this._tmpC.set(0, 9, 0);
-    this._noseDist = near ? nose.distanceTo(cam.position) : 9;
+    this._noseDist = this.bearRigRoot.visible ? nose.distanceTo(cam.position) : 9;
     const closeness = THREE.MathUtils.clamp((0.62 - this._noseDist) / 0.36, 0, 1);
     const blink = sig?.faceJudgingReady && sig?.face?.blink?.detected ? 1 : 0;
-    s.playerLid = approach(s.playerLid, Math.max(0.42 * closeness, blink * 0.98), blink ? 18 : 3, dt);
+    s.playerLid = approach(s.playerLid, Math.max(0.23 * closeness, blink * 0.98), blink ? 18 : 3, dt);
     this.lidUniforms.uClose.value = s.playerLid;
     this.poseState.focusDist = THREE.MathUtils.clamp(this._noseDist, 0.25, 4);
   }
@@ -808,14 +766,21 @@ export class BearRoundScene extends BearCloseScene {
     const s = this.state;
     s.steamCooldown -= dt;
     if (this.bearRigRoot.visible && this._liveSnoutFwd) {
-      if (s.sniffW > 0.5) {
-        const beat = this.sniffLayer.time % 3;
+      if (s.huff > 0) {
+        s.huff = Math.max(0, s.huff - dt);
+        if (s.steamCooldown <= 0) {
+          this._emitPairBreathPuffs(1.8 * Math.sin(Math.PI * s.huff / 0.45));
+          s.steamCooldown = 1 / 30;
+        }
+      } else if (s.sniffW > 0.5) {
+        const beat = s.sniffTime % 3;
         const ph = beat < 1.5 ? (beat - 0.94) / 0.39 : (beat - 2.21) / 0.69;
         if (ph > 0 && ph < 1 && s.steamCooldown <= 0) {
-          if (ph < 0.1) this._cue('exhale', { gain: 0.6 });
+          if (!s.exhale) this._cue('exhale', { gain: 0.6 });
           this._emitPairBreathPuffs(Math.sin(Math.PI * ph) * (beat < 1.5 ? 0.79 : 1.0) * s.sniffW);
           s.steamCooldown = 1 / 30;
         }
+        s.exhale = ph > 0 && ph < 1;
       } else if (this._noseDist < 2.2 || this.bearRigRoot.position.z > -3) {
         const ph = this._bearBreathPhase;
         if (ph > 0.5 && ph < 0.85 && s.steamCooldown <= 0) {
@@ -827,6 +792,7 @@ export class BearRoundScene extends BearCloseScene {
     // The player's own breath, only when the signal says they breathe out.
     if (playerExhaling && !s.lastExhaling) s.playerSteam = 0.7;
     s.lastExhaling = playerExhaling;
+    if (!playerExhaling) s.playerSteam = 0;
     if (s.playerSteam > 0) {
       s.playerSteam -= dt;
       s.playerSteamCd = (s.playerSteamCd || 0) - dt;
@@ -835,9 +801,9 @@ export class BearRoundScene extends BearCloseScene {
         const fwd = this._tmpI.set(0, 0, -1).applyQuaternion(cam.quaternion);
         const up = this._tmpJ.set(0, 1, 0).applyQuaternion(cam.quaternion);
         const mouth = this._tmpK.copy(cam.position).addScaledVector(up, -0.075).addScaledVector(fwd, 0.05);
-        const dir = this._tmpL.set(0.15, 0.9, 0).addScaledVector(fwd, 0.5).normalize();
+        const dir = this._tmpL.set(0.12, 0.62, 0).addScaledVector(fwd, 0.82).normalize();
         const k = Math.min(1, s.playerSteam / 0.7) * (sig?.breath?.activity > 0.8 ? 1.0 : 0.7);
-        this.env.emitNostrilPuff(mouth, dir, 0.9 * k);
+        this.env.emitNostrilPuff(mouth, dir, 1.85 * k);
         s.playerSteamCd = 1 / 20;
       }
     }

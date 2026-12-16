@@ -20,6 +20,7 @@ export const BEAR_RIG_TABLE = Object.freeze({
     label: 'Own brown bear (game rig)',
     detectBones: ['Head', 'Neck', 'Poll', 'Jaw', 'LidTop_L', 'Nostril_L'],
     bodyForward: [0, 0, 1],
+    paws: ['ForePaw_L', 'ForePaw_R', 'HindPaw_L', 'HindPaw_R'],
     faceForward: [0, 0, 1],
     rootYawFixRad: 0.0,
     // With `lean-in` held at its end (2.6 s), the bear naturally leans down on all fours (y=0)

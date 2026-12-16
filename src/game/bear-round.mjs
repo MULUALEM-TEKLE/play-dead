@@ -147,6 +147,13 @@ export function getChannelReadiness(signal) {
   return { breathReady, faceReady, pulseReady };
 }
 
+// Share the same live-reading gate with sound, HUD and both scenes.
+export function isPulseReadingValid({ signal, baseline, pausedWeakSignal }) {
+  return !pausedWeakSignal && !baseline?.breathOnlyMode && Number.isFinite(baseline?.pulseBpm)
+    && Number.isFinite(signal?.pulse?.bpm) && signal.pulse.bpm > 0
+    && getChannelReadiness(signal).pulseReady;
+}
+
 /**
  * Format duration in seconds: "39 seconds" under 60 s; minutes only from 60 s.
  */
@@ -653,11 +660,13 @@ export class BearRoundEngine {
     }
 
     // Track pulse delta against player's own calm baseline.
-    if (signal.pulse?.bpm != null && this.baseline.pulseBpm != null) {
+    if (isPulseReadingValid({ signal, baseline: this.baseline })) {
       this.lastPulseDelta = Math.round(signal.pulse.bpm - this.baseline.pulseBpm);
       if (this.lastPulseDelta > this.peakPulseDelta) {
         this.peakPulseDelta = this.lastPulseDelta;
       }
+    } else {
+      this.lastPulseDelta = null;
     }
 
     switch (this.phase) {
@@ -976,11 +985,7 @@ export class BearRoundEngine {
   _stepChestListen(dt, signal) {
     let drainRate = 1.0 / this.config.chestListenBaseSec;
 
-    const pulseReady =
-      !this.baseline.breathOnlyMode &&
-      signal.pulse?.bpm != null &&
-      this.baseline.pulseBpm != null &&
-      (signal.pulse.stable || signal.pulse.quality >= 40);
+    const pulseReady = isPulseReadingValid({ signal, baseline: this.baseline });
 
     if (pulseReady) {
       const delta = signal.pulse.bpm - this.baseline.pulseBpm;
@@ -1114,8 +1119,8 @@ export class BearRoundEngine {
       case ROUND_PHASES.SNIFF_2_WARN:
         return {
           tone: 'alert',
-          headline: 'NOSE COMING CLOSE — HOLD BREATH NOW',
-          subline: 'Short hold (under 8 s). Do not exhale.',
+          headline: 'GET READY',
+          subline: 'Breathe in gently. Hold when the bar appears.',
           holdRemainingSec: null,
           holdMaxSec: null,
         };
@@ -1210,6 +1215,12 @@ export class BearRoundEngine {
 
   getSnapshot(signal) {
     const prompt = this.getPromptInfo();
+    if (!this.pausedWeakSignal &&
+        (this.phase === ROUND_PHASES.CHEST_LISTEN_WARN || this.phase === ROUND_PHASES.CHEST_LISTEN) &&
+        !isPulseReadingValid({ signal, baseline: this.baseline })) {
+      prompt.headline = 'No pulse reading';
+      prompt.subline = 'Pulse check skipped. Breathe softly and keep a straight face.';
+    }
     const currentWarmupStep =
       this.phase === ROUND_PHASES.TUNE_WARMUP && !this.warmup.done
         ? TUNE_WARMUP_STEPS[this.warmup.stepIndex] ?? null

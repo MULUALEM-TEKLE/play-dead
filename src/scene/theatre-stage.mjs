@@ -16,7 +16,7 @@ import {
   createWoodTexture,
 } from './textures.mjs';
 import { BearPuppet } from './bear-puppet.mjs';
-import { ROUND_PHASES } from '../game/bear-round.mjs';
+import { ROUND_PHASES, isPulseReadingValid } from '../game/bear-round.mjs';
 
 export class TheatreStage {
   constructor(canvas) {
@@ -555,9 +555,10 @@ export class TheatreStage {
     pos.needsUpdate = true;
 
     // 6. Subtle warm heartbeat glow on face fill during CHEST_LISTEN
-    const bpm = snapshot?.signal?.pulse?.bpm ?? 68;
+    const bpm = snapshot && isPulseReadingValid(snapshot) ? snapshot.signal.pulse.bpm : 0;
     const beatPhase = (this.time * (bpm / 60)) % 1;
-    if (beatPhase < this.lastBeatPhase) {
+    if (!bpm) this.heartbeatGlow = 0;
+    else if (beatPhase < this.lastBeatPhase) {
       this.heartbeatGlow = 1.0;
     }
     this.lastBeatPhase = beatPhase;

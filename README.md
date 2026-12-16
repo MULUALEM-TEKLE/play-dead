@@ -2,7 +2,7 @@
 
 **A bear thinks you are dead. Keep it that way. You win by doing nothing.**
 
-Play Dead is a macOS desktop game built with Electron, Three.js, and the Presage SmartSpectra Node.js SDK (`@smartspectra/node-sdk`). You lie in the snow inside a small felt-and-paper puppet theatre and look up. A bear leans into your face and checks if you are alive.
+Play Dead is a macOS desktop game built with Electron, Three.js, and the Presage SmartSpectra Node.js SDK (`@smartspectra/node-sdk`). You lie in the snow and look up. A bear walks over, sniffs your face and puts an ear to your chest. A full round takes about a minute.
 
 ## What this first playable includes
 
@@ -13,7 +13,7 @@ Play Dead is a macOS desktop game built with Electron, Three.js, and the Presage
   - Breath holds last at most **8 seconds**, with clear pauses to breathe between holds.
   - Short validation glitches under 1 second do not pause the game. When only the chest is lost (`CHEST_NOT_VISIBLE`), face signals still judge and the heartbeat check does not pause.
   - Pulse readings average the last **12 seconds**. During the chest listen, you may breathe softly, and the game compares your pulse only to your own calm baseline. Slower pulse makes the bear lose interest faster.
-  - Fail is funny, not frightening: the bear sits down in the snow, crosses its arms, and stares at you.
+  - If you give yourself away, the bear sits down, stares at you and huffs once.
   - Plain-English error recovery: if camera permission, internet, key validation, or quota fails, the screen says what to do and offers a direct switch to Simulated mode.
 
 ## Requirements
@@ -24,6 +24,8 @@ Play Dead is a macOS desktop game built with Electron, Three.js, and the Presage
 - Optional for Live Camera mode: a Presage SmartSpectra API key stored in the macOS Keychain as `presage-api-key`
 
 Without the Keychain key, the app starts in Simulated mode.
+
+The brown bear rig lives in `assets/own/bear.glb` on the development Mac. It stays out of git. `pnpm start` uses it automatically. A clean checkout shows a notice and plays with the procedural felt bear.
 
 ## Install and start
 
@@ -112,7 +114,7 @@ Click **Play Simulated (No Camera)** on the consent screen. The screen always sh
 
 - **Camera off by default:** The camera never opens at app start. The camera indicator light turns on only after you click **Consent & Start with Camera**.
 - **One press to stop:** Press `Esc`, click **Stop Camera**, or close the window to stop and release the camera at once.
-- **No camera image on screen:** The game shows only the snowy puppet theatre. Nothing is saved. Nothing is shared.
+- **No camera image on screen:** The game shows only the snowy clearing. Nothing is saved. Nothing is shared.
 - **SDK telemetry is off:** Play Dead passes `enableTelemetry: false` to `@smartspectra/node-sdk`. The SDK starts no telemetry session and sends no diagnostic or readiness reports.
 - **What the SDK still sends:** When a live camera session starts, SmartSpectra contacts Presage servers over TLS to validate the API key and subscription. All vital-sign computation runs on your Mac. No raw video and no measured vitals leave your Mac.
 - **Not a medical device:** Play Dead is for entertainment and general wellness only. It makes no medical claims. Do not play if holding your breath is not safe for you. Stop whenever you want.
@@ -122,7 +124,7 @@ Click **Play Simulated (No Camera)** on the consent screen. The screen always sh
 - `src/signal/` — Unified `SignalFrame` contract, SmartSpectra protobuf mapper, and keyboard simulated source
 - `src/game/` — Pure Bear round and start-check state machine (`bear-round.mjs`)
 - `src/main/` — Electron main process, macOS Keychain reader, SmartSpectra SDK bridge, and preload bridge
-- `src/scene/` — Procedural felt/paper textures, articulated bear puppet, and snowy puppet theatre stage
+- `src/scene/` — Bear rig, clip sampler, fur, winter clearing, first-person round and felt fallback
 - `src/audio/` — Procedural Web Audio sound engine (can be muted)
 - `src/renderer/` — Electron window HTML, CSS, and main loop
 - `test/` — Automated unit tests (`node:test`)

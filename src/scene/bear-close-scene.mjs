@@ -16,6 +16,7 @@
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import { MeshoptDecoder } from 'three/examples/jsm/libs/meshopt_decoder.module.js';
+import { BearPose } from './bear-pose.mjs';
 import { resolveBearRig } from './bear-rig-table.mjs';
 import {
   analyzeBearSurface,
@@ -110,7 +111,11 @@ void main() {
   float snow = smoothstep(-0.7,-0.16,R.y)*(1. - smoothstep(-0.15,0.0,R.y));
   float veil = (0.12 + 0.37 * sky + 0.23*snow) * front * uBlinkMask;
   veil *= 0.32 + 1.02 * smoothstep(-0.1,0.44,R.x);
-  gl_FragColor = vec4(reflected * light, veil);
+  // A small patch of open sky in the corneal reflection, even when the
+  // player is looking up from below the muzzle.
+  float glint = smoothstep(0.973, 0.998, dot(R, normalize(V + vec3(0.28,0.16,0.0))));
+  gl_FragColor = vec4(reflected * light + vec3(1.3,1.2,1.0)*glint,
+                      max(veil, 0.55 * glint * uBlinkMask));
   #include <tonemapping_fragment>
   #include <colorspace_fragment>
 }
@@ -253,10 +258,6 @@ export class BearCloseScene {
     this.gltf = null;
     this.rig = null;
     this.headAnalysis = null;
-    this.mixer = null;
-    this.activeAction = null;
-    this.clipActions = {};
-    this._clipPhaseTag = 'sniff';
     this.bearRigRoot = null;
     this.bearSkinnedMesh = null;
     this.coats = [];
@@ -298,10 +299,6 @@ export class BearCloseScene {
 
     this._restBoneQuats = new Map();
     this._restBonePos = new Map();
-    this._leanInEndPose = null;
-    this._sniffBasePose = null;
-    this._sniffOverlaySet = new Set();
-    this._tmpSniffDelta = new Map();
     this._steamCooldown = 0;
     this._tmpA = new THREE.Vector3();
     this._tmpB = new THREE.Vector3();
@@ -503,60 +500,10 @@ export class BearCloseScene {
     this.bearRigRoot.position.set(...prof.rootOffset);
     this.bearRigRoot.updateMatrixWorld(true);
 
-    // Setup animation mixer & sample held end of `lean-in` + `sniff` baseline if embedded clips exist
-    if (this.rig.capabilities.hasClips) {
-      this._sniffOverlaySet = new Set(this.rig.profile.sniffOverlayBones || []);
-      const tmpMixer = new THREE.AnimationMixer(gltf.scene);
-      if (this.rig.clips.leanIn) {
-        this._restoreRestBones();
-        const act = tmpMixer.clipAction(this.rig.clips.leanIn);
-        act.reset().setLoop(THREE.LoopOnce, 1).play();
-        act.clampWhenFinished = true;
-        tmpMixer.setTime(this.rig.clips.leanIn.duration);
-        this._leanInEndPose = new Map();
-        for (const [name, b] of this.rig.boneMap.entries()) {
-          this._leanInEndPose.set(name, { pos: b.position.clone(), quat: b.quaternion.clone() });
-        }
-        act.stop();
-      }
-      if (this.rig.clips.sniff) {
-        this._restoreRestBones();
-        const act = tmpMixer.clipAction(this.rig.clips.sniff);
-        act.reset().play();
-        tmpMixer.setTime(0);
-        this._sniffBasePose = new Map();
-        for (const name of this._sniffOverlaySet) {
-          const b = this.rig.boneMap.get(name);
-          if (b) {
-            this._sniffBasePose.set(name, {
-              pos: b.position.clone(),
-              invQuat: b.quaternion.clone().invert(),
-            });
-            this._tmpSniffDelta.set(name, { dp: new THREE.Vector3(), dq: new THREE.Quaternion() });
-          }
-        }
-        act.stop();
-      }
-      tmpMixer.stopAllAction();
-      tmpMixer.uncacheRoot(gltf.scene);
-      this._restoreRestBones();
-
-      this.mixer = new THREE.AnimationMixer(gltf.scene);
-      for (const key of ['sniff', 'look', 'breathe', 'idle']) {
-        const c = this.rig.clips[key];
-        if (c) {
-          const act = this.mixer.clipAction(c);
-          act.setLoop(THREE.LoopRepeat, Infinity);
-          this.clipActions[key] = act;
-        }
-      }
-      const startAct = this.clipActions.sniff || this.clipActions.breathe || this.clipActions.idle;
-      if (startAct) {
-        this.activeAction = startAct;
-        this._clipPhaseTag = 'sniff';
-        startAct.reset().play();
-      }
-    }
+    this.poseSampler = new BearPose(this.rig);
+    const clips = this.poseSampler.clips;
+    if (clips.leanIn && clips.sniff) this.poseSampler.play('leanIn', 0);
+    else if (clips.breathe || clips.idle) this.poseSampler.play(clips.breathe ? 'breathe' : 'idle', 0);
 
     // Pre-compile all shader programs (including breath steam) to eliminate worst-frame hitches
     this.env.emitNostrilPuff(new THREE.Vector3(0, 0.9, 0.8), new THREE.Vector3(0, -1, 1), 0.5);
@@ -744,15 +691,6 @@ export class BearCloseScene {
       this._clipHome = null;
       this._steamCooldown = 0;
       this.env.resetSteam();
-      if (this.mixer) {
-        this.mixer.stopAllAction();
-        const startAct = this.clipActions.sniff || this.clipActions.breathe || this.clipActions.idle;
-        if (startAct) {
-          this.activeAction = startAct;
-          this._clipPhaseTag = 'sniff';
-          startAct.reset().setEffectiveWeight(1).play();
-        }
-      }
     }
 
     if (typeof opts.clipTime === 'number' && opts.clipTime >= 0) {
@@ -847,40 +785,15 @@ export class BearCloseScene {
     //      of `lean-in` (2.6 s, bear naturally leaning down over the snow with nose at y=0.30 m),
     //      then layer `sniff` movement deltas onto nostrils & head!
     //    - Otherwise (raw boneless/clipless rig): use rest pose + procedural curious motion.
-    const hasLeanSniff = Boolean(this._leanInEndPose && this._sniffBasePose && this.mixer);
-    const hasClips = this.rig.capabilities.hasClips && Boolean(this.mixer);
+    const sampler = this.poseSampler;
     const ctrl = this.rig.profile.controls;
     const t = this.time;
     const sway = this.poseState.swayAmp;
     const breathPhase = (t + 0.45) % 2.3;
 
-    if (hasLeanSniff) {
-      // Sample live `sniff` movement deltas relative to sniff(t=0) (zero heap allocations!)
-      this._restoreRestBones();
-      this.mixer.update(dt);
-      for (const [name, base] of this._sniffBasePose.entries()) {
-        const b = this.rig.boneMap.get(name);
-        const out = this._tmpSniffDelta.get(name);
-        if (!b || !out) continue;
-        out.dp.subVectors(b.position, base.pos);
-        out.dq.copy(base.invQuat).multiply(b.quaternion);
-      }
-
-      // Restore exact held end of `lean-in` across the entire skeleton
-      for (const [name, pose] of this._leanInEndPose.entries()) {
-        const b = this.rig.boneMap.get(name);
-        if (!b) continue;
-        b.position.copy(pose.pos);
-        b.quaternion.copy(pose.quat);
-      }
-
-      // Layer sniff movement on the neck, head and nostrils.
-      for (const [name, delta] of this._tmpSniffDelta.entries()) {
-        const b = this.rig.boneMap.get(name);
-        if (!b) continue;
-        b.position.add(delta.dp);
-        b.quaternion.multiply(delta.dq);
-      }
+    if (sampler.key === 'leanIn') {
+      sampler.sample(sampler.clips.leanIn.duration);
+      sampler.layerSniff(t, 1);
 
       // Keep jaw softly closed (no sky gap or teeth) and add gentle curious tilt + brow lift
       if (this.rig.bones.jaw) {
@@ -909,8 +822,8 @@ export class BearCloseScene {
         this._translateBone(this.rig.bones.browRight, 0, 0.0010, 0);
       }
     } else {
-      this._restoreRestBones();
-      if (hasClips) this.mixer.update(dt);
+      if (sampler.key) sampler.sample(t, 0, true);
+      else this._restoreRestBones();
 
       const tiltWave = (Math.sin(t * 0.85) * 0.13 + Math.sin(t * 0.41 + 0.5) * 0.06) * sway;
       const tiltRad = THREE.MathUtils.degToRad(this.poseState.headTiltDeg) + tiltWave;
@@ -1145,10 +1058,6 @@ export class BearCloseScene {
     this.disposed = true;
     this.loaded = false;
 
-    if (this.mixer) {
-      this.mixer.stopAllAction();
-      this.mixer = null;
-    }
     for (const f of this.coats) {
       f.mesh.removeFromParent();
       f.geometry.dispose();

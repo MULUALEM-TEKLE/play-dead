@@ -6,7 +6,7 @@
  * Respects mute flag cleanly (always silent when muted or launched with --mute-audio).
  */
 
-import { ROUND_PHASES } from '../game/bear-round.mjs';
+import { ROUND_PHASES, isPulseReadingValid } from '../game/bear-round.mjs';
 
 export class SoundEngine {
   constructor({ muted = false } = {}) {
@@ -33,14 +33,22 @@ export class SoundEngine {
     const AudioCtx = window.AudioContext || window.webkitAudioContext;
     if (!AudioCtx) return false;
 
-    this.ctx = new AudioCtx();
+    this._connect(new AudioCtx());
+    return true;
+  }
+
+  _connect(context) {
+    this.ctx = context;
     this.masterGain = this.ctx.createGain();
-    this.masterGain.gain.value = 0.45;
+    this.masterGain.gain.value = 1.45;
     this.masterGain.connect(this.ctx.destination);
 
     // Soft winter wind noise loop
     const sampleRate = this.ctx.sampleRate;
-    const length = sampleRate * 3;
+    const length = sampleRate * 11;
+    this.noise = this.ctx.createBuffer(1, sampleRate * 2, sampleRate);
+    const whiteNoise = this.noise.getChannelData(0);
+    for (let i = 0; i < whiteNoise.length; i++) whiteNoise[i] = Math.random() * 2 - 1;
     const buffer = this.ctx.createBuffer(1, length, sampleRate);
     const data = buffer.getChannelData(0);
     let b0 = 0;
@@ -54,6 +62,8 @@ export class SoundEngine {
       data[i] = (b0 + b1 + b2) * 0.45;
     }
 
+    // Close the loop without a step in the waveform.
+    for (let i = 0; i < 1024; i++) data[length - 1024 + i] += (data[0] - data[length - 1]) * i / 1024;
     const windSource = this.ctx.createBufferSource();
     windSource.buffer = buffer;
     windSource.loop = true;
@@ -64,7 +74,13 @@ export class SoundEngine {
     windFilter.Q.value = 1.6;
 
     this.windGain = this.ctx.createGain();
-    this.windGain.gain.value = 0.08;
+    this.windGain.gain.value = 0.32;
+    const gust = this.ctx.createOscillator();
+    gust.frequency.value = 0.123;
+    const depth = this.ctx.createGain();
+    depth.gain.value = 0.055;
+    gust.connect(depth).connect(this.windGain.gain);
+    gust.start();
 
     windSource.connect(windFilter);
     windFilter.connect(this.windGain);
@@ -84,15 +100,13 @@ export class SoundEngine {
   setMuted(muted) {
     this.muted = Boolean(muted);
     if (this.masterGain && this.ctx) {
-      this.masterGain.gain.setTargetAtTime(this.muted ? 0 : 0.45, this.ctx.currentTime, 0.04);
+      this.masterGain.gain.setTargetAtTime(this.muted ? 0 : 1.45, this.ctx.currentTime, 0.04);
     } else if (!this.muted) {
       this._ensureContext();
     }
   }
 
-  _playHeartbeat() {
-    if (this.muted || !this._ensureContext()) return;
-    const now = this.ctx.currentTime;
+  _playHeartbeat(now) {
 
     const playThump = (offsetSec, freqStart, peakGain) => {
       const osc = this.ctx.createOscillator();
@@ -116,40 +130,28 @@ export class SoundEngine {
     playThump(0.18, 62, 0.28);
   }
 
-  _playSniff() {
-    if (this.muted || !this._ensureContext()) return;
-    const now = this.ctx.currentTime;
-    const dur = 0.16;
-    const buffer = this.ctx.createBuffer(1, Math.floor(this.ctx.sampleRate * dur), this.ctx.sampleRate);
-    const data = buffer.getChannelData(0);
-    for (let i = 0; i < data.length; i++) {
-      data[i] = (Math.random() * 2 - 1) * Math.sin((i / data.length) * Math.PI);
-    }
-
-    const src = this.ctx.createBufferSource();
-    src.buffer = buffer;
-
-    const filter = this.ctx.createBiquadFilter();
+  // Filtered air, with a fresh offset and pitch for each paw or intake.
+  _air(at, length, attack, from, to, q, volume, pan) {
+    const ctx = this.ctx;
+    const src = ctx.createBufferSource();
+    src.buffer = this.noise;
+    const filter = ctx.createBiquadFilter();
     filter.type = 'bandpass';
-    filter.frequency.setValueAtTime(920, now);
-    filter.frequency.exponentialRampToValueAtTime(1650, now + dur);
-    filter.Q.value = 3.2;
-
-    const gain = this.ctx.createGain();
-    gain.gain.setValueAtTime(0.001, now);
-    gain.gain.linearRampToValueAtTime(0.22, now + 0.04);
-    gain.gain.exponentialRampToValueAtTime(0.001, now + dur);
-
-    src.connect(filter);
-    filter.connect(gain);
-    gain.connect(this.masterGain);
-    src.start(now);
+    const pitch = 0.93 + 0.14 * Math.random();
+    filter.frequency.setValueAtTime(from * pitch, at);
+    filter.frequency.exponentialRampToValueAtTime(to * pitch, at + length);
+    filter.Q.value = q;
+    const gain = ctx.createGain();
+    gain.gain.setValueAtTime(0, at);
+    gain.gain.linearRampToValueAtTime(volume, at + attack);
+    gain.gain.exponentialRampToValueAtTime(0.0001, at + length);
+    const stereo = ctx.createStereoPanner();
+    stereo.pan.value = pan;
+    src.connect(filter).connect(gain).connect(stereo).connect(this.masterGain);
+    src.start(at, Math.random() * (2 - length), length);
   }
 
-  _playOffendedHuff() {
-    if (this.muted || !this._ensureContext()) return;
-    const now = this.ctx.currentTime;
-
+  _playOffendedHuff(now) {
     // Comedic offended "hmph!" low grunt
     const osc = this.ctx.createOscillator();
     const gain = this.ctx.createGain();
@@ -167,13 +169,42 @@ export class SoundEngine {
     osc.stop(now + 0.3);
   }
 
-  update(dtSec, snapshot) {
-    if (this.muted || !snapshot) return;
-    const phase = snapshot.phase;
+  playCue({ type, gain = 1, dist = 0, pan = 0, len = 0.6 }, now = this.ctx.currentTime) {
+    const level = gain / (1 + Math.max(0, dist - 0.5) * 0.24);
+    const air = (delay, dur, attack, from, to, q, volume) =>
+      this._air(now + delay, dur, attack, from, to, q, volume * level, pan * 0.76);
+    switch (type) {
+      case 'step':
+        // The weight lands first, then the crust breaks and powder settles.
+        air(0, 0.29, 0.018, 206, 78, 0.72, 1.0);
+        air(0.014, 0.27, 0.04, 2100, 490, 1.1, 0.30);
+        air(0.063, 0.27, 0.035, 3400, 1380, 1.9, 0.13);
+        break;
+      case 'sniff':
+        air(0, 0.22, 0.075, 640, 1630, 1.7, 0.62);
+        air(0.014, 0.23, 0.088, 260, 420, 0.97, 0.54);
+        break;
+      case 'fur': air(0, len, len * 0.28, 640, 300, 0.64, 0.37); break;
+      case 'exhale': air(0, 0.64, 0.12, 570, 235, 0.8, 0.52); break;
+      case 'heart': this._playHeartbeat(now); break;
+      case 'huff':
+        this._playOffendedHuff(now);
+        air(0, 0.52, 0.054, 810, 320, 0.78, 0.72);
+        break;
+    }
+  }
 
+  update(dtSec, snapshot, cues) {
+    if (this.muted || !snapshot || !this.initialized) return;
+    if (cues) {
+      for (const cue of cues) this.playCue(cue);
+      return;
+    }
+    // The felt fallback has no rig events.
+    const phase = snapshot.phase;
     if (phase !== this.lastPhase) {
       if (phase === ROUND_PHASES.FAIL_OFFENDED) {
-        this._playOffendedHuff();
+        this.playCue({ type: 'huff' });
       }
       this.lastPhase = phase;
     }
@@ -184,7 +215,7 @@ export class SoundEngine {
     if (phase === ROUND_PHASES.SNIFF_1 || phase === ROUND_PHASES.SNIFF_2) {
       this.sniffTimer -= dtSec;
       if (this.sniffTimer <= 0) {
-        this._playSniff();
+        this.playCue({ type: 'sniff' });
         this.sniffTimer = 0.85;
       }
     } else {
@@ -192,16 +223,24 @@ export class SoundEngine {
     }
 
     // Real/simulated heartbeat thump when bear listens to your chest
-    if (phase === ROUND_PHASES.CHEST_LISTEN || phase === ROUND_PHASES.CHEST_LISTEN_WARN) {
-      const bpm = snapshot.signal?.pulse?.bpm ?? snapshot.baseline?.pulseBpm ?? 68;
-      const interval = 60 / Math.max(40, Math.min(130, bpm));
+    if (phase === ROUND_PHASES.CHEST_LISTEN && isPulseReadingValid(snapshot)) {
+      const interval = 60 / snapshot.signal.pulse.bpm;
       this.beatAccumulator += dtSec;
       if (this.beatAccumulator >= interval) {
         this.beatAccumulator %= interval;
-        this._playHeartbeat();
+        this.playCue({ type: 'heart' });
       }
     } else {
       this.beatAccumulator = 0;
     }
+  }
+
+  // The very same sources and gain stages, routed only to a file for QA.
+  static async renderOffline(events, duration, sampleRate = 48000) {
+    const ctx = new OfflineAudioContext(2, Math.ceil(duration * sampleRate), sampleRate);
+    const engine = new SoundEngine();
+    engine._connect(ctx);
+    for (const { cue, at } of events) engine.playCue(cue, at);
+    return ctx.startRendering();
   }
 }

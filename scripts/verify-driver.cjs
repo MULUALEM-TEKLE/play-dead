@@ -110,7 +110,7 @@ module.exports = async function runVerifyDriver(win, app, options = {}) {
   await saveShot(win, '03-bear-approach.png');
 
   // 4. Sniff 1: hold Space on warning & hold through entire sniff!
-  await waitForState(win, (s) => s.phase === 'sniff_1_warn' || s.phase === 'sniff_1', 8000);
+  await waitForState(win, (s) => s.phase === 'sniff_1_warn' || s.phase === 'sniff_1', 28000);
   sendKey(win, 'keyDown', 'Space');
   await waitForState(win, (s) => s.phase === 'sniff_1', 5000);
   await sleep(1600);
@@ -157,6 +157,9 @@ module.exports = async function runVerifyDriver(win, app, options = {}) {
   await pressKey(win, 'R', 80);
   await waitForState(win, (s) => s.phase === 'approach', 4000);
 
+  if (winState.activeBearKind === 'own-brown-round') {
+    await waitForState(win, s => s.phase === 'approach' && s.phaseElapsed >= 20, 26000);
+  }
   const clipFrames = [];
   let frameIdx = 0;
   let capturedOffended = false;
@@ -188,7 +191,7 @@ module.exports = async function runVerifyDriver(win, app, options = {}) {
     clipFrames.push(fpath);
     frameIdx += 1;
 
-    if (st.phase === 'fail_offended' && st.phaseElapsed >= 1.15 && !capturedOffended) {
+    if (st.phase === 'fail_offended' && st.phaseElapsed >= (winState.activeBearKind === 'own-brown-round' ? 3.6 : 1.15) && !capturedOffended) {
       fs.writeFileSync(path.join(SHOTS_DIR, '09-bear-offended-sit.png'), img.toPNG());
       console.log(`[verify] saved ${path.join(SHOTS_DIR, '09-bear-offended-sit.png')}`);
       capturedOffended = true;
