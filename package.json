@@ -1,0 +1,22 @@
+{
+  "name": "play-dead",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Play Dead: a bear thinks you are dead. Keep it that way.",
+  "main": "src/main/main.cjs",
+  "scripts": {
+    "build:renderer": "esbuild src/renderer/app.mjs --bundle --outfile=dist/renderer.bundle.js --platform=browser --format=esm --sourcemap --log-level=warning",
+    "build": "pnpm run build:renderer",
+    "start": "pnpm run build && electron .",
+    "start:muted": "pnpm run build && electron . --mute-audio",
+    "test": "node --test test/*.test.mjs"
+  },
+  "dependencies": {
+    "@smartspectra/node-sdk": "latest",
+    "three": "^0.175.0"
+  },
+  "devDependencies": {
+    "electron": "^35.1.5",
+    "esbuild": "^0.25.0"
+  }
+}
