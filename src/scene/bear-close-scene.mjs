@@ -22,7 +22,7 @@ import {
   buildBearStrands,
 } from './shell-fur.mjs';
 import { enhanceBearBaseMaterial, noseTexture } from './bear-skin.mjs';
-import { buildWinterForestEnvironment } from './bear-close-env.mjs';
+import { createPlace, DEFAULT_PLACE } from './place.mjs';
 
 const gltfLoader = new GLTFLoader().setMeshoptDecoder(MeshoptDecoder);
 
@@ -453,7 +453,7 @@ export class BearCloseScene {
     this.scene.add(this.sideRimLight, this.sideRimLight.target);
 
     // Winter forest, sky reflections, falling snow and breath
-    this.env = buildWinterForestEnvironment(this.scene, this.renderer, this.sharedUniforms);
+    this.env = createPlace(this.placeName || DEFAULT_PLACE, this.scene, this.renderer, this.sharedUniforms);
     this.sharedUniforms.uWinter = { value: this.env.reflection };
     this.sharedUniforms.uPores = { value: noseTexture() };
     this.sharedUniforms.uSkull = { value: new THREE.Matrix3() };
