@@ -4,6 +4,9 @@ dist/
 .env*
 .DS_Store
 
+# Own local bear model (kept out of git for now)
+assets/own/
+
 # Licensed animal assets and keys (never commit or push)
 assets/licensed/
 *.key

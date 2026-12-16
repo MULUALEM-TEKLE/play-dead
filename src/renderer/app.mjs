@@ -14,9 +14,6 @@ import { TheatreStage } from '../scene/theatre-stage.mjs';
 import { BearCloseScene } from '../scene/bear-close-scene.mjs';
 import { SoundEngine } from '../audio/sound-engine.mjs';
 
-/* global __ANIMAL_KEY__ */
-const BUILD_ANIMAL_KEY = typeof __ANIMAL_KEY__ === 'string' ? __ANIMAL_KEY__ : '';
-
 const $ = (id) => document.getElementById(id);
 
 const els = {
@@ -140,7 +137,7 @@ let bootConfig = {
   muted: false,
   tuneMode: false,
   sceneMode: 'theatre',
-  hasPackedAnimals: false,
+  hasOwnBear: false,
   captureSize: null,
 };
 
@@ -943,21 +940,22 @@ async function boot() {
   }
   updateMuteUi();
 
-  // Handle `--scene bear-close` (realistic black bear close-up behind one interface)
+  // Handle `--scene bear-close` (our own brown bear close-up behind one interface)
   if (bootConfig.sceneMode === 'bear-close') {
     const candidate = new BearCloseScene(els.canvas);
     const cap = bootConfig.captureSize;
-    const loadRes = await candidate.load({
-      base: './animals',
-      key: BUILD_ANIMAL_KEY,
-      width: cap?.width || window.innerWidth,
-      height: cap?.height || window.innerHeight,
-      pixelRatio: cap ? 1 : Math.min(window.devicePixelRatio || 1, 2),
-    });
+    const loadRes = bootConfig.hasOwnBear
+      ? await candidate.load({
+          url: '/assets/own/bear.glb',
+          width: cap?.width || window.innerWidth,
+          height: cap?.height || window.innerHeight,
+          pixelRatio: cap ? 1 : Math.min(window.devicePixelRatio || 1, 2),
+        })
+      : { ok: false, reason: 'assets/own/bear.glb is missing.' };
 
     if (loadRes.ok) {
       bearCloseScene = candidate;
-      activeBearKind = 'realistic-close';
+      activeBearKind = 'own-brown-close';
       els.screenConsent.classList.add('hidden');
       els.screenStartCheck.classList.add('hidden');
       els.screenTuneWarmup.classList.add('hidden');
@@ -972,11 +970,8 @@ async function boot() {
 
     candidate.dispose();
     showFallbackLine(`Using felt bear: ${loadRes.reason}`);
-  } else if (!BUILD_ANIMAL_KEY || !bootConfig.hasPackedAnimals) {
-    const why = !BUILD_ANIMAL_KEY
-      ? 'animal model key is missing.'
-      : 'packed animal files are missing.';
-    showFallbackLine(`Using felt bear: ${why}`);
+  } else if (!bootConfig.hasOwnBear) {
+    showFallbackLine('Using felt bear: assets/own/bear.glb is missing.');
   }
 
   // Present felt bear theatre stage (default mode or clean fallback)

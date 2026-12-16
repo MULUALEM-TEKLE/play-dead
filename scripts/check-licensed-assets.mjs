@@ -95,8 +95,22 @@ export function checkLicensedAssets({ cwd = process.cwd(), prePushStdin = '' } =
     if (reason) record('working-tree', p, reason);
   }
 
-  // 3. Raw model extensions (.glb, .fbx, .blend) anywhere in working tree (even if gitignored).
+  // 3. Raw model extensions (.glb, .fbx, .blend) anywhere in working tree,
+  //    except the local gitignored copy at assets/own/bear.glb (still refused
+  //    if tracked, staged, unignored, committed, or pushed).
   for (const p of walkForRawModels(cwd)) {
+    const norm = p.replace(/\\/g, '/');
+    if (norm === 'assets/own/bear.glb') {
+      // Only permit locally on disk when gitignore actually ignores it.
+      let ignored = false;
+      try {
+        runGit(cwd, ['check-ignore', '--quiet', norm]);
+        ignored = true;
+      } catch {
+        ignored = false;
+      }
+      if (ignored) continue;
+    }
     record('working-tree', p, 'raw 3D model (.glb/.fbx/.blend)');
   }
 

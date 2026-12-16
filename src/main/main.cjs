@@ -5,16 +5,16 @@
  *
  * - Reads `presage-api-key` from macOS Keychain ONCE at startup (never prints,
  *   writes, commits, or sends it to the renderer).
- * - Serves the app folder and packed animal files through Electron's
- *   `protocol.handle` (`playdead://app/...`) so renderer `fetch` never relies
- *   on `file://` and never serves raw `.glb`/`.fbx`/`.blend`/`.key` files.
+ * - Serves the app folder and our own local bear (`assets/own/bear.glb`)
+ *   through Electron's `protocol.handle` (`playdead://app/...`) so renderer
+ *   `fetch` never relies on `file://` and never serves licensed models,
+ *   packed `.bin` files, `.fbx`/`.blend`, or `.key` files.
  * - Starts with the camera OFF by default.
  * - Turns SmartSpectra SDK telemetry OFF (`enableTelemetry: false`).
  * - Supports `--mute-audio`, `--force-simulated`, `--tune`, and `--scene <name>`.
  */
 
 const fs = require('fs');
-const os = require('os');
 const path = require('path');
 const { app, BrowserWindow, ipcMain, protocol, systemPreferences } = require('electron');
 const { readPresageApiKeyFromKeychain } = require('./keychain.cjs');
@@ -47,8 +47,7 @@ const CAPTURE_WIDTH = Number(readArgValue('--width', 'PLAY_DEAD_WIDTH')) || 0;
 const CAPTURE_HEIGHT = Number(readArgValue('--height', 'PLAY_DEAD_HEIGHT')) || 0;
 const HEADLESS_HIDDEN = argv.includes('--hidden') || process.env.PLAY_DEAD_HIDDEN === '1';
 
-// Register secure standard scheme before app.whenReady() so fetch() and
-// SubtleCrypto (AES-GCM decrypt in load-animal.js) work without file://.
+// Register secure standard scheme before app.whenReady() so fetch() works cleanly without file://.
 protocol.registerSchemesAsPrivileged([
   {
     scheme: 'playdead',
@@ -61,25 +60,17 @@ protocol.registerSchemesAsPrivileged([
   },
 ]);
 
-function resolvePackedAnimalsDir() {
-  if (process.env.PLAY_DEAD_ANIMALS_DIR !== undefined) {
-    const explicit = process.env.PLAY_DEAD_ANIMALS_DIR.trim();
-    if (!explicit) return null;
-    return fs.existsSync(path.join(explicit, 'index.bin')) ? path.resolve(explicit) : null;
+function resolveOwnBearPath() {
+  if (process.env.PLAY_DEAD_NO_OWN_BEAR === '1') {
+    return null;
   }
-  const candidates = [
-    path.join(APP_ROOT, 'assets', 'licensed', 'animals'),
-    path.join(os.homedir(), 'play-dead-animals'),
-  ];
-  for (const dir of candidates) {
-    if (fs.existsSync(path.join(dir, 'index.bin'))) {
-      return dir;
-    }
+  const bearPath = path.join(APP_ROOT, 'assets', 'own', 'bear.glb');
+  try {
+    return fs.statSync(bearPath).isFile() ? bearPath : null;
+  } catch {
+    return null;
   }
-  return null;
 }
-
-const PACKED_ANIMALS_DIR = resolvePackedAnimalsDir();
 
 const MIME_BY_EXT = {
   '.html': 'text/html; charset=utf-8',
@@ -94,11 +85,13 @@ const MIME_BY_EXT = {
   '.jpg': 'image/jpeg',
   '.webp': 'image/webp',
   '.wasm': 'application/wasm',
+  '.glb': 'model/gltf-binary',
   '.bin': 'application/octet-stream',
 };
 
 const FORBIDDEN_SERVE_EXT_RE = /\.(glb|gltf|fbx|blend|key)$/i;
-const ALLOWED_PACKED_FILE_RE = /^(?:index\.bin|a\d+\.bin)$/i;
+const FORBIDDEN_PACKED_RE = /(?:^|\/)(?:a\d+\.bin|index\.bin)$/i;
+const OWN_BEAR_URL_RE = /^\/(?:src\/renderer\/)?assets\/own\/bear\.glb$/;
 
 function registerAppProtocol() {
   protocol.handle('playdead', async (request) => {
@@ -119,33 +112,28 @@ function registerAppProtocol() {
       return new Response('Bad path', { status: 400 });
     }
 
-    if (FORBIDDEN_SERVE_EXT_RE.test(pathname)) {
-      return new Response('Forbidden asset type', { status: 403 });
-    }
-
-    // Serve encrypted packed animal files from the resolved outside-git folder.
-    const animalMatch = pathname.match(/^\/(?:src\/renderer\/)?animals\/([^/]+)$/);
-    if (animalMatch) {
-      const filename = animalMatch[1];
-      if (!ALLOWED_PACKED_FILE_RE.test(filename) || !PACKED_ANIMALS_DIR) {
+    // Serve our own local brown bear model if present (outside git).
+    if (OWN_BEAR_URL_RE.test(pathname)) {
+      const bearPath = resolveOwnBearPath();
+      if (!bearPath) {
         return new Response('Not found', { status: 404 });
       }
-      const target = path.resolve(PACKED_ANIMALS_DIR, filename);
-      if (!target.startsWith(PACKED_ANIMALS_DIR + path.sep)) {
-        return new Response('Forbidden', { status: 403 });
-      }
       try {
-        const data = await fs.promises.readFile(target);
+        const data = await fs.promises.readFile(bearPath);
         return new Response(data, {
           status: 200,
           headers: {
-            'content-type': 'application/octet-stream',
+            'content-type': 'model/gltf-binary',
             'cache-control': 'no-store',
           },
         });
       } catch {
         return new Response('Not found', { status: 404 });
       }
+    }
+
+    if (FORBIDDEN_SERVE_EXT_RE.test(pathname) || FORBIDDEN_PACKED_RE.test(pathname)) {
+      return new Response('Forbidden asset type', { status: 403 });
     }
 
     // Map regular app assets under APP_ROOT.
@@ -266,7 +254,7 @@ ipcMain.handle('playdead:getBootConfig', () => {
     muted: MUTE_AUDIO,
     tuneMode: TUNE_MODE,
     sceneMode: SCENE_MODE,
-    hasPackedAnimals: Boolean(PACKED_ANIMALS_DIR),
+    hasOwnBear: Boolean(resolveOwnBearPath()),
     captureSize:
       CAPTURE_WIDTH > 0 && CAPTURE_HEIGHT > 0
         ? { width: CAPTURE_WIDTH, height: CAPTURE_HEIGHT }

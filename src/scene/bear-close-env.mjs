@@ -367,23 +367,24 @@ void main() {
   float r = length(c);
   if (r > 1.0) discard;
 
-  // Billowing curled wisps (no flat round sticker disc!)
-  vec2 drift = vec2(uSeed * 3.7, -uAge * 0.75);
-  float n1 = sFbm(vUv * 3.4 + drift);
-  float n2 = sFbm(vUv * 6.2 - drift * 1.4 + vec2(n1 * 0.85));
-  float radial = pow(1.0 - r, 1.65);
-  float density = smoothstep(0.16, 0.78, radial * (0.58 + 0.78 * n2));
+  // Billowing curled translucent wisps (delicate winter breath, never flat grey discs!)
+  vec2 drift = vec2(uSeed * 3.7, -uAge * 0.85);
+  float n1 = sFbm(vUv * 3.6 + drift);
+  float n2 = sFbm(vUv * 7.0 - drift * 1.5 + vec2(n1 * 0.95));
+  float radial = pow(1.0 - r, 1.85);
+  float wisps = smoothstep(0.24, 0.82, n2 * 0.68 + n1 * 0.42);
+  float density = smoothstep(0.12, 0.72, radial * (0.48 + 0.92 * wisps));
 
   // Soft near-lens fade so steam at 15 cm never shows a hard near-plane clip
-  float lensFade = smoothstep(0.06, 0.14, vCamDist);
+  float lensFade = smoothstep(0.055, 0.125, vCamDist);
   float alpha = density * uOpacity * lensFade;
   if (alpha < 0.004) discard;
 
-  // Henyey-Greenstein-like warm sunlit glow on edges + icy blue-white vapor core
-  float edgeGlow = smoothstep(0.2, 0.85, r) * (0.45 + 0.55 * n1);
-  vec3 coolVapor = mix(vec3(0.74, 0.84, 0.94), uFillColor * 1.15, 0.45);
-  vec3 sunlitVapor = mix(vec3(1.0, 0.92, 0.78), uSunColor * 1.35, 0.65);
-  vec3 col = mix(coolVapor, sunlitVapor, clamp(uBacklight * (0.45 + 0.55 * edgeGlow), 0.0, 1.0));
+  // Warm sunlit forward-scattering glow on curling steam edges + crisp icy blue-white core
+  float edgeGlow = smoothstep(0.12, 0.80, r) * (0.48 + 0.52 * n1);
+  vec3 coolVapor = mix(vec3(0.76, 0.86, 0.96), uFillColor * 1.15, 0.42);
+  vec3 sunlitVapor = mix(vec3(1.0, 0.91, 0.72), uSunColor * 1.55, 0.72);
+  vec3 col = mix(coolVapor, sunlitVapor, clamp(uBacklight * (0.56 + 0.52 * edgeGlow), 0.0, 1.0));
 
   gl_FragColor = vec4(col, alpha);
   #include <tonemapping_fragment>
@@ -674,17 +675,17 @@ export function buildWinterForestEnvironment(scene, renderer, sharedUniforms) {
       if (p.active) continue;
       p.active = true;
       p.age = 0;
-      p.life = 1.15 + steamRand() * 0.50;
-      p.baseScale = (0.056 + steamRand() * 0.036) * (0.88 + 0.3 * intensity);
-      p.peakOpacity = (0.40 + steamRand() * 0.16) * intensity;
+      p.life = 1.25 + steamRand() * 0.50;
+      p.baseScale = (0.048 + steamRand() * 0.028) * (0.88 + 0.25 * intensity);
+      p.peakOpacity = (0.34 + steamRand() * 0.15) * intensity;
       p.rotZ = steamRand() * Math.PI * 2;
-      p.rotSpeed = (steamRand() - 0.5) * 0.55;
+      p.rotSpeed = (steamRand() - 0.5) * 0.75;
       p.mesh.position.copy(origin);
-      p.vel.copy(dir).multiplyScalar(0.14 + steamRand() * 0.08);
-      p.vel.x += (steamRand() - 0.5) * 0.055;
-      p.vel.y += (steamRand() - 0.5) * 0.03;
-      p.vel.z += (steamRand() - 0.5) * 0.04;
-      p.mesh.scale.setScalar(p.baseScale * 0.42);
+      p.vel.copy(dir).multiplyScalar(0.19 + steamRand() * 0.09);
+      p.vel.x += (steamRand() - 0.5) * 0.04;
+      p.vel.y += (steamRand() - 0.5) * 0.025;
+      p.vel.z += (steamRand() - 0.5) * 0.03;
+      p.mesh.scale.setScalar(p.baseScale * 0.36);
       p.mesh.visible = true;
       return;
     }
@@ -701,8 +702,8 @@ export function buildWinterForestEnvironment(scene, renderer, sharedUniforms) {
       let y = posAttr.getY(i) - snowSpeeds[i] * dt;
       let x = posAttr.getX(i) + (Math.sin(time * 0.85 + snowDrift[i]) * 0.11 + 0.045) * dt;
       let z = posAttr.getZ(i) + Math.cos(time * 0.65 + snowDrift[i] * 1.3) * 0.06 * dt;
-      if (y < 0.15) {
-        y = nearLayer ? 2.85 : 5.65;
+      if (y < 0.02) {
+        y = nearLayer ? 2.45 : 5.25;
         x = ((i * 73.13) % 1 - 0.5) * (nearLayer ? 4.2 : 11.0);
         z = 0.8 + (((i * 31.7) % 1) - 0.5) * (nearLayer ? 4.0 : 10.5);
       }
@@ -727,14 +728,14 @@ export function buildWinterForestEnvironment(scene, renderer, sharedUniforms) {
       p.vel.x += 0.022 * dt;
       p.mesh.position.addScaledVector(p.vel, dt);
 
-      const scale = p.baseScale * (0.45 + Math.pow(u, 0.72) * 2.55);
+      const scale = p.baseScale * (0.38 + Math.pow(u, 0.78) * 2.25);
       p.mesh.scale.setScalar(scale);
       p.mesh.quaternion.copy(camQuat);
       p.rotZ += p.rotSpeed * dt;
       p.mesh.rotateZ(p.rotZ);
 
-      const fadeIn = Math.min(1, u * 5.2);
-      const fadeOut = Math.pow(1 - u, 1.55);
+      const fadeIn = Math.min(1, u * 5.6);
+      const fadeOut = Math.pow(1 - u, 1.65);
       p.mat.uniforms.uOpacity.value = fadeIn * fadeOut * p.peakOpacity;
       p.mat.uniforms.uAge.value = p.age;
     }

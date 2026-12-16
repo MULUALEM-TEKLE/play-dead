@@ -48,6 +48,8 @@ test('gitignore covers assets/licensed/, *.key, and packed animal files in every
     'index.bin',
     'public/animals/a1.bin',
     'deep/sub/folder/index.bin',
+    'assets/own/bear.glb',
+    'assets/own/bear.md',
   ];
   for (const rel of samples) {
     const res = spawnSync('git', ['check-ignore', '--no-index', rel], {
@@ -72,11 +74,12 @@ test('classifyForbiddenPath catches every banned extension, packed file, key, an
     '.animal.key',
     'assets/licensed/readme.txt',
     'assets/licensed/sub/data.json',
+    'assets/own/bear.glb',
   ];
   for (const p of bad) {
     assert.ok(classifyForbiddenPath(p), `expected ${p} to be forbidden`);
   }
-  const good = ['src/scene/bear-close.mjs', 'src/load-animal.js', 'test/asset-guard.test.mjs', 'README.md'];
+  const good = ['src/scene/bear-close-scene.mjs', 'src/scene/bear-rig-table.mjs', 'test/asset-guard.test.mjs', 'README.md'];
   for (const p of good) {
     assert.equal(classifyForbiddenPath(p), null, `expected ${p} to be allowed`);
   }
@@ -94,6 +97,19 @@ test('asset guard refuses fake forbidden files in the working tree and staged in
     assert.equal(res.ok, false);
     assert.ok(res.violations.some((v) => v.path === 'fake-bear.glb'));
     fs.rmSync(fakeGlb);
+
+    // Untracked gitignored local assets/own/bear.glb is allowed on disk...
+    fs.mkdirSync(path.join(dir, 'assets', 'own'), { recursive: true });
+    fs.writeFileSync(path.join(dir, 'assets', 'own', 'bear.glb'), 'own local bear');
+    assert.equal(checkLicensedAssets({ cwd: dir }).ok, true);
+
+    // ...but force-staging assets/own/bear.glb is immediately refused!
+    git(dir, ['add', '-f', 'assets/own/bear.glb']);
+    res = checkLicensedAssets({ cwd: dir });
+    assert.equal(res.ok, false);
+    assert.ok(res.violations.some((v) => v.path === 'assets/own/bear.glb'));
+    git(dir, ['rm', '--cached', 'assets/own/bear.glb']);
+    assert.equal(checkLicensedAssets({ cwd: dir }).ok, true);
 
     // Ignored local packed file in assets/licensed/ is allowed while untracked...
     fs.mkdirSync(path.join(dir, 'assets', 'licensed', 'animals'), { recursive: true });

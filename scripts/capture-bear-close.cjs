@@ -6,12 +6,12 @@
  *
  * Modes:
  *   - Default: runs bare 1920x1080 FPS benchmark with fur on, captures 3 stills
- *     (front, three-quarter, muzzle-15cm) + 8 s stepped clip (sniffing, blink,
- *     breath steam) into `_/shots/<date-time>-bear-close/`.
- *   - PLAY_DEAD_STILLS_ONLY=1: fast iteration pass (stills + blink check + FPS,
- *     skips 8 s video encoding).
- *   - PLAY_DEAD_FALLBACK_CHECK=1: proves clean startup with the present felt
- *     bear and one-line status message when packed files or key are missing.
+ *     (front, three-quarter, muzzle-15cm) + 8 s stepped clip (head movement,
+ *     breath steam; sniffing & blink when supported by the rig) into
+ *     `_/shots/<date-time>-bear-close/`.
+ *   - PLAY_DEAD_STILLS_ONLY=1: fast iteration pass (stills + FPS, skips video).
+ *   - PLAY_DEAD_FALLBACK_CHECK=1: proves clean startup with the old felt bear
+ *     and one-line status message when assets/own/bear.glb is missing.
  */
 
 const fs = require('fs');
@@ -61,11 +61,16 @@ module.exports = async function runBearCapture(win, app) {
 
   const consoleErrors = [];
   const consoleLogs = [];
-  const glbRequests = [];
+  const forbiddenRequests = [];
 
   win.webContents.session.webRequest.onBeforeRequest((details, callback) => {
-    if (/\.glb(\?|$)/i.test(details.url)) {
-      glbRequests.push(details.url);
+    const u = details.url;
+    // Refuse any legacy packed/licensed requests or unexpected raw models outside assets/own/bear.glb
+    if (
+      /\/animals\/|a\d+\.bin|index\.bin|assets\/licensed|\.key(\?|$)/i.test(u) ||
+      (/\.(glb|fbx|blend)(\?|$)/i.test(u) && !/\/assets\/own\/bear\.glb(\?|$)/.test(u))
+    ) {
+      forbiddenRequests.push(u);
     }
     callback({});
   });
@@ -79,7 +84,6 @@ module.exports = async function runBearCapture(win, app) {
   await new Promise((resolve) => win.webContents.once('did-finish-load', resolve));
 
   if (fallbackCheck) {
-    // Wait until felt bear fallback has booted and rendered frames.
     const start = Date.now();
     let state = null;
     while (Date.now() - start < 10000) {
@@ -92,7 +96,7 @@ module.exports = async function runBearCapture(win, app) {
       activeBearKind: state?.activeBearKind,
       fallbackLine: state?.fallbackLine,
       frameCount: state?.frameCount,
-      glbRequests,
+      forbiddenRequests,
       consoleErrors,
     }));
     if (state?.activeBearKind !== 'felt') {
@@ -101,8 +105,8 @@ module.exports = async function runBearCapture(win, app) {
     if (!state?.fallbackLine || !/felt bear/i.test(state.fallbackLine)) {
       throw new Error(`Expected one-line felt bear notice, got: ${JSON.stringify(state?.fallbackLine)}`);
     }
-    if (glbRequests.length > 0) {
-      throw new Error(`Unexpected .glb request: ${glbRequests.join(', ')}`);
+    if (forbiddenRequests.length > 0) {
+      throw new Error(`Forbidden asset request: ${forbiddenRequests.join(', ')}`);
     }
     if (consoleErrors.length > 0) {
       throw new Error(`Console errors during fallback: ${consoleErrors.join('; ')}`);
@@ -111,13 +115,13 @@ module.exports = async function runBearCapture(win, app) {
     return;
   }
 
-  // Wait for BearCloseScene to finish loading & decrypting packed files.
+  // Wait for BearCloseScene to finish loading assets/own/bear.glb & building fur shells
   const loadStart = Date.now();
   let loaded = false;
-  while (Date.now() - loadStart < 20000) {
+  while (Date.now() - loadStart < 30000) {
     loaded = await win.webContents.executeJavaScript('Boolean(window.__bearCloseControl?.isLoaded())');
     if (loaded) break;
-    await sleep(100);
+    await sleep(150);
   }
   if (!loaded) {
     const dbg = await win.webContents.executeJavaScript('window.__playDeadDebug?.getState()');
@@ -128,30 +132,28 @@ module.exports = async function runBearCapture(win, app) {
   const outDir = path.resolve(__dirname, '..', '_', 'shots', outDirName);
   fs.mkdirSync(outDir, { recursive: true });
 
-  // 1. Bare real-time FPS benchmark at 1920x1080 with fur ON (zero capture calls!)
+  // 1. Bare real-time FPS benchmark at 1920x1080 with fur ON (zero capture calls)
   await win.webContents.executeJavaScript(`
     window.__bearCloseControl.setSteppedMode(false);
     window.__bearCloseControl.pose({ preset: 'clip', resetClock: true, furEnabled: true });
   `);
-  // Warm up shaders/pipelines for 0.8 s before sampling FPS
-  await sleep(800);
+  await sleep(900);
   await win.webContents.executeJavaScript('window.__bearCloseControl.resetPerf()');
   await sleep(3200);
   const rafPerf = await win.webContents.executeJavaScript('window.__bearCloseControl.getPerf()');
 
-  // Also measure exact GPU-completed frame time via WebGL finish() over 90 frames at 1920x1080!
+  // Measure exact GPU-completed frame times at 1920x1080 on swapchain & offscreen 4x-MSAA
   const gpuPerf = await win.webContents.executeJavaScript(`
     (() => {
       window.__bearCloseControl.setSteppedMode(true);
       const canvas = document.getElementById('stage-canvas');
       const gl = canvas.getContext('webgl2') || canvas.getContext('webgl');
-      // 10 warm-up frames
-      for (let i = 0; i < 10; i++) {
+      for (let i = 0; i < 12; i++) {
         window.__bearCloseControl.stepFixed(1 / 60);
         gl.finish();
       }
       const times = [];
-      for (let i = 0; i < 90; i++) {
+      for (let i = 0; i < 120; i++) {
         const t0 = performance.now();
         window.__bearCloseControl.stepFixed(1 / 60);
         gl.finish();
@@ -173,7 +175,6 @@ module.exports = async function runBearCapture(win, app) {
       };
     })()
   `);
-  // Measure exact unblocked 1920x1080 4x-MSAA GPU+CPU frame times (fur ON, gl.finish every frame!)
   const offscreenGpuPerf = await win.webContents.executeJavaScript(
     'window.__bearCloseControl.benchmark1080p(150)',
   );
@@ -181,19 +182,19 @@ module.exports = async function runBearCapture(win, app) {
   console.log('[bear-capture] GPU-finish 1920x1080 (swapchain) perf:', JSON.stringify(gpuPerf));
   console.log('[bear-capture] GPU-finish 1920x1080 (4x MSAA unblocked) perf:', JSON.stringify(offscreenGpuPerf));
 
-  // 2. Capture the 3 required 1920x1080 stills on the stepped clock!
+  // 2. Capture the 3 required 1920x1080 stills on the stepped clock
   const stillSpecs = [
     {
       file: '01-front.png',
-      pose: { preset: 'front', clip: 'sniffing', clipTime: 0.42, blink: 0, furEnabled: true, resetClock: true, seedSteam: true },
+      pose: { preset: 'front', clipTime: 0.42, blink: 0, furEnabled: true, resetClock: true, seedSteam: true },
     },
     {
       file: '02-three-quarter.png',
-      pose: { preset: 'three-quarter', clip: 'sniffing-x-5', clipTime: 0.65, blink: 0, furEnabled: true, resetClock: true, seedSteam: true },
+      pose: { preset: 'three-quarter', clipTime: 0.65, blink: 0, furEnabled: true, resetClock: true, seedSteam: true },
     },
     {
       file: '03-muzzle-15cm.png',
-      pose: { preset: 'muzzle-15cm', clip: 'sniffing', clipTime: 0.48, blink: 0, furEnabled: true, resetClock: true, seedSteam: true },
+      pose: { preset: 'muzzle-15cm', clipTime: 0.48, blink: 0, furEnabled: true, resetClock: true, seedSteam: true },
     },
   ];
 
@@ -206,13 +207,15 @@ module.exports = async function runBearCapture(win, app) {
     const fullPath = path.join(outDir, spec.file);
     fs.writeFileSync(fullPath, png);
     shotMetrics[spec.file] = info;
-    console.log(`[bear-capture] saved ${fullPath} (${info.drawingBuffer.width}x${info.drawingBuffer.height}, nose=${info.metrics?.noseDistanceCm}cm, eyes=${info.metrics?.eyeDistanceCm}cm)`);
+    console.log(
+      `[bear-capture] saved ${fullPath} (${info.drawingBuffer.width}x${info.drawingBuffer.height}, rig=${info.rigId}, nose=${info.metrics?.noseDistanceCm}cm, eyes=${info.metrics?.eyeDistanceCm}cm, furTris=${info.furStats?.totalTriangles})`,
+    );
   }
 
-  // Also capture a quick blink-closed inspection still in scratch/temp or outDir if stillsOnly
-  if (stillsOnly) {
+  // In stills-only mode, also capture a closed-blink verification shot if the rig has real lids
+  if (stillsOnly && shotMetrics['01-front.png']?.capabilities?.hasLids) {
     const blinkInfo = await win.webContents.executeJavaScript(
-      `window.__bearCloseControl.pose(${JSON.stringify({ preset: 'front', clip: 'sniffing', clipTime: 0.42, blink: 1.0, furEnabled: true, resetClock: true, seedSteam: true })})`,
+      `window.__bearCloseControl.pose(${JSON.stringify({ preset: 'front', clipTime: 0.42, blink: 1.0, furEnabled: true, resetClock: true, seedSteam: true })})`,
     );
     const blinkPng = await readCanvasPng(win);
     const blinkPath = path.join(outDir, '_debug-blink-closed.png');
@@ -222,7 +225,6 @@ module.exports = async function runBearCapture(win, app) {
 
   let clipOut = null;
   if (!stillsOnly) {
-    // 3. Capture 8.0-second 1920x1080 stepped clip (30 fps = 240 frames) showing sniffing, blink, and sunlit breath steam!
     const framesDir = path.join(outDir, '_frames-tmp');
     fs.rmSync(framesDir, { recursive: true, force: true });
     fs.mkdirSync(framesDir, { recursive: true });
@@ -236,7 +238,6 @@ module.exports = async function runBearCapture(win, app) {
       window.__bearCloseControl.setSteppedMode(true);
       window.__bearCloseControl.pose({
         preset: 'clip',
-        clip: 'sniffing-x-5',
         furEnabled: true,
         resetClock: true
       });
@@ -291,15 +292,16 @@ module.exports = async function runBearCapture(win, app) {
     outDir,
     rafPerf,
     gpuPerf,
+    offscreenGpuPerf,
     shotMetrics,
     clipOut,
-    glbRequests,
+    forbiddenRequests,
     consoleErrors,
   };
   fs.writeFileSync(path.join(outDir, 'metrics.json'), JSON.stringify(summary, null, 2));
 
-  if (glbRequests.length > 0) {
-    throw new Error(`Forbidden .glb request occurred: ${glbRequests.join(', ')}`);
+  if (forbiddenRequests.length > 0) {
+    throw new Error(`Forbidden asset request occurred: ${forbiddenRequests.join(', ')}`);
   }
   if (consoleErrors.length > 0) {
     throw new Error(`Console errors occurred: ${consoleErrors.join('; ')}`);
