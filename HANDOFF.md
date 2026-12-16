@@ -1,9 +1,20 @@
 # Handoff
 
-Updated 16 Dec 2026. The second bear close-up pass is ready. It uses the revised brown bear and runs at 120 fps in the measured 1920×1080 window.
+Updated 17 Dec 2026. The full brown bear round is the default on `MULUALEM-TEKLE/pd-bear-close` when the local model is present.
 
 ## Goal
 Play Dead: a game you win by doing nothing. The camera reads breath, pulse, and face through the Presage SmartSpectra Node.js SDK (`@smartspectra/node-sdk` 3.5.0). Entry for the DEV Presage challenge, due 28 Dec 10:59 EAT. Design: `/Users/xar/.orca/bots/coinop/memory/brief-play-dead.md`.
+
+## Bear round on pd-bear-close, 17 Dec
+
+- `pnpm start` uses the repaired local `assets/own/bear.glb`. A clean checkout uses the felt bear and shows a notice. The close-up viewer still uses `pnpm run start:bear-close`.
+- The player lies in the snow. The bear walks at 0.66 m/s, looks, leans over, sniffs, puts its ear on the collar and tries a second sniff. It leaves on a win or sits and huffs on a loss. Press R to retry immediately.
+- `src/scene/bear-pose.mjs` writes all bones each frame. It blends from a snapshot taken before live layers. A held end stays in place across phase changes. Rising from a low pose takes 0.9 s. The last stride lands before the look. The sun shadow follows the bear. Swap the clearing through `src/scene/place.mjs`.
+- The game uses the same pulse readiness for judging, sound and the HUD. Missing readings show “No pulse reading” and give no heartbeat or pulse judgement. The sniff warning asks you to prepare. The actual holds remain 5.5 and 7 s. No changes to `src/signal`, consent, thresholds or tune steps.
+- The sound engine makes all sounds in code. See `ASSETS.md`. The capture uses the same sounds in an offline context while the window stays muted. No speaker or live camera test.
+- Evidence in `_/shots/20261217-023917-bear-round/` includes `won.mp4`, `lost.mp4`, both 12-frame sheets, timings, cue logs and `report.md`. Both visible 1920×1080 runs averaged **116.9 fps** before capture. The 99th percentile was 16.7 ms in each. The longest frames were 32 ms and 25 ms. No frame took over 33 ms. The head had 213,936 hairs and the body had 100,455.
+- To repeat the two timing runs and both captures, run `PLAY_DEAD_NO_KEYCHAIN=1 PLAY_DEAD_ROUND_CAPTURE=1 pnpm run start:muted --force-simulated --width 1920 --height 1080 --force-device-scale-factor=1`. It needs ffmpeg. Normal builds omit the round capture driver.
+- All 30 tests passed. Muted simulated checks covered a weak-signal pause, retry, breath failure, a 70 s tune warm-up, practice keys and a smile failure. The final pose check found under 0.11 mm of planted-paw movement per frame on the walk at 60 Hz. The seated front paws still hang stiffly. The old clearing has a flat snow surface and a painted treeline.
 
 ## First camera test findings (pulse investigation)
 Analyzed `_/tune/tune-20261216-122538-camera.jsonl` (1234 samples over 123.5 s, outside git), re-read SmartSpectra v3.5.0 docs/types/model cards, and ran camera-free `useCustomInput()` probes in Node and Electron with the Keychain key:
@@ -39,8 +50,7 @@ Analyzed `_/tune/tune-20261216-122538-camera.jsonl` (1234 samples over 123.5 s, 
 - **Single-sitting tune workflow (`src/game/bear-round.mjs`, `src/renderer/`):**
   - Guided tune warm-up now runs 40 s breath/hold/smile/talk calibration followed by a **30 s pulse still check** (`pulse_still`) with a countdown (70 s total).
   - Keyboard practice shortcuts `1` (first sniff), `2` (heartbeat check), `3` (second sniff) work from warm-up done, during play, and on the Result card without ending the tune file.
-- **Scene isolation:** Zero changes to `src/scene/theatre-stage.mjs`, `src/game/`, or `src/signal/`; the new close-up bear lives behind `--scene bear-close`.
-- **Brown bear close-up**
+- **Brown bear close-up, earlier measurements from 16 Dec**
   - The revised model lives at `assets/own/bear.glb`, copied from `../pd-bear/_/art/bear/game/bear.glb`. It stays out of git. With the model missing, the felt bear and a one-line notice still work.
   - `bear-close-scene.mjs` holds the last lean pose, raises the head and layers the sniff clip over it. The jaw stays closed. The clip blinks once. The eyes reflect the snowy clearing.
   - `bear-skin.mjs` shades the lids, lips and nose. `shell-fur.mjs` grows 227,224 tapered hairs from the coat mask in two draws. `bear-close-env.mjs` draws the sun, trees and soft snow. Breath leaves the nostril joints after each sniff pair.
