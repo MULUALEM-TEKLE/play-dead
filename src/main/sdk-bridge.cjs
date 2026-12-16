@@ -106,7 +106,9 @@ class MainSdkBridge {
     if (!this._hasKey()) {
       return {
         ok: false,
-        error: 'Presage API key was not found in macOS Keychain (presage-api-key). Use Simulated mode.',
+        errorCode: 'NO_API_KEY',
+        error:
+          'No Presage API key was found in macOS Keychain (presage-api-key). Add the key to Keychain and restart, or switch to Simulated mode.',
       };
     }
 
@@ -115,7 +117,8 @@ class MainSdkBridge {
       if (!granted) {
         return {
           ok: false,
-          error: 'Camera permission was denied in macOS. Allow camera access or use Simulated mode.',
+          errorCode: 'PERMISSION_DENIED',
+          error: translateSdkError('PERMISSION_DENIED', ''),
         };
       }
     }
@@ -180,9 +183,15 @@ class MainSdkBridge {
 
     sdk.on('error', (code, message, retryable) => {
       // Never leak key text if an upstream error string ever echoed anything sensitive.
-      const safeMessage = sanitizeErrorMessage(message, this._readKeyForSdkOnly());
+      const safeRaw = sanitizeErrorMessage(message, this._readKeyForSdkOnly());
+      const friendly = translateSdkError(code, safeRaw);
       if (this.onErrorCb) {
-        this.onErrorCb({ code, message: safeMessage, retryable: Boolean(retryable) });
+        this.onErrorCb({
+          code,
+          message: friendly,
+          rawDetail: safeRaw,
+          retryable: Boolean(retryable),
+        });
       }
     });
 
@@ -194,9 +203,10 @@ class MainSdkBridge {
       });
       sdk.start();
     } catch (err) {
-      const safeMessage = sanitizeErrorMessage(err?.message || String(err), this._readKeyForSdkOnly());
+      const safeRaw = sanitizeErrorMessage(err?.message || String(err), this._readKeyForSdkOnly());
+      const friendly = translateSdkError(err?.code, safeRaw);
       await this.stopCameraSession();
-      return { ok: false, error: safeMessage };
+      return { ok: false, errorCode: err?.code ?? 'START_FAILED', error: friendly };
     }
 
     this.active = true;
@@ -268,7 +278,52 @@ function sanitizeErrorMessage(message, secretKey) {
   return text;
 }
 
+/**
+ * Translate SmartSpectra error codes and raw messages into plain English
+ * instructions telling the player what happened and what to do next.
+ */
+function translateSdkError(code, rawMessage = '') {
+  const lower = String(rawMessage || '').toLowerCase();
+
+  if (
+    code === 'PERMISSION_DENIED' ||
+    lower.includes('permission') ||
+    lower.includes('not authorized for media') ||
+    lower.includes('denied')
+  ) {
+    return 'Camera permission is off. Open System Settings > Privacy & Security > Camera, allow Electron (or Play Dead), and try again. Or switch to Simulated mode.';
+  }
+
+  if (code === 7 || lower.includes('camera') && (lower.includes('unavailable') || lower.includes('busy') || lower.includes('not found'))) {
+    return 'The camera could not open. Close other apps that use the camera, check that a camera is connected, and try again. Or switch to Simulated mode.';
+  }
+
+  if (code === 2 || code === 13 || lower.includes('auth') || lower.includes('api key') || lower.includes('unauthorized') || lower.includes('401')) {
+    return 'Presage refused the API key in Keychain (presage-api-key). Check that the key is valid at physiology.presagetech.com, update it in Keychain, and restart. Or switch to Simulated mode.';
+  }
+
+  if (code === 4 || lower.includes('credit') || lower.includes('quota') || lower.includes('exhausted') || lower.includes('402')) {
+    return 'Your Presage account quota or credits are used up. Check your plan at physiology.presagetech.com, or switch to Simulated mode.';
+  }
+
+  if (code === 5 || code === 6 || lower.includes('network') || lower.includes('connect') || lower.includes('dns') || lower.includes('timeout') || lower.includes('offline')) {
+    return 'No internet connection to Presage. Live sensing needs internet to check your key (no video leaves your Mac). Reconnect and try again, or switch to Simulated mode.';
+  }
+
+  if (code === 14 || lower.includes('frame rate')) {
+    return 'Camera frame rate stayed too low. Add light on your face, close heavy apps, and try again. Or switch to Simulated mode.';
+  }
+
+  if (code === 3 || lower.includes('configuration')) {
+    return 'SmartSpectra could not start with this camera configuration. Try again or switch to Simulated mode.';
+  }
+
+  const detail = rawMessage ? ` (${rawMessage})` : '';
+  return `The camera or SmartSpectra SDK could not start${detail}. Check your camera and internet connection, or switch to Simulated mode.`;
+}
+
 module.exports = {
   MainSdkBridge,
   sanitizeErrorMessage,
+  translateSdkError,
 };

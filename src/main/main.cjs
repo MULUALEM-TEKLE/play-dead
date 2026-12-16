@@ -14,15 +14,18 @@ const path = require('path');
 const { app, BrowserWindow, ipcMain, systemPreferences } = require('electron');
 const { readPresageApiKeyFromKeychain } = require('./keychain.cjs');
 const { MainSdkBridge } = require('./sdk-bridge.cjs');
+const { TuneLogger } = require('./tune-logger.cjs');
 
 const argv = process.argv.slice(1);
 const MUTE_AUDIO = argv.includes('--mute-audio') || process.env.PLAY_DEAD_MUTE === '1';
+const TUNE_MODE = argv.includes('--tune') || process.env.PLAY_DEAD_TUNE === '1';
 const FORCE_SIMULATED =
   argv.includes('--force-simulated') || process.env.PLAY_DEAD_NO_KEYCHAIN === '1';
 
 // Read the key once at startup in the main process only.
 const initialApiKey = FORCE_SIMULATED ? null : readPresageApiKeyFromKeychain();
 const sdkBridge = new MainSdkBridge(initialApiKey);
+const tuneLogger = new TuneLogger({ enabled: TUNE_MODE });
 
 let mainWindow = null;
 
@@ -58,6 +61,7 @@ function createWindow() {
 
   win.on('closed', () => {
     mainWindow = null;
+    tuneLogger.close();
     sdkBridge.stopCameraSession().catch(() => {});
   });
 
@@ -66,7 +70,7 @@ function createWindow() {
 
   if (process.env.PLAY_DEAD_VERIFY === '1') {
     const runVerifyDriver = require('../../scripts/verify-driver.cjs');
-    runVerifyDriver(win, app, { muteAudio: MUTE_AUDIO }).catch((err) => {
+    runVerifyDriver(win, app, { muteAudio: MUTE_AUDIO, tuneMode: TUNE_MODE }).catch((err) => {
       console.error('[verify] failed:', err);
       app.exit(1);
     });
@@ -82,7 +86,25 @@ ipcMain.handle('playdead:getBootConfig', () => {
     platform: process.platform,
     forceSimulated: FORCE_SIMULATED,
     muted: MUTE_AUDIO,
+    tuneMode: TUNE_MODE,
   };
+});
+
+ipcMain.handle('playdead:startTuneRun', (_event, source) => {
+  if (!TUNE_MODE) return { active: false, filePath: null };
+  return tuneLogger.startRun(source);
+});
+
+ipcMain.on('playdead:writeTuneRecord', (_event, record) => {
+  if (!TUNE_MODE) return;
+  tuneLogger.write(record);
+});
+
+ipcMain.handle('playdead:endTuneRun', () => {
+  if (!TUNE_MODE) return { active: false, filePath: null };
+  const fp = tuneLogger.getFilePath();
+  tuneLogger.close();
+  return { active: false, filePath: fp };
 });
 
 ipcMain.handle('playdead:startLiveCamera', async () => {
@@ -138,6 +160,7 @@ app.on('before-quit', async (event) => {
   quitting = true;
   event.preventDefault();
   try {
+    tuneLogger.close();
     await sdkBridge.shutdown();
   } finally {
     app.exit(0);

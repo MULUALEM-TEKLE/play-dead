@@ -1,5 +1,5 @@
 /**
- * Play Dead — Bear Round & Start Check state machine.
+ * Play Dead — Bear Round, Start Check, and Tune Warm-Up state machine.
  *
  * Pure, deterministic, host-steppable module (no DOM or Three.js dependencies).
  * Consumes only SignalFrame objects and NEVER branches on `signal.source`.
@@ -12,6 +12,7 @@ export const MAX_HOLD_SECONDS = 8.0;
 export const ROUND_PHASES = Object.freeze({
   CONSENT: 'consent',
   START_CHECK: 'start_check',
+  TUNE_WARMUP: 'tune_warmup',
   APPROACH: 'approach',
   SNIFF_1_WARN: 'sniff_1_warn',
   SNIFF_1: 'sniff_1',
@@ -25,6 +26,61 @@ export const ROUND_PHASES = Object.freeze({
   FAIL_OFFENDED: 'fail_offended',
   RESULT: 'result',
 });
+
+/**
+ * Guided 40-second warm-up used in tune mode to measure a person's own
+ * breathing, breath hold, smile, and talking signals before the bear round.
+ */
+export const TUNE_WARMUP_STEPS = Object.freeze([
+  Object.freeze({
+    id: 'breathe_1',
+    label: 'Breathe normally',
+    instruction: 'Breathe calmly and evenly.',
+    askedFor: 'breathe_normally',
+    kind: 'breathe',
+    durationSec: 10,
+  }),
+  Object.freeze({
+    id: 'hold_1',
+    label: 'Hold your breath',
+    instruction: 'Hold still and do not exhale (5 s).',
+    askedFor: 'hold_breath',
+    kind: 'hold',
+    durationSec: 5,
+  }),
+  Object.freeze({
+    id: 'breathe_2',
+    label: 'Breathe normally',
+    instruction: 'Breathe calmly again.',
+    askedFor: 'breathe_normally',
+    kind: 'breathe',
+    durationSec: 10,
+  }),
+  Object.freeze({
+    id: 'hold_2',
+    label: 'Hold your breath',
+    instruction: 'One more short breath hold (5 s).',
+    askedFor: 'hold_breath',
+    kind: 'hold',
+    durationSec: 5,
+  }),
+  Object.freeze({
+    id: 'smile',
+    label: 'Smile at the screen',
+    instruction: 'Give a clear smile so we see your smile score.',
+    askedFor: 'smile',
+    kind: 'smile',
+    durationSec: 5,
+  }),
+  Object.freeze({
+    id: 'talk',
+    label: 'Talk out loud',
+    instruction: 'Say a few words aloud (for example, count from one to five).',
+    askedFor: 'talk',
+    kind: 'talk',
+    durationSec: 5,
+  }),
+]);
 
 export const DEFAULT_CONFIG = Object.freeze({
   // Start check calibration requirements
@@ -43,7 +99,7 @@ export const DEFAULT_CONFIG = Object.freeze({
   victoryDepartSec: 3.0,
   failOffendedSec: 2.2,
 
-  // Judging thresholds
+  // Judging thresholds (breathActivityThreshold is calibrated from player's own calm breath)
   breathActivityThreshold: 0.42,
   breathFailSustainSec: 0.35,
   faceFailSustainSec: 0.45,
@@ -52,11 +108,42 @@ export const DEFAULT_CONFIG = Object.freeze({
   pulseFailSustainSec: 3.0,
 });
 
+/**
+ * Format duration in seconds: "39 seconds" under 60 s; minutes only from 60 s.
+ */
 export function formatDeadDuration(seconds) {
   const total = Math.max(0, Math.round(seconds));
+  if (total < 60) {
+    return total === 1 ? '1 second' : `${total} seconds`;
+  }
   const mins = Math.floor(total / 60);
   const secs = total % 60;
   return `${mins} min ${secs} s`;
+}
+
+/**
+ * Set breath threshold from the player's own calm breathing activity.
+ */
+export function computeBreathThresholdFromCalm(calmActivity) {
+  if (!Number.isFinite(calmActivity) || calmActivity <= 0.05) {
+    return DEFAULT_CONFIG.breathActivityThreshold;
+  }
+  return Math.round(clamp(calmActivity * 0.56, 0.18, 0.62) * 1000) / 1000;
+}
+
+/**
+ * Set breath threshold from both calm breathing and breath-hold samples collected
+ * during the guided tune warm-up.
+ */
+export function computeBreathThresholdFromWarmup(breatheSamples, holdSamples) {
+  const bMed = median(breatheSamples);
+  const hMed = median(holdSamples);
+  if (bMed === null) return DEFAULT_CONFIG.breathActivityThreshold;
+  if (hMed === null || bMed - hMed < 0.08) {
+    return computeBreathThresholdFromCalm(bMed);
+  }
+  const midpoint = hMed + (bMed - hMed) * 0.48;
+  return Math.round(clamp(midpoint, 0.16, 0.72) * 1000) / 1000;
 }
 
 export class BearRoundEngine {
@@ -75,6 +162,7 @@ export class BearRoundEngine {
     this.pausedWeakSignal = false;
     this.weakSignalHint = '';
     this.weakSignalPauseCount = 0;
+    this._pendingEvents = [];
 
     // Start-check baseline calibration
     this.baseline = {
@@ -83,8 +171,12 @@ export class BearRoundEngine {
       totalCheckSec: 0,
       pulseSamples: [],
       breathRateSamples: [],
+      breathActivitySamples: [],
       pulseBpm: null,
       breathRateBpm: null,
+      calmBreathActivity: null,
+      breathThreshold: this.config.breathActivityThreshold,
+      thresholdSource: 'default', // 'default' | 'start_check' | 'tune_warmup'
       pulseDelaySeconds: PULSE_WINDOW_SECONDS,
       lightOk: false,
       distanceOk: false,
@@ -92,7 +184,26 @@ export class BearRoundEngine {
       faceOk: false,
     };
 
+    this._resetWarmupState();
     this._resetRoundCounters();
+  }
+
+  _resetWarmupState() {
+    this.warmup = {
+      active: false,
+      done: false,
+      stepIndex: 0,
+      stepElapsedSec: 0,
+      totalElapsedSec: 0,
+      totalDurationSec: TUNE_WARMUP_STEPS.reduce((acc, s) => acc + s.durationSec, 0),
+      breatheSamples: [],
+      holdSamples: [],
+      breatheMedian: null,
+      holdMedian: null,
+      smilePeak: 0,
+      talkDetectedCount: 0,
+      calibratedThreshold: null,
+    };
   }
 
   _resetRoundCounters() {
@@ -115,7 +226,7 @@ export class BearRoundEngine {
     // Bear curiosity during chest listen (1 -> 0 = loses interest)
     this.bearInterest = 1.0;
 
-    // Steam burst trigger (for renderer when player exhales)
+    // Steam burst trigger
     this.lastExhaleEventTime = -1;
 
     // Outcome
@@ -126,29 +237,72 @@ export class BearRoundEngine {
     this.lastPulseDelta = null;
   }
 
+  _recordEvent(event) {
+    this._pendingEvents.push({
+      phase: this.phase,
+      askedFor: this.getAskedFor(),
+      ...event,
+    });
+  }
+
+  drainEvents() {
+    if (this._pendingEvents.length === 0) return [];
+    const copy = this._pendingEvents;
+    this._pendingEvents = [];
+    return copy;
+  }
+
+  getActiveBreathThreshold() {
+    return this.baseline.breathThreshold ?? this.config.breathActivityThreshold;
+  }
+
   beginStartCheck() {
     this.phase = ROUND_PHASES.START_CHECK;
     this.phaseElapsed = 0;
     this.pausedWeakSignal = false;
     this.weakSignalHint = '';
+    this._resetWarmupState();
     this.baseline = {
       ready: false,
       steadyElapsedSec: 0,
       totalCheckSec: 0,
       pulseSamples: [],
       breathRateSamples: [],
+      breathActivitySamples: [],
       pulseBpm: null,
       breathRateBpm: null,
+      calmBreathActivity: null,
+      breathThreshold: this.config.breathActivityThreshold,
+      thresholdSource: 'default',
       pulseDelaySeconds: PULSE_WINDOW_SECONDS,
       lightOk: false,
       distanceOk: false,
       stillnessOk: false,
       faceOk: false,
     };
+    this._recordEvent({ type: 'phase_change', phase: this.phase, reason: 'start_check_begin' });
   }
 
   /**
-   * Start the bear round (after baseline check, or with supplied baseline in tests).
+   * Begin the 40-second guided tune warm-up before the bear round.
+   */
+  beginTuneWarmup() {
+    this._resetWarmupState();
+    this.warmup.active = true;
+    this.phase = ROUND_PHASES.TUNE_WARMUP;
+    this.phaseElapsed = 0;
+    this.pausedWeakSignal = false;
+    this.weakSignalHint = '';
+    this._recordEvent({
+      type: 'phase_change',
+      phase: this.phase,
+      warmupStep: TUNE_WARMUP_STEPS[0].id,
+      reason: 'tune_warmup_begin',
+    });
+  }
+
+  /**
+   * Start the bear round (after baseline check / warm-up, or with supplied baseline in tests).
    */
   startRound(overrideBaseline = null) {
     if (overrideBaseline) {
@@ -157,9 +311,19 @@ export class BearRoundEngine {
         ...overrideBaseline,
         ready: true,
       };
+      if (
+        overrideBaseline.breathThreshold == null &&
+        Number.isFinite(overrideBaseline.calmBreathActivity)
+      ) {
+        this.baseline.breathThreshold = computeBreathThresholdFromCalm(
+          overrideBaseline.calmBreathActivity,
+        );
+        this.baseline.thresholdSource = 'start_check';
+      }
     }
     this._resetRoundCounters();
     this.phase = ROUND_PHASES.APPROACH;
+    this._recordEvent({ type: 'phase_change', phase: this.phase, reason: 'round_start' });
   }
 
   /**
@@ -168,6 +332,7 @@ export class BearRoundEngine {
   retryRound() {
     this._resetRoundCounters();
     this.phase = ROUND_PHASES.APPROACH;
+    this._recordEvent({ type: 'phase_change', phase: this.phase, reason: 'instant_retry' });
   }
 
   returnToConsent() {
@@ -200,19 +365,44 @@ export class BearRoundEngine {
     );
   }
 
-  _triggerFail(causeOfLife) {
+  _triggerFail(causeOfLife, detail = {}) {
     this.outcome = 'failed';
     this.causeOfLife = causeOfLife;
+    this._recordEvent({
+      type: 'judgement',
+      outcome: 'fail',
+      phase: this.phase,
+      reason: causeOfLife,
+      metricValue: detail.metricValue ?? null,
+      threshold: detail.threshold ?? null,
+    });
     this.phase = ROUND_PHASES.FAIL_OFFENDED;
     this.phaseElapsed = 0;
     this.pausedWeakSignal = false;
   }
 
   _enterPhase(nextPhase) {
-    // Count survived holds cleanly.
+    // Count survived holds cleanly and log judgement pass.
     if (this.isHoldPhase(this.phase) && !this.isHoldPhase(nextPhase)) {
       this.holdsSurvived += 1;
+      this._recordEvent({
+        type: 'judgement',
+        outcome: 'hold_survived',
+        phase: this.phase,
+        reason: `Completed ${this.phase} hold cleanly.`,
+        metricValue: Math.round(this.currentHoldWindowSec * 100) / 100,
+        threshold: MAX_HOLD_SECONDS,
+      });
       this.currentHoldWindowSec = 0;
+    } else if (this.phase === ROUND_PHASES.CHEST_LISTEN && nextPhase === ROUND_PHASES.BREATHE_PAUSE_2) {
+      this._recordEvent({
+        type: 'judgement',
+        outcome: 'pass',
+        phase: this.phase,
+        reason: 'Bear lost interest during chest listen.',
+        metricValue: this.lastPulseDelta,
+        threshold: this.config.pulseHighDeltaBpm,
+      });
     }
     this.phase = nextPhase;
     this.phaseElapsed = 0;
@@ -223,6 +413,7 @@ export class BearRoundEngine {
     if (nextPhase === ROUND_PHASES.CHEST_LISTEN) {
       this.bearInterest = 1.0;
     }
+    this._recordEvent({ type: 'phase_change', phase: nextPhase, reason: 'transition' });
   }
 
   step(dtSec, signal) {
@@ -238,11 +429,17 @@ export class BearRoundEngine {
       return this.getSnapshot(signal);
     }
 
+    if (this.phase === ROUND_PHASES.TUNE_WARMUP) {
+      this._stepTuneWarmup(dt, signal);
+      return this.getSnapshot(signal);
+    }
+
     if (this.phase === ROUND_PHASES.FAIL_OFFENDED) {
       this.phaseElapsed += dt;
       if (this.phaseElapsed >= this.config.failOffendedSec) {
         this.phase = ROUND_PHASES.RESULT;
         this.phaseElapsed = 0;
+        this._recordEvent({ type: 'phase_change', phase: this.phase, reason: 'result_failed' });
       }
       return this.getSnapshot(signal);
     }
@@ -254,6 +451,14 @@ export class BearRoundEngine {
         this.causeOfLife = '';
         this.phase = ROUND_PHASES.RESULT;
         this.phaseElapsed = 0;
+        this._recordEvent({
+          type: 'judgement',
+          outcome: 'pass',
+          phase: ROUND_PHASES.RESULT,
+          reason: 'Survived the bear round.',
+          metricValue: Math.round(this.roundElapsed * 100) / 100,
+          threshold: null,
+        });
       }
       return this.getSnapshot(signal);
     }
@@ -262,6 +467,14 @@ export class BearRoundEngine {
     if (this.isActivePlayPhase() && !signal.judgingReady) {
       if (!this.pausedWeakSignal) {
         this.weakSignalPauseCount += 1;
+        this._recordEvent({
+          type: 'judgement',
+          outcome: 'pause_weak',
+          phase: this.phase,
+          reason: signal.validation?.hint || 'Signal weak — judging paused.',
+          metricValue: signal.overallQuality ?? 0,
+          threshold: 40,
+        });
       }
       this.pausedWeakSignal = true;
       this.weakSignalHint = signal.validation?.hint || 'Reading is weak. Hold still in even light.';
@@ -271,7 +484,6 @@ export class BearRoundEngine {
       this.pulseViolationSec = 0;
 
       // Safety rule: never trap a player in a hold during a weak-signal pause.
-      // Release back to warn or breathe pause so cumulative hold never exceeds 8 s.
       if (this.isHoldPhase()) {
         if (this.currentHoldWindowSec >= 4.0) {
           const nextPause =
@@ -385,8 +597,19 @@ export class BearRoundEngine {
         if (this.baseline.breathRateSamples.length > 180) this.baseline.breathRateSamples.shift();
         this.baseline.breathRateBpm = median(this.baseline.breathRateSamples);
       }
+      if (Number.isFinite(signal.breath?.activity) && signal.breath.quality >= 40) {
+        this.baseline.breathActivitySamples.push(signal.breath.activity);
+        if (this.baseline.breathActivitySamples.length > 240) {
+          this.baseline.breathActivitySamples.shift();
+        }
+        const calmAct = median(this.baseline.breathActivitySamples);
+        this.baseline.calmBreathActivity = calmAct !== null ? Math.round(calmAct * 1000) / 1000 : null;
+        if (this.baseline.breathActivitySamples.length >= 12 && calmAct !== null) {
+          this.baseline.breathThreshold = computeBreathThresholdFromCalm(calmAct);
+          this.baseline.thresholdSource = 'start_check';
+        }
+      }
     } else {
-      // Gently decay steady timer on poor reading rather than harsh reset.
       this.baseline.steadyElapsedSec = Math.max(0, this.baseline.steadyElapsedSec - dt * 0.6);
     }
 
@@ -397,6 +620,98 @@ export class BearRoundEngine {
     this.baseline.ready = Boolean(
       signal.judgingReady && steadyDone && (hasPulse || waitedEnoughForPulse),
     );
+  }
+
+  _stepTuneWarmup(dt, signal) {
+    if (this.warmup.done) return;
+
+    if (!signal.judgingReady) {
+      if (!this.pausedWeakSignal) {
+        this.weakSignalPauseCount += 1;
+        this._recordEvent({
+          type: 'judgement',
+          outcome: 'pause_weak',
+          phase: this.phase,
+          reason: signal.validation?.hint || 'Signal weak — warm-up paused.',
+          metricValue: signal.overallQuality ?? 0,
+          threshold: 40,
+        });
+      }
+      this.pausedWeakSignal = true;
+      this.weakSignalHint = signal.validation?.hint || 'Signal weak. Hold still in even light.';
+      return;
+    }
+
+    this.pausedWeakSignal = false;
+    this.weakSignalHint = '';
+
+    const step = TUNE_WARMUP_STEPS[this.warmup.stepIndex];
+    if (!step) {
+      this.warmup.done = true;
+      return;
+    }
+
+    this.warmup.stepElapsedSec += dt;
+    this.warmup.totalElapsedSec += dt;
+    this.phaseElapsed = this.warmup.stepElapsedSec;
+
+    // Skip the first 1.0 s of each breathe/hold step when sampling so transition lag does not skew medians.
+    const settledInStep = this.warmup.stepElapsedSec >= 1.0;
+    if (step.kind === 'breathe' && settledInStep && Number.isFinite(signal.breath?.activity)) {
+      this.warmup.breatheSamples.push(signal.breath.activity);
+    } else if (step.kind === 'hold' && settledInStep && Number.isFinite(signal.breath?.activity)) {
+      this.warmup.holdSamples.push(signal.breath.activity);
+    } else if (step.kind === 'smile' && Number.isFinite(signal.face?.smile?.score)) {
+      if (signal.face.smile.score > this.warmup.smilePeak) {
+        this.warmup.smilePeak = Math.round(signal.face.smile.score * 1000) / 1000;
+      }
+    } else if (step.kind === 'talk' && signal.face?.talk?.detected) {
+      this.warmup.talkDetectedCount += 1;
+    }
+
+    // Also refine calm pulse baseline during calm breathing segments.
+    if (step.kind === 'breathe' && signal.pulse?.bpm != null && signal.pulse.quality >= 40) {
+      this.baseline.pulseSamples.push(signal.pulse.bpm);
+      if (this.baseline.pulseSamples.length > 240) this.baseline.pulseSamples.shift();
+      this.baseline.pulseBpm = median(this.baseline.pulseSamples);
+    }
+
+    if (this.warmup.stepElapsedSec >= step.durationSec) {
+      this.warmup.stepIndex += 1;
+      this.warmup.stepElapsedSec = 0;
+
+      if (this.warmup.stepIndex >= TUNE_WARMUP_STEPS.length) {
+        this.warmup.done = true;
+        this.warmup.active = false;
+        const bMed = median(this.warmup.breatheSamples);
+        const hMed = median(this.warmup.holdSamples);
+        this.warmup.breatheMedian = bMed !== null ? Math.round(bMed * 1000) / 1000 : null;
+        this.warmup.holdMedian = hMed !== null ? Math.round(hMed * 1000) / 1000 : null;
+        const calThreshold = computeBreathThresholdFromWarmup(
+          this.warmup.breatheSamples,
+          this.warmup.holdSamples,
+        );
+        this.warmup.calibratedThreshold = calThreshold;
+        this.baseline.breathThreshold = calThreshold;
+        this.baseline.calmBreathActivity = this.warmup.breatheMedian;
+        this.baseline.thresholdSource = 'tune_warmup';
+        this.baseline.ready = true;
+        this._recordEvent({
+          type: 'warmup_complete',
+          phase: this.phase,
+          reason: `Calibrated breath threshold=${calThreshold} from breathe=${this.warmup.breatheMedian}, hold=${this.warmup.holdMedian}.`,
+          metricValue: this.warmup.breatheMedian,
+          threshold: calThreshold,
+        });
+      } else {
+        this._recordEvent({
+          type: 'phase_change',
+          phase: this.phase,
+          warmupStep: TUNE_WARMUP_STEPS[this.warmup.stepIndex].id,
+          reason: `warmup_step:${TUNE_WARMUP_STEPS[this.warmup.stepIndex].id}`,
+        });
+      }
+    }
   }
 
   _stepHoldSniff(dt, signal, plannedDurationSec, nextPhase) {
@@ -412,30 +727,27 @@ export class BearRoundEngine {
       return;
     }
 
-    // Breath judging: exhale or clear chest motion fails.
-    const breathing =
-      Boolean(signal.breath?.exhaling) ||
-      (signal.breath?.activity ?? 0) >= this.config.breathActivityThreshold;
+    const threshold = this.getActiveBreathThreshold();
+    const activity = signal.breath?.activity ?? 0;
+    const breathing = Boolean(signal.breath?.exhaling) || activity >= threshold;
 
     if (breathing) {
       this.breathViolationSec += dt;
       if (this.breathViolationSec >= this.config.breathFailSustainSec) {
-        this._triggerFail('breathed on the bear.');
+        this._triggerFail('breathed on the bear.', {
+          metricValue: Math.round(activity * 1000) / 1000,
+          threshold,
+        });
         return;
       }
     } else {
       this.breathViolationSec = Math.max(0, this.breathViolationSec - dt * 1.5);
     }
 
-    // Face giveaways during close inspection (only when face quality is reliable).
     this._checkFaceGiveaways(dt, signal);
   }
 
   _stepChestListen(dt, signal) {
-    // Openly designed around the 12 s rolling pulse window:
-    // - You may breathe softly here (no breath hold).
-    // - Slower pulse vs YOUR OWN baseline drains bear interest faster.
-    // - Only a sustained rise well above YOUR OWN baseline fails.
     let drainRate = 1.0 / this.config.chestListenBaseSec;
 
     const pulseReady =
@@ -446,27 +758,26 @@ export class BearRoundEngine {
     if (pulseReady) {
       const delta = signal.pulse.bpm - this.baseline.pulseBpm;
       if (delta <= 0) {
-        // Slower than calm baseline: bear gets bored noticeably faster!
         drainRate *= 1.55;
         this.pulseViolationSec = Math.max(0, this.pulseViolationSec - dt);
       } else if (delta <= this.config.pulseCalmDeltaBpm) {
         drainRate *= 1.05;
         this.pulseViolationSec = Math.max(0, this.pulseViolationSec - dt);
       } else if (delta < this.config.pulseHighDeltaBpm) {
-        // Mild elevation: bear lingers slightly longer, no sudden punishment.
         drainRate *= 0.55;
         this.pulseViolationSec = Math.max(0, this.pulseViolationSec - dt * 0.5);
       } else {
-        // Sustained strong spike above the player's own baseline.
         drainRate *= 0.25;
         this.pulseViolationSec += dt;
         if (this.pulseViolationSec >= this.config.pulseFailSustainSec) {
-          this._triggerFail('heart gave you away.');
+          this._triggerFail('heart gave you away.', {
+            metricValue: Math.round(delta),
+            threshold: this.config.pulseHighDeltaBpm,
+          });
           return;
         }
       }
     } else {
-      // Honest fallback when pulse has not locked yet: never invent a number.
       drainRate *= 0.9;
       this.pulseViolationSec = 0;
     }
@@ -486,7 +797,10 @@ export class BearRoundEngine {
     if (face.smile?.detected && face.smile.quality >= 50) {
       this.smileViolationSec += dt;
       if (this.smileViolationSec >= this.config.faceFailSustainSec) {
-        this._triggerFail('smiled at the bear.');
+        this._triggerFail('smiled at the bear.', {
+          metricValue: face.smile.score ?? 1,
+          threshold: 0.55,
+        });
         return true;
       }
     } else {
@@ -496,7 +810,10 @@ export class BearRoundEngine {
     if (face.talk?.detected && face.talk.quality >= 50) {
       this.talkViolationSec += dt;
       if (this.talkViolationSec >= this.config.faceFailSustainSec) {
-        this._triggerFail('talked to the bear.');
+        this._triggerFail('talked to the bear.', {
+          metricValue: 1,
+          threshold: 1,
+        });
         return true;
       }
     } else {
@@ -504,6 +821,43 @@ export class BearRoundEngine {
     }
 
     return false;
+  }
+
+  getAskedFor() {
+    if (this.pausedWeakSignal) return 'paused_weak_signal';
+    if (this.phase === ROUND_PHASES.TUNE_WARMUP) {
+      if (this.warmup.done) return 'warmup_complete';
+      const step = TUNE_WARMUP_STEPS[this.warmup.stepIndex];
+      return step ? step.askedFor : 'warmup_complete';
+    }
+    switch (this.phase) {
+      case ROUND_PHASES.CONSENT:
+        return 'consent';
+      case ROUND_PHASES.START_CHECK:
+        return 'breathe_normally';
+      case ROUND_PHASES.APPROACH:
+        return 'breathe_normally';
+      case ROUND_PHASES.SNIFF_1_WARN:
+      case ROUND_PHASES.SNIFF_2_WARN:
+        return 'prepare_hold_breath';
+      case ROUND_PHASES.SNIFF_1:
+      case ROUND_PHASES.SNIFF_2:
+        return 'hold_breath';
+      case ROUND_PHASES.BREATHE_PAUSE_1:
+      case ROUND_PHASES.BREATHE_PAUSE_2:
+        return 'breathe_now';
+      case ROUND_PHASES.CHEST_LISTEN_WARN:
+      case ROUND_PHASES.CHEST_LISTEN:
+        return 'stay_calm_pulse';
+      case ROUND_PHASES.VICTORY_DEPART:
+        return 'breathe_freely';
+      case ROUND_PHASES.FAIL_OFFENDED:
+        return 'caught_alive';
+      case ROUND_PHASES.RESULT:
+        return 'result';
+      default:
+        return 'idle';
+    }
   }
 
   getPromptInfo() {
@@ -618,11 +972,17 @@ export class BearRoundEngine {
 
   getSnapshot(signal) {
     const prompt = this.getPromptInfo();
+    const currentWarmupStep =
+      this.phase === ROUND_PHASES.TUNE_WARMUP && !this.warmup.done
+        ? TUNE_WARMUP_STEPS[this.warmup.stepIndex] ?? null
+        : null;
+
     return {
       phase: this.phase,
       phaseElapsed: this.phaseElapsed,
       roundElapsed: this.roundElapsed,
       deadDurationText: formatDeadDuration(this.roundElapsed),
+      askedFor: this.getAskedFor(),
       pausedWeakSignal: this.pausedWeakSignal,
       weakSignalHint: this.weakSignalHint,
       weakSignalPauseCount: this.weakSignalPauseCount,
@@ -634,11 +994,32 @@ export class BearRoundEngine {
           this.baseline.breathRateBpm !== null
             ? Math.round(this.baseline.breathRateBpm * 10) / 10
             : null,
+        calmBreathActivity: this.baseline.calmBreathActivity,
+        breathThreshold: this.getActiveBreathThreshold(),
+        thresholdSource: this.baseline.thresholdSource,
         pulseDelaySeconds: PULSE_WINDOW_SECONDS,
         lightOk: this.baseline.lightOk,
         distanceOk: this.baseline.distanceOk,
         stillnessOk: this.baseline.stillnessOk,
         faceOk: this.baseline.faceOk,
+      },
+      warmup: {
+        active: this.warmup.active,
+        done: this.warmup.done,
+        stepIndex: this.warmup.stepIndex,
+        stepCount: TUNE_WARMUP_STEPS.length,
+        step: currentWarmupStep,
+        stepElapsedSec: this.warmup.stepElapsedSec,
+        stepRemainingSec: currentWarmupStep
+          ? Math.max(0, currentWarmupStep.durationSec - this.warmup.stepElapsedSec)
+          : 0,
+        totalElapsedSec: this.warmup.totalElapsedSec,
+        totalDurationSec: this.warmup.totalDurationSec,
+        breatheMedian: this.warmup.breatheMedian,
+        holdMedian: this.warmup.holdMedian,
+        smilePeak: this.warmup.smilePeak,
+        talkDetectedCount: this.warmup.talkDetectedCount,
+        calibratedThreshold: this.warmup.calibratedThreshold,
       },
       bearInterest: this.bearInterest,
       breathDanger: clamp(this.breathViolationSec / this.config.breathFailSustainSec, 0, 1),
