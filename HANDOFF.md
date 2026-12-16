@@ -1,6 +1,6 @@
 # Handoff
 
-Updated: 2026-12-16, switched bear close-up to our own brown bear (`game/bear.glb`), removed bought-bear/packed-file paths, added shared rig table + model-agnostic shell fur, and captured 1920x1080 stills + 8 s clip.
+Updated 16 Dec 2026. The second bear close-up pass is ready. It uses the revised brown bear and runs at 120 fps in the measured 1920×1080 window.
 
 ## Goal
 Play Dead: a game you win by doing nothing. The camera reads breath, pulse, and face through the Presage SmartSpectra Node.js SDK (`@smartspectra/node-sdk` 3.5.0). Entry for the DEV Presage challenge, due 28 Dec 10:59 EAT. Design: `/Users/xar/.orca/bots/coinop/memory/brief-play-dead.md`.
@@ -40,19 +40,18 @@ Analyzed `_/tune/tune-20261216-122538-camera.jsonl` (1234 samples over 123.5 s, 
   - Guided tune warm-up now runs 40 s breath/hold/smile/talk calibration followed by a **30 s pulse still check** (`pulse_still`) with a countdown (70 s total).
   - Keyboard practice shortcuts `1` (first sniff), `2` (heartbeat check), `3` (second sniff) work from warm-up done, during play, and on the Result card without ending the tune file.
 - **Scene isolation:** Zero changes to `src/scene/theatre-stage.mjs`, `src/game/`, or `src/signal/`; the new close-up bear lives behind `--scene bear-close`.
-- **Own brown bear close-up (`src/scene/bear-rig-table.mjs`, `src/scene/shell-fur.mjs`, `src/scene/bear-close-scene.mjs`, `src/scene/bear-close-env.mjs`, `scripts/capture-bear-close.cjs`):**
-  - Switched completely from the bought black bear to our own brown bear (`assets/own/bear.glb`, copied from `pd-bear/_/art/bear/game/bear.glb`, kept out of git). Deleted `src/load-animal.js` and removed all `~/play-dead-animals`, key, and packed-file code paths.
-  - Kept the asset guard (`scripts/check-licensed-assets.mjs`, `.githooks/pre-push`, `test/asset-guard.test.mjs`) refusing `.glb`, `.fbx`, `.blend`, `a1.bin`, `index.bin`, `*.key`, and `assets/licensed/` from git index, commits, and pushes; local gitignored `assets/own/bear.glb` runs cleanly and missing-file startup falls back to the felt bear with a one-line notice (`Using felt bear: assets/own/bear.glb is missing.`).
-  - Put all joint names, coat meshes, fur-mask bindings (`COLOR_0.w`), clips (`breathe`, `sniff`, `lean-in`, `ear-to-chest`, `look`, `offended`, `walk`, `leave`), and facial controls in one table (`src/scene/bear-rig-table.mjs`), supporting both `game/bear.glb` and raw Meshy rigs.
-  - Model-agnostic skinned shell fur on `BodyCoat` (12 collar shells) and `HeadCoat` (24 shells): bare nose/lips/lids/eyes, short velvet muzzle, lush crown/ears/cheeks, long shaggy neck, snow grains caught in fur tips, wet pebbled nose, curved sky/snow-reflecting cornea, low golden back-side sun rim, cool blue snow fill, blurred dark spruces, falling depth-blur snow, and backlit breath steam.
-  - Posed at the held end of `lean-in` with live `sniff` nostril/head movement, open eyes in all 3 stills, and one quick blink in the 8 s clip.
-  - Final 1920x1080 deliverables in `_/shots/20261216-231659-bear-close/` (`01-front.png`, `02-three-quarter.png`, `03-muzzle-15cm.png`, `bear-close-8s.mp4`, `metrics.json`).
-  - Measured 1920x1080 FPS on Apple M1 Pro with fur on (`gl.finish()` every frame): **224.7 fps** avg / **27.4 ms** worst (swapchain) and **89.8 fps** avg / **25.2 ms** worst (4x MSAA offscreen target); hidden-window rAF was 38.2 fps due to macOS hidden-window throttling.
+- **Brown bear close-up**
+  - The revised model lives at `assets/own/bear.glb`, copied from `../pd-bear/_/art/bear/game/bear.glb`. It stays out of git. With the model missing, the felt bear and a one-line notice still work.
+  - `bear-close-scene.mjs` holds the last lean pose, raises the head and layers the sniff clip over it. The jaw stays closed. The clip blinks once. The eyes reflect the snowy clearing.
+  - `bear-skin.mjs` shades the lids, lips and nose. `shell-fur.mjs` grows 227,224 tapered hairs from the coat mask in two draws. `bear-close-env.mjs` draws the sun, trees and soft snow. Breath leaves the nostril joints after each sniff pair.
+  - I reproduced 39.1 fps with the old shaders. Disabling just the procedural nose bumps gave 94.3 fps. The square marks stayed with the normal map removed. They disappeared with the bumps off. The nose now samples a volume built at load time. Overlapping breath particles share one noise texture.
+  - The visible 1920×1080 Electron window averaged **120 fps** over 985 frames after warm-up. The 99th percentile was 10.3 ms. The longest frame took 10.8 ms. No frame exceeded 33 ms. This measures requestAnimationFrame before capture.
+  - `_/shots/20261216-234854-bear-close-2/` has the three stills, the front comparison, an eight-second silent MP4, `metrics.json` and `report.md`. I checked all four images at full size. The nostril rims still show some straight edges at 15 cm. The ear bases look stiff and the distant trees have little parallax.
+  - To repeat the capture, run `PLAY_DEAD_NO_KEYCHAIN=1 PLAY_DEAD_BEAR_CAPTURE=1 pnpm run start:bear-close --force-simulated --width 1920 --height 1080`. The script includes `--mute-audio`. Add `PLAY_DEAD_PROFILE=1` to compare the window with and without fur. All 27 tests passed with `pnpm test`.
 
 ## What is not tested
 - **Next live camera test with a real person:** Agent never opens the camera. Ready for the owner's second camera test this evening with `pnpm run tune`.
 - **Speaker audio mix:** All Electron verification ran muted (`--mute-audio`).
-- **Updated eyelid texture:** A better eyelid texture for `game/bear.glb` is still in progress on the bear lane; stills keep eyes open.
 
 ## Do not touch
 - Never print, log, store, commit, or pass `presage-api-key` to the renderer.

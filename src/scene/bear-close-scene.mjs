@@ -19,9 +19,9 @@ import { MeshoptDecoder } from 'three/examples/jsm/libs/meshopt_decoder.module.j
 import { resolveBearRig } from './bear-rig-table.mjs';
 import {
   analyzeBearSurface,
-  buildBearShellFur,
-  enhanceBearBaseMaterial,
+  buildBearStrands,
 } from './shell-fur.mjs';
+import { enhanceBearBaseMaterial, noseTexture } from './bear-skin.mjs';
 import { buildWinterForestEnvironment } from './bear-close-env.mjs';
 
 const gltfLoader = new GLTFLoader().setMeshoptDecoder(MeshoptDecoder);
@@ -75,7 +75,7 @@ void main() {
 
   // Tuck the outer cornea rim ~0.75 mm cleanly behind the eyelids while keeping
   // the central optical dome proud of the pupil & iris!
-  float rimTuck = smoothstep(0.75, 0.25, normal.z) * 0.00085;
+  float rimTuck = (1.0 - smoothstep(0.25, 0.75, normal.z)) * 0.00085;
   transformed -= normal * rimTuck;
 
   #include <skinbase_vertex>
@@ -90,62 +90,27 @@ void main() {
 `;
 
 const CORNEA_FRAGMENT = /* glsl */ `
-uniform vec3 uSunDir;
-uniform vec3 uSunColor;
-uniform vec3 uFillDir;
-uniform vec3 uFillColor;
+uniform samplerCube uWinter;
 uniform float uBlinkMask;
-
 varying vec3 vWorldPos;
 varying vec3 vWorldNormal;
 
 void main() {
   vec3 N = normalize(vWorldNormal);
   vec3 V = normalize(cameraPosition - vWorldPos);
-  float ndv = max(dot(N, V), 0.0);
-
-  // Crystal-clear curved cornea over warm brown iris: crisp winter sky + dark
-  // spruce treeline + lower snowfield reflection, sharp sun glint, and dark wet rim!
-  float fresnel = pow(1.0 - ndv, 3.8);
-
   vec3 R = reflect(-V, N);
-  float rElev = R.y;
-
-  vec3 skyTop = vec3(0.24, 0.48, 0.86);
-  vec3 skyHor = vec3(0.90, 0.94, 0.99);
-  vec3 snowGround = vec3(0.74, 0.88, 1.0);
-  vec3 envRefl = mix(skyHor, skyTop, smoothstep(0.0, 0.62, rElev));
-  float spruceBand = smoothstep(-0.05, 0.05, rElev) * smoothstep(0.26, 0.08, rElev);
-  float spruceVar = 0.5 + 0.5 * sin(R.x * 22.0 + R.z * 19.0);
-  envRefl = mix(envRefl, vec3(0.02, 0.04, 0.05), spruceBand * (0.78 + 0.20 * spruceVar));
-  envRefl = mix(envRefl, snowGround, smoothstep(0.05, -0.20, rElev));
-
-  // Sharp winter-sky window + golden sun pinpoint + lower cool snow bounce crescent
-  float sunRefl = max(dot(R, normalize(uSunDir)), 0.0);
-  float sunPin = pow(sunRefl, 380.0) * 4.6;
-  vec3 skyWinDir = normalize(vec3(-0.22, 0.54, 0.81));
-  float skyWin = smoothstep(0.89, 0.962, dot(R, skyWinDir)) * 1.15;
-  vec3 snowArcDir = normalize(vec3(0.06, -0.56, 0.82));
-  float snowArc = pow(max(dot(R, snowArcDir), 0.0), 34.0) * 0.48;
-
-  vec3 reflCol =
-    envRefl * (0.14 + 0.78 * fresnel) +
-    vec3(0.96, 0.98, 1.0) * skyWin +
-    uSunColor * sunPin +
-    uFillColor * snowArc;
-
-  float alpha = clamp(
-    (0.06 + 0.56 * fresnel + skyWin * 0.80 + sunPin * 0.55 + snowArc * 0.44) * uBlinkMask,
-    0.0,
-    0.95
-  );
-
-  // Subtle dark wet limbal tear-meniscus border at outer cornea rim
-  float edgeDark = smoothstep(0.03, 0.24, ndv);
-  vec3 finalCol = mix(vec3(0.012, 0.010, 0.014), reflCol, edgeDark);
-  alpha = mix(0.55 * uBlinkMask, alpha, edgeDark);
-
-  gl_FragColor = vec4(finalCol, alpha);
+  // The same clearing that surrounds the player. A little snow bounce below
+  // the treeline, with most of the reflected light coming from open sky.
+  vec3 reflected = textureCube(uWinter, R, 0.42).rgb;
+  float sky = smoothstep(-0.05, 0.26, R.y);
+  float front = smoothstep(0.50, 0.94, dot(V, N));
+  float window = smoothstep(-0.24, 0.63, R.z);
+  float light = mix(0.17, 0.66, sky) * (0.35 + 0.65 * window);
+  // The lower crescent catches the open strip of snow beneath the trees.
+  float snow = smoothstep(-0.7,-0.16,R.y)*(1. - smoothstep(-0.15,0.0,R.y));
+  float veil = (0.12 + 0.37 * sky + 0.23*snow) * front * uBlinkMask;
+  veil *= 0.32 + 1.02 * smoothstep(-0.1,0.44,R.x);
+  gl_FragColor = vec4(reflected * light, veil);
   #include <tonemapping_fragment>
   #include <colorspace_fragment>
 }
@@ -166,10 +131,7 @@ function buildCorneaDome(radius, sharedUniforms) {
     vertexShader: CORNEA_VERTEX,
     fragmentShader: CORNEA_FRAGMENT,
     uniforms: {
-      uSunDir: sharedUniforms.uSunDir,
-      uSunColor: sharedUniforms.uSunColor,
-      uFillDir: sharedUniforms.uFillDir,
-      uFillColor: sharedUniforms.uFillColor,
+      uWinter: sharedUniforms.uWinter,
       uBlinkMask: sharedUniforms.uBlinkMask,
     },
     transparent: true,
@@ -201,6 +163,11 @@ function buildBearWhiskers(headBone, landmarks) {
     emissive: '#30363e',
     emissiveIntensity: 0.08,
   });
+  for (const mat of [whiskerMat, frostWhiskerMat]) {
+    mat.transparent = true;
+    mat.depthWrite = false;
+    mat.opacity = 0.62;
+  }
   disposables.push(whiskerMat, frostWhiskerMat);
 
   headBone.updateWorldMatrix(true, false);
@@ -292,7 +259,7 @@ export class BearCloseScene {
     this._clipPhaseTag = 'sniff';
     this.bearRigRoot = null;
     this.bearSkinnedMesh = null;
-    this.shellFurs = [];
+    this.coats = [];
     this.env = null;
     this.corneaOverlays = [];
     this.whiskers = null;
@@ -321,15 +288,11 @@ export class BearCloseScene {
     // fur halo blazes warm amber-gold while cool icy-blue snow fill wraps the face!
     this.sharedUniforms = {
       uTime: { value: 0 },
-      uSunDir: { value: new THREE.Vector3(0.74, 0.30, -0.60).normalize() },
-      uSunColor: { value: new THREE.Color('#ffcb82').multiplyScalar(3.15) },
+      uSunDir: { value: new THREE.Vector3(0.310, 0.48, -0.82).normalize() },
+      uSunColor: { value: new THREE.Color('#ffbc67').multiplyScalar(3.4) },
       uFillDir: { value: new THREE.Vector3(-0.28, -0.56, 0.78).normalize() },
-      uFillColor: { value: new THREE.Color('#8ec2f6').multiplyScalar(1.26) },
+      uFillColor: { value: new THREE.Color('#d0e0f3').multiplyScalar(1.30) },
       uSideRimDir: { value: new THREE.Vector3(-0.84, 0.36, -0.40).normalize() },
-      uSideRimColor: { value: new THREE.Color('#8ec2f0').multiplyScalar(0.95) },
-      uAmbientSky: { value: new THREE.Color('#3c5e86').multiplyScalar(0.42) },
-      uAmbientSnow: { value: new THREE.Color('#5a7ea6').multiplyScalar(0.58) },
-      uSnowAmount: { value: 1.0 },
       uBlinkMask: { value: 1.0 },
     };
 
@@ -415,6 +378,11 @@ export class BearCloseScene {
         o.receiveShadow = !isCornea;
         for (const m of mats) {
           if (!m) continue;
+          if (m.name === 'Mouth') {
+            m.roughness = 1;
+            m.envMapIntensity = 0;
+            m.color.setScalar(0.1);
+          }
           if (m.map) m.map = capTextureResolution(m.map, 4096, true);
           if (m.normalMap) m.normalMap = capTextureResolution(m.normalMap, 2048, false);
           if (m.roughnessMap) m.roughnessMap = capTextureResolution(m.roughnessMap, 2048, false);
@@ -444,7 +412,7 @@ export class BearCloseScene {
     this.renderer.shadowMap.enabled = true;
     this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
     this.renderer.toneMapping = THREE.AgXToneMapping;
-    this.renderer.toneMappingExposure = 1.06;
+    this.renderer.toneMappingExposure = 1.20;
     this.renderer.outputColorSpace = THREE.SRGBColorSpace;
 
     // 2. Scene & winter horizon fog
@@ -484,8 +452,12 @@ export class BearCloseScene {
     this.sideRimLight.target.position.set(0, 0.45, 0.85);
     this.scene.add(this.sideRimLight, this.sideRimLight.target);
 
-    // 4. Winter forest sky, bokeh spruces, PMREM reflections, depth-blur snow & backlit steam
+    // Winter forest, sky reflections, falling snow and breath
     this.env = buildWinterForestEnvironment(this.scene, this.renderer, this.sharedUniforms);
+    this.sharedUniforms.uWinter = { value: this.env.reflection };
+    this.sharedUniforms.uPores = { value: noseTexture() };
+    this.sharedUniforms.uSkull = { value: new THREE.Matrix3() };
+    this.disposables.push(this.sharedUniforms.uPores.value);
 
     // 5. Mount bear at neutral identity first so rest-pose surface analysis is exact
     this.bearRigRoot = new THREE.Group();
@@ -494,8 +466,7 @@ export class BearCloseScene {
     this.scene.add(this.bearRigRoot);
     this.bearRigRoot.updateMatrixWorld(true);
 
-    // Build shell fur & base surface upgrades across every coat mesh listed in BEAR_RIG_TABLE
-    let sharedFurTex = null;
+    // Build strands & base surface upgrades across every coat mesh listed in BEAR_RIG_TABLE
     for (let idx = 0; idx < this.rig.coatEntries.length; idx += 1) {
       const { mesh, spec } = this.rig.coatEntries[idx];
       const isHeadMesh = idx === 0;
@@ -508,15 +479,13 @@ export class BearCloseScene {
         this.headAnalysis = analysis;
       }
       enhanceBearBaseMaterial(mesh, analysis, this.sharedUniforms, {
-        hasRealEyes: this.rig.capabilities.hasRealEyes,
+        face: isHeadMesh && analysis.hasAuthoredMask,
       });
-      const fur = buildBearShellFur(mesh, analysis, this.sharedUniforms, {
-        shellCount: spec.shellCount,
-        sharedFurTex,
+      const fur = buildBearStrands(mesh, analysis, this.sharedUniforms, {
+        isHeadMesh,
       });
-      sharedFurTex = fur.sharedFurTex;
       mesh.parent.add(fur.mesh);
-      this.shellFurs.push(fur);
+      this.coats.push(fur);
     }
 
     // Upgrade real eyes/lids/corneas (or mount fallback cornea domes on painted-eye models)
@@ -541,7 +510,8 @@ export class BearCloseScene {
       if (this.rig.clips.leanIn) {
         this._restoreRestBones();
         const act = tmpMixer.clipAction(this.rig.clips.leanIn);
-        act.reset().play();
+        act.reset().setLoop(THREE.LoopOnce, 1).play();
+        act.clampWhenFinished = true;
         tmpMixer.setTime(this.rig.clips.leanIn.duration);
         this._leanInEndPose = new Map();
         for (const [name, b] of this.rig.boneMap.entries()) {
@@ -610,13 +580,13 @@ export class BearCloseScene {
     let baseTriangles = 0;
     let totalTriangles = 0;
     const coats = [];
-    for (const f of this.shellFurs) {
+    for (const f of this.coats) {
       baseTriangles += f.stats.baseTriangles;
       totalTriangles += f.stats.totalTriangles;
       coats.push(f.stats);
     }
     return {
-      coatCount: this.shellFurs.length,
+      coatCount: this.coats.length,
       baseTriangles,
       totalTriangles,
       authoredMask: Boolean(this.headAnalysis?.hasAuthoredMask),
@@ -625,29 +595,41 @@ export class BearCloseScene {
   }
 
   _setupEyesAndCorneas() {
-    // Polish dark damp ocular rim on real Lids meshes (natural skin roughness when closed!)
-    for (const lidMesh of this.rig.lidMeshes) {
-      const mats = Array.isArray(lidMesh.material) ? lidMesh.material : [lidMesh.material];
-      for (const m of mats) {
-        if (!m) continue;
-        m.roughness = 0.46;
-        m.metalness = 0.0;
-        m.envMapIntensity = 0.36;
-        m.color.set('#5a4436');
-        m.needsUpdate = true;
-      }
+    for (const { material } of this.rig.lidMeshes) {
+      // The lids already carry a textured, feathered extension of the coat.
+      // Preserve its colour and the vertex-painted lash line.
+      enhanceBearBaseMaterial({ material }, null, this.sharedUniforms, { lid: true });
     }
 
-    // Upgrade real Eye iris material so warm amber-chestnut eyes glow richly beneath the cornea
-    for (const eyeMesh of this.rig.eyeMeshes) {
-      const mats = Array.isArray(eyeMesh.material) ? eyeMesh.material : [eyeMesh.material];
-      for (const m of mats) {
-        if (!m) continue;
-        if ((m.name || '').toLowerCase() === 'iris') {
-          m.roughness = 0.34;
-          m.envMapIntensity = 0.28;
-          m.needsUpdate = true;
-        }
+    // Only the transparent cornea should reflect the sky. Keep the globe
+    // in socket shadow and let the authored radial iris colours show through.
+    for (const mesh of this.rig.eyeMeshes) {
+      const { name } = mesh.material;
+      if (name !== 'Iris' && name !== 'Pupil') continue;
+      mesh.material.dispose();
+      mesh.material = new THREE.MeshBasicMaterial({
+        name,
+        vertexColors: name === 'Iris',
+        color: name === 'Iris' ? new THREE.Color(0.26, 0.24, 0.21) : new THREE.Color(0.002, 0.0015, 0.001),
+      });
+      if (name === 'Iris') {
+        mesh.material.onBeforeCompile = shader => {
+          shader.vertexShader = 'varying vec2 disc;\n' + shader.vertexShader.replace(
+            '#include <begin_vertex>',
+            `#include <begin_vertex>
+             disc = normal.xy - normal.z * vec2(0.065 * sign(position.x), -0.087);`,
+          );
+          shader.fragmentShader = 'varying vec2 disc;\n' + shader.fragmentShader.replace(
+            '#include <color_fragment>',
+            `#include <color_fragment>
+             float r = length(disc);
+             float a = atan(disc.y,disc.x);
+             float fiber = sin(a*81.+2.*sin(a*11.)+r)*cos(a*33.-2.*r);
+             float shade = 1. - smoothstep(0.01,0.42,disc.y)*0.75;
+             diffuseColor.rgb *= (1. + 0.33*fiber + 0.10*sin(a*48.))*shade;
+             diffuseColor.rgb *= 0.51 + 0.49*smoothstep(0.36,0.44,r);`,
+          );
+        };
       }
     }
 
@@ -656,10 +638,7 @@ export class BearCloseScene {
         vertexShader: CORNEA_VERTEX,
         fragmentShader: CORNEA_FRAGMENT,
         uniforms: {
-          uSunDir: this.sharedUniforms.uSunDir,
-          uSunColor: this.sharedUniforms.uSunColor,
-          uFillDir: this.sharedUniforms.uFillDir,
-          uFillColor: this.sharedUniforms.uFillColor,
+          uWinter: this.sharedUniforms.uWinter,
           uBlinkMask: this.sharedUniforms.uBlinkMask,
         },
         transparent: true,
@@ -668,6 +647,7 @@ export class BearCloseScene {
       });
       this.disposables.push(corneaMat);
       for (const m of this.rig.corneaMeshes) {
+        m.material.dispose();
         m.material = corneaMat;
         m.renderOrder = 4;
       }
@@ -751,7 +731,7 @@ export class BearCloseScene {
 
     if (opts.furEnabled !== undefined) {
       this.poseState.furEnabled = Boolean(opts.furEnabled);
-      for (const f of this.shellFurs) {
+      for (const f of this.coats) {
         f.mesh.visible = this.poseState.furEnabled;
       }
     }
@@ -761,6 +741,7 @@ export class BearCloseScene {
 
     if (opts.resetClock) {
       this.time = 0;
+      this._clipHome = null;
       this._steamCooldown = 0;
       this.env.resetSteam();
       if (this.mixer) {
@@ -782,16 +763,6 @@ export class BearCloseScene {
       }
     } else {
       this._stepSimulation(1 / 60, false);
-    }
-
-    if (opts.seedSteam) {
-      this.env.resetSteam();
-      for (let s = 0; s < 24; s += 1) {
-        if (s % 4 === 0 && s < 20) {
-          this._emitPairBreathPuffs(1.22);
-        }
-        this._stepSimulation(1 / 36, false);
-      }
     }
 
     this.renderer.render(this.scene, this.camera);
@@ -831,27 +802,14 @@ export class BearCloseScene {
       ? this.rig.bones.nostrilRight.getWorldPosition(this._tmpB)
       : this._getSkinnedVertexWorld(this.headAnalysis.anchorVertices.nostrilRight, this._tmpB);
 
-    // Emit in the bear's live head basis: curling clearly outward & below the nose beside the cheeks
-    // so sunlit golden breath wisps read cleanly without crossing the wet nose or either eye!
-    const dirL = this._tmpI
-      .copy(this._liveHeadRight).multiplyScalar(-0.86)
-      .addScaledVector(this._liveHeadUp, -0.44)
-      .addScaledVector(this._liveSnoutFwd, 0.24)
-      .normalize();
-    const dirR = this._tmpJ
-      .copy(this._liveHeadRight).multiplyScalar(0.86)
-      .addScaledVector(this._liveHeadUp, -0.44)
-      .addScaledVector(this._liveSnoutFwd, 0.24)
-      .normalize();
-
-    const startL = this._tmpK
-      .copy(pL)
-      .addScaledVector(this._liveHeadRight, -0.018)
-      .addScaledVector(this._liveHeadUp, -0.014);
-    const startR = this._tmpL
-      .copy(pR)
-      .addScaledVector(this._liveHeadRight, 0.018)
-      .addScaledVector(this._liveHeadUp, -0.014);
+    // The joint sits just inside the nostril. Move to the leading edge of the
+    // skin in skull space before releasing the breath into world space.
+    const dirL = this._tmpI.copy(this._liveSnoutFwd).addScaledVector(this._liveHeadUp, -0.26)
+      .addScaledVector(this._liveHeadRight, 0.16).normalize();
+    const dirR = this._tmpJ.copy(this._liveSnoutFwd).addScaledVector(this._liveHeadUp, -0.26)
+      .addScaledVector(this._liveHeadRight, -0.16).normalize();
+    const startL = this._tmpK.set(0, 0, 0.008).applyMatrix3(this.sharedUniforms.uSkull.value).add(pL);
+    const startR = this._tmpL.set(0, 0, 0.008).applyMatrix3(this.sharedUniforms.uSkull.value).add(pR);
     this.env.emitNostrilPuff(startL, dirL, intensity);
     this.env.emitNostrilPuff(startR, dirR, intensity);
   }
@@ -916,7 +874,7 @@ export class BearCloseScene {
         b.quaternion.copy(pose.quat);
       }
 
-      // Apply live `sniff` movement deltas on nostrils & head bones!
+      // Layer sniff movement on the neck, head and nostrils.
       for (const [name, delta] of this._tmpSniffDelta.entries()) {
         const b = this.rig.boneMap.get(name);
         if (!b) continue;
@@ -934,9 +892,20 @@ export class BearCloseScene {
       const pollBone = this.rig.bones.neck?.[1] || null;
       const headBone = this.rig.bones.head || null;
       if (pollBone) this._rotateBone(pollBone, this._axisTilt, tiltRad * 0.45);
-      if (headBone) this._rotateBone(headBone, this._axisTilt, tiltRad * 0.55);
+      if (headBone) {
+        // The full lean points at the player's chest. Lift the muzzle so the
+        // eyes meet the player and the winter horizon stays behind the face.
+        this._rotateBone(this.rig.bones.neck?.[0], this._axisPitch, THREE.MathUtils.degToRad(-10));
+        this._rotateBone(pollBone, this._axisPitch, THREE.MathUtils.degToRad(-10));
+        this._rotateBone(headBone, this._axisPitch, THREE.MathUtils.degToRad(-9));
+        this._rotateBone(headBone, this._axisTilt, tiltRad * 0.55);
+      }
+      if (this.rig.bones.eyeLeft && this.rig.bones.eyeRight) {
+        this.rig.bones.eyeLeft.rotation.set(-0.062, -0.037, 0);
+        this.rig.bones.eyeRight.rotation.set(-0.062, 0.037, 0);
+      }
       if (this.rig.capabilities.hasBrows) {
-        this._translateBone(this.rig.bones.browLeft, 0, 0.0028, 0);
+        this._translateBone(this.rig.bones.browLeft, 0, 0.0018, 0);
         this._translateBone(this.rig.bones.browRight, 0, 0.0010, 0);
       }
     } else {
@@ -1024,6 +993,9 @@ export class BearCloseScene {
       sm.skeleton?.update();
     }
 
+    if (this.rig.bones.head) {
+      this.sharedUniforms.uSkull.value.setFromMatrix4(this.rig.bones.head.matrixWorld);
+    }
     // 3. Compute exact TRUE live bear HEAD BASIS from live bones/anchors
     const eyeLPos = this.rig.bones.eyeLeft
       ? this.rig.bones.eyeLeft.getWorldPosition(this._tmpD)
@@ -1077,6 +1049,12 @@ export class BearCloseScene {
       .addScaledVector(headRight, lookOff.x)
       .addScaledVector(headUp, lookOff.y)
       .addScaledVector(snoutFwd, lookOff.z);
+    if (this.currentPreset === 'clip') {
+      // Keep the player's head anchored so the bear can actually sniff closer.
+      this._clipHome ??= { eye: this.camera.position.clone(), target: lookTarget.clone() };
+      this.camera.position.lerp(this._clipHome.eye, 0.64);
+      lookTarget.lerp(this._clipHome.target, 0.58);
+    }
     this.camera.up.set(0, 1, 0);
     this.camera.lookAt(lookTarget);
 
@@ -1092,12 +1070,18 @@ export class BearCloseScene {
 
     // 4. Rhythmic sunlit breath steam exhales from both nostrils
     if (this.poseState.breathEnabled) {
-      this._steamCooldown = Math.max(0, this._steamCooldown - dt);
-      const inExhale = breathPhase < 0.72;
-      if (inExhale && this._steamCooldown <= 0) {
-        const pulse = Math.sin((breathPhase / 0.72) * Math.PI);
-        this._emitPairBreathPuffs(0.62 + 0.52 * pulse);
-        this._steamCooldown = 0.095;
+      // The sniff clip has two pairs of intakes. Air leaves after each pair.
+      const beat = t % 3;
+      const phase = beat < 1.5 ? (beat - 0.94) / 0.39 : (beat - 2.21) / 0.69;
+      this._steamCooldown -= dt;
+      if (phase > 0 && phase < 1) {
+        if (this._steamCooldown <= 0) {
+          const pressure = Math.sin(Math.PI * phase);
+          this._emitPairBreathPuffs(pressure * (beat < 1.5 ? 0.79 : 1.0));
+          this._steamCooldown += 1 / 30;
+        }
+      } else {
+        this._steamCooldown = 0;
       }
     }
 
@@ -1139,55 +1123,6 @@ export class BearCloseScene {
     };
   }
 
-  benchmarkOffscreen1080p(frameCount = 120) {
-    if (!this.loaded || !this.renderer) return null;
-    const gl = this.renderer.getContext();
-    const rt = new THREE.WebGLRenderTarget(1920, 1080, {
-      samples: 4,
-      type: THREE.UnsignedByteType,
-    });
-    const prevTarget = this.renderer.getRenderTarget();
-    const prevAspect = this.camera.aspect;
-    this.camera.aspect = 1920 / 1080;
-    this.camera.updateProjectionMatrix();
-
-    this.renderer.setRenderTarget(rt);
-    for (let i = 0; i < 12; i += 1) {
-      this._stepSimulation(1 / 60, false);
-      this.renderer.render(this.scene, this.camera);
-      gl.finish();
-    }
-
-    const times = [];
-    for (let i = 0; i < frameCount; i += 1) {
-      const t0 = performance.now();
-      this._stepSimulation(1 / 60, false);
-      this.renderer.render(this.scene, this.camera);
-      gl.finish();
-      times.push(performance.now() - t0);
-    }
-
-    this.renderer.setRenderTarget(prevTarget);
-    this.camera.aspect = prevAspect;
-    this.camera.updateProjectionMatrix();
-    rt.dispose();
-
-    const sum = times.reduce((a, b) => a + b, 0);
-    const meanMs = sum / times.length;
-    const sorted = [...times].sort((a, b) => a - b);
-    const p99Ms = sorted[Math.min(sorted.length - 1, Math.floor(sorted.length * 0.99))];
-    const worstMs = sorted[sorted.length - 1];
-    return {
-      frames: times.length,
-      resolution: '1920x1080 (4x MSAA)',
-      avgFps: Math.round((1000 / meanMs) * 10) / 10,
-      meanFrameMs: Math.round(meanMs * 100) / 100,
-      p99FrameMs: Math.round(p99Ms * 100) / 100,
-      worstFrameMs: Math.round(worstMs * 100) / 100,
-      top5Ms: sorted.slice(-5).map((v) => Math.round(v * 100) / 100),
-    };
-  }
-
   _disposeGltf(gltf) {
     if (!gltf?.scene) return;
     gltf.scene.traverse((o) => {
@@ -1214,13 +1149,12 @@ export class BearCloseScene {
       this.mixer.stopAllAction();
       this.mixer = null;
     }
-    for (const f of this.shellFurs) {
+    for (const f of this.coats) {
       f.mesh.removeFromParent();
       f.geometry.dispose();
       f.material.dispose();
-      f.texture?.dispose();
     }
-    this.shellFurs = [];
+    this.coats = [];
     if (this.env) {
       this.env.dispose();
       this.env = null;

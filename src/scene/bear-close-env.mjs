@@ -2,9 +2,9 @@
  * Realistic snowy winter forest environment for Play Dead (`bear-close`):
  *   - Golden-hour winter sky dome with low sun behind-and-to-one-side
  *   - Baked PMREM environment cube reflecting sky, spruces, sun, and snowfield
- *     (for the bear's glossy cornea and wet nose reflections)
+ *     (for the bear’s corneas and winter light)
  *   - Out-of-focus dark boreal spruce boughs and snow-dusted winter treeline
- *     (pre-blurred bokeh cards matching shallow macro focus at ~30 cm)
+ *     (one cylindrical sky panorama seen from snow level)
  *   - Snowy river-bank horizon & foreground snow drift
  *   - Real falling snow with optical depth-of-field circle-of-confusion blur
  *   - Sunlit exhaled breath steam plumes curling from both bear nostrils
@@ -30,6 +30,7 @@ void main() {
 
 const SKY_FRAGMENT = /* glsl */ `
 uniform vec3 uSunDir;
+uniform sampler2D uTrees;
 varying vec3 vDir;
 
 float skyHash(vec2 p) {
@@ -60,182 +61,121 @@ float skyFbm(vec2 p) {
 
 void main() {
   vec3 d = normalize(vDir);
-  float elev = clamp(d.y, -0.35, 1.0);
+  float elev = max(0.,d.y);
+  float cosSun = clamp(dot(d,uSunDir),0.,1.);
+  float theta = length(d - uSunDir);
+  float glow = pow(cosSun, 5.0);
+  vec3 cold = mix(vec3(1.23,1.36,1.48), vec3(0.19,0.36,0.60), smoothstep(0.04,0.95,elev));
+  vec3 amber = mix(vec3(2.85,1.62,0.59), vec3(0.66,0.61,0.67), smoothstep(0.3,0.87,elev));
+  vec3 sky = mix(cold,amber,glow);
+  vec2 projected = d.xz / (0.12+elev);
+  float mist = skyFbm(projected * vec2(1.4,3.1));
+  sky *= 0.86 + 0.34*mist;
 
-  // Crisp cold winter sky kept safely inside tone-mapping exposure range
-  vec3 zenithCol = vec3(0.11, 0.24, 0.45);
-  vec3 midSkyCol = vec3(0.32, 0.49, 0.68);
-  vec3 horizonCool = vec3(0.62, 0.72, 0.80);
-  vec3 horizonWarm = vec3(0.95, 0.74, 0.52);
-
-  vec3 col = mix(horizonCool, midSkyCol, smoothstep(0.0, 0.38, elev));
-  col = mix(col, zenithCol, smoothstep(0.32, 0.92, elev));
-
-  // Low winter sun glow & atmospheric Mie scatter toward sun azimuth
-  float sunCos = max(dot(d, normalize(uSunDir)), 0.0);
-  float horizonBand = exp(-max(elev, 0.0) * 4.2);
-  col = mix(col, horizonWarm, horizonBand * (0.28 + 0.65 * pow(sunCos, 2.2)));
-
-  float mieWide = pow(sunCos, 6.0) * 0.42;
-  float mieCore = pow(sunCos, 42.0) * 1.15;
-  float sunDisk = smoothstep(0.9965, 0.9994, sunCos) * 2.6;
-  col += vec3(1.0, 0.82, 0.56) * (mieWide + mieCore) + vec3(1.0, 0.94, 0.82) * sunDisk;
-
-  // Soft out-of-focus winter cloud wisps high overhead
-  if (elev > 0.02) {
-    vec2 cloudUv = d.xz / (elev + 0.22) * 1.15;
-    float c = skyFbm(cloudUv * vec2(1.0, 1.6) + vec2(2.4, -1.7));
-    float cloudMask = smoothstep(0.48, 0.82, c) * smoothstep(0.02, 0.28, elev) * 0.48;
-    vec3 cloudShade = mix(vec3(0.45, 0.57, 0.72), vec3(1.05, 0.84, 0.64), pow(sunCos, 2.4) * 0.85 + 0.15);
-    col = mix(col, cloudShade, cloudMask);
-  }
-
-  // Below horizon: icy blue-white snowfield & dark winter river bank bounce (used by PMREM!)
-  if (elev < 0.0) {
-    float snowFade = smoothstep(0.0, -0.22, elev);
-    vec3 snowBounce = vec3(0.48, 0.62, 0.78);
-    col = mix(horizonCool * 0.85, snowBounce, snowFade);
-  }
-
-  gl_FragColor = vec4(col, 1.0);
+  float azimuth = atan(d.x,-d.z) / 6.2831853 + 0.5;
+  float slope = d.y / max(0.005,length(d.xz));
+  vec4 pine = texture2D(uTrees,vec2(azimuth,1.0 - slope/1.38));
+  pine.a *= 1.0 - smoothstep(1.32,1.38,slope);
+  vec3 forest = pine.rgb + vec3(0.009,0.016,0.026);
+  forest += vec3(0.27,0.15,0.06) * glow * (0.16 + pine.r);
+  vec3 col = mix(sky,forest,pine.a);
+  // Low amber haze carries through the gaps. The disc itself stays behind
+  // the trees. Keep a cold strip of snow visible below the treeline.
+  float halo = 0.48*exp(-6.*theta) + 1.8*exp(-23.*theta);
+  float disk = (1. - smoothstep(0.013,0.024,theta)) * (1.-pine.a);
+  col += vec3(1.,0.49,0.12)*(halo*4.3 + 22.*disk);
+  col = mix(col,vec3(0.69,0.82,1.04),1.-smoothstep(-0.054,0.006,d.y));
+  gl_FragColor = vec4(col,1.);
   #include <tonemapping_fragment>
   #include <colorspace_fragment>
 }
 `;
 
-/**
- * Paint a softly defocused dark spruce silhouette texture on a canvas so
- * background conifers read with authentic shallow-DOF bokeh at 30 cm focus.
- */
-function createBlurredSpruceTexture(seed = 11, blurPx = 14) {
-  const w = 512;
-  const h = 768;
-  const raw = document.createElement('canvas');
-  raw.width = w;
-  raw.height = h;
-  const rctx = raw.getContext('2d');
-  const rng = makeSeededRng(seed);
+// Paint all three distances into a cylindrical panorama once. At this
+// camera scale even the nearest treeline has negligible parallax. The sky
+// and corneas now sample the same trees, and no translucent cards overlap.
+function makeSpruces() {
+  const width = 6144;
+  const height = 1152;
+  const rnd = makeSeededRng(9031);
+  const canvas = () => {
+    const c = document.createElement('canvas');
+    c.width = width;
+    c.height = height;
+    return c;
+  };
+  const scene = canvas();
+  const layer = canvas();
+  const ctx = layer.getContext('2d');
+  const dest = scene.getContext('2d');
 
-  rctx.clearRect(0, 0, w, h);
-
-  // Trunk
-  rctx.fillStyle = '#0d1514';
-  rctx.beginPath();
-  rctx.moveTo(w * 0.485, h * 0.16);
-  rctx.lineTo(w * 0.515, h * 0.16);
-  rctx.lineTo(w * 0.535, h * 0.98);
-  rctx.lineTo(w * 0.465, h * 0.98);
-  rctx.closePath();
-  rctx.fill();
-
-  // Layered irregular boreal spruce boughs (dark blue-green pine + subtle snow caps)
-  const tiers = 22;
-  for (let i = 0; i < tiers; i += 1) {
-    const f = i / (tiers - 1);
-    const y = h * (0.12 + f * 0.80);
-    const span = w * (0.07 + Math.pow(f, 0.82) * 0.38) * (0.85 + rng() * 0.3);
-    const droop = 18 + f * 48;
-
-    for (const side of [-1, 1]) {
-      const subCount = 5 + Math.floor(f * 5);
-      for (let s = 0; s < subCount; s += 1) {
-        const u = (s + 0.4) / subCount;
-        const bx = w * 0.5 + side * span * u * (0.75 + rng() * 0.35);
-        const by = y + droop * u * u + (rng() - 0.5) * 20;
-        const rx = (22 + f * 30) * (1.15 - u * 0.45);
-        const ry = (11 + f * 15) * (0.8 + rng() * 0.4);
-
-        const g = Math.floor(24 + rng() * 14);
-        const b = Math.floor(27 + rng() * 14);
-        rctx.fillStyle = `rgba(${Math.floor(12 + rng() * 10)}, ${g}, ${b}, 0.94)`;
-        rctx.beginPath();
-        rctx.ellipse(bx, by, rx, ry, side * (0.28 + rng() * 0.35), 0, Math.PI * 2);
-        rctx.fill();
-
-        // Delicate snow clump resting on top edge of some outer spruce boughs
-        if (rng() > 0.52) {
-          rctx.fillStyle = 'rgba(182, 206, 232, 0.52)';
-          rctx.beginPath();
-          rctx.ellipse(bx, by - ry * 0.42, rx * 0.62, ry * 0.38, side * 0.22, 0, Math.PI * 2);
-          rctx.fill();
+  function spruce(x, h, base, dark, snow) {
+    const lean = (rnd() - 0.5) * h * 0.115;
+    const span = h * (0.117 + rnd() * 0.113);
+    const tiers = 27 + Math.floor(rnd() * 19);
+    const top = base - h;
+    ctx.fillStyle = dark;
+    ctx.beginPath();
+    ctx.moveTo(x - h*0.012, base);
+    ctx.lineTo(x + lean, top);
+    ctx.lineTo(x + h*0.012, base);
+    ctx.fill();
+    for (let i = 0; i < tiers; i++) {
+      const t = (i + 0.46 + (rnd()-0.5)*0.72) / tiers;
+      const stem = x + lean * (1-t);
+      const y = top + t*h;
+      for (const sign of [-1,1]) {
+        const len = span * Math.pow(t,0.79) * (0.42 + rnd() * 0.85);
+        const drop = (0.08 + rnd() * 0.47) * len;
+        const lift = (0.12 + rnd() * 0.25) * len;
+        const steps = Math.floor(6 + 19*t);
+        for (let j = 0; j <= steps; j++) {
+          const a = j / steps;
+          const px = stem + sign * a*len;
+          const py = y + a*drop - lift*a*a*a + (rnd()-0.5)*h*0.015;
+          const reach = h * (0.010 + 0.044 * (1.0-a)) * (0.5 + rnd());
+          const half = h * (0.003 + 0.008*t) * (0.5 + rnd());
+          ctx.fillStyle = dark;
+          ctx.beginPath();
+          ctx.moveTo(px - half, py);
+          ctx.lineTo(px + half, py - 0.15*reach);
+          ctx.lineTo(px + sign * (0.35 + rnd()*0.8) * reach, py + reach);
+          ctx.fill();
+          if (rnd() < 0.51) {
+            ctx.fillStyle = snow;
+            ctx.beginPath();
+            ctx.ellipse(px, py - 0.08*reach, half*1.8, half*0.66, sign*0.17, 0, Math.PI*2);
+            ctx.fill();
+          }
         }
       }
     }
   }
 
-  // Apply optical lens blur + soft radial vignette so spruce card edges never show!
-  const out = document.createElement('canvas');
-  out.width = w;
-  out.height = h;
-  const octx = out.getContext('2d');
-  octx.filter = `blur(${blurPx}px)`;
-  octx.drawImage(raw, 0, 0);
-  octx.filter = 'none';
-  octx.globalCompositeOperation = 'destination-in';
-  const mask = octx.createRadialGradient(w * 0.5, h * 0.54, w * 0.14, w * 0.5, h * 0.52, w * 0.48);
-  mask.addColorStop(0.0, 'rgba(255,255,255,1)');
-  mask.addColorStop(0.72, 'rgba(255,255,255,0.92)');
-  mask.addColorStop(1.0, 'rgba(255,255,255,0)');
-  octx.fillStyle = mask;
-  octx.fillRect(0, 0, w, h);
-  octx.globalCompositeOperation = 'source-over';
-
-  const tex = new THREE.CanvasTexture(out);
-  tex.colorSpace = THREE.SRGBColorSpace;
-  tex.needsUpdate = true;
-  return tex;
-}
-
-/**
- * Soft overhanging bough silhouette texture for upper canopy framing when
- * lying on your back looking up into the winter trees.
- */
-function createCanopyBoughTexture(seed = 27, blurPx = 18) {
-  const w = 512;
-  const h = 384;
-  const raw = document.createElement('canvas');
-  raw.width = w;
-  raw.height = h;
-  const rctx = raw.getContext('2d');
-  const rng = makeSeededRng(seed);
-
-  for (let i = 0; i < 42; i += 1) {
-    const f = i / 41;
-    const x = w * (0.06 + f * 0.88);
-    const y = h * (0.48 + Math.sin(f * 3.1) * 0.14 + (rng() - 0.5) * 0.22);
-    const rx = 34 + rng() * 36;
-    const ry = 14 + rng() * 18;
-    rctx.fillStyle = `rgba(${10 + Math.floor(rng() * 10)}, ${22 + Math.floor(rng() * 12)}, ${24 + Math.floor(rng() * 12)}, 0.86)`;
-    rctx.beginPath();
-    rctx.ellipse(x, y, rx, ry, (rng() - 0.5) * 0.8, 0, Math.PI * 2);
-    rctx.fill();
-    if (rng() > 0.62) {
-      rctx.fillStyle = 'rgba(196, 214, 236, 0.42)';
-      rctx.beginPath();
-      rctx.ellipse(x, y - ry * 0.35, rx * 0.58, ry * 0.36, (rng() - 0.5) * 0.5, 0, Math.PI * 2);
-      rctx.fill();
+  // Height is the tangent of the elevation angle. Leave a break in the
+  // trees to the right, where the sun can graze the bear's guard hairs.
+  for (const [count, min, variation, blur, green, snow] of [
+    [186, 0.29, 0.35, 5.6, '#8799a5', '#c3d2db'],
+    [112, 0.39, 0.54, 3.9, '#435968', '#8ca6b8'],
+    [58, 0.60, 0.74, 3.1, '#172e38', '#566f7c'],
+  ]) {
+    ctx.clearRect(0,0,width,height);
+    for (let i = 0; i < count; i++) {
+      const x = (i + rnd() * 0.82) / count * width;
+      const angle = (x / width - 0.5) * 2 * Math.PI;
+      const clearing = THREE.MathUtils.smoothstep(Math.abs(angle - 0.362),0.02,0.245);
+      const h = (min + rnd() * variation) * (0.35 + 0.65 * clearing);
+      const base = height * (1.01 + rnd() * 0.039);
+      const treeHeight = h * height / 1.38;
+      spruce(x,treeHeight,base,green,snow);
     }
+    dest.filter = 'blur(' + blur + 'px)';
+    dest.drawImage(layer,0,0);
   }
-
-  const out = document.createElement('canvas');
-  out.width = w;
-  out.height = h;
-  const octx = out.getContext('2d');
-  octx.filter = `blur(${blurPx}px)`;
-  octx.drawImage(raw, 0, 0);
-  octx.filter = 'none';
-  octx.globalCompositeOperation = 'destination-in';
-  const mask = octx.createRadialGradient(w * 0.5, h * 0.5, h * 0.14, w * 0.5, h * 0.5, w * 0.48);
-  mask.addColorStop(0.0, 'rgba(255,255,255,1)');
-  mask.addColorStop(0.68, 'rgba(255,255,255,0.9)');
-  mask.addColorStop(1.0, 'rgba(255,255,255,0)');
-  octx.fillStyle = mask;
-  octx.fillRect(0, 0, w, h);
-  octx.globalCompositeOperation = 'source-over';
-
-  const tex = new THREE.CanvasTexture(out);
+  const tex = new THREE.CanvasTexture(scene);
+  tex.wrapS = THREE.RepeatWrapping;
   tex.colorSpace = THREE.SRGBColorSpace;
-  tex.needsUpdate = true;
+  tex.flipY = false;
   return tex;
 }
 
@@ -256,31 +196,22 @@ void main() {
   vec4 mvPos = modelViewMatrix * vec4(position, 1.0);
   float dist = max(-mvPos.z, 0.08);
 
-  // Real shallow-DOF circle of confusion around focal plane (~0.30 m or ~0.15 m)
-  float coc = abs(dist - uFocusDist) / max(dist, 0.14);
-  float blur = clamp(coc * 0.95, 0.0, 1.0);
-  vBlur = blur;
-
-  // Base physical crystal size + optical bokeh enlargement when out of focus
-  float worldRadius = aSize * (1.0 + blur * 4.8);
-  float ptSize = (worldRadius * uPixelHeight) / dist;
-  gl_PointSize = clamp(ptSize, 2.2, 68.0);
-
-  // Conserve light intensity as circle expands into soft bokeh disc
-  float nearFade = smoothstep(0.09, 0.16, dist);
-  float farFade = smoothstep(7.5, 2.5, dist);
-  vAlpha = mix(0.86, 0.24, blur) * nearFade * farFade;
-
-  // Slight warm highlight on snowflakes drifting across the sunlit side of the sky
-  vSunTint = smoothstep(-0.2, 0.9, normalize(position).x * 0.65 - normalize(position).z * 0.55);
-
+  // Smaller ice grains stay soft on the far side of focus. Near-camera
+  // drift goes completely out of focus, conserving energy as the disc grows.
+  float coc = abs(1.0 - uFocusDist / dist);
+  vBlur = clamp(coc * (0.72 + 0.42*aSeed), 0., 1.);
+  float base = aSize / dist;
+  float diameter = uPixelHeight * (1.3*base + vBlur * (0.003 + 0.014*aSeed*aSeed));
+  gl_PointSize = clamp(diameter, 1.8, 87.0);
+  float nearFade = smoothstep(0.065, 0.18, dist);
+  float farFade = 1. - smoothstep(3.1, 6.8, dist);
+  vAlpha = (0.92 - 0.23*vBlur) * nearFade * farFade * mix(0.70,1.,aSeed);
+  vSunTint = smoothstep(-0.4, 0.9, normalize(position).x * 0.65 - normalize(position).z * 0.55);
   gl_Position = projectionMatrix * mvPos;
 }
 `;
 
 const SNOW_FRAGMENT = /* glsl */ `
-uniform vec3 uSunColor;
-uniform vec3 uFillColor;
 
 varying float vBlur;
 varying float vAlpha;
@@ -292,19 +223,11 @@ void main() {
   float r = length(uv);
   if (r > 1.0) discard;
 
-  // In-focus flakes: crisp irregular crystal edge; out-of-focus flakes: soft lens bokeh disc
-  float angle = atan(uv.y, uv.x) + vSeed * 6.2831;
-  float crystal = 1.0 + 0.12 * cos(angle * 6.0) * (1.0 - vBlur);
-  float rn = r / crystal;
-
-  float crispEdge = smoothstep(0.95, 0.28, rn);
-  // Creamy lens bokeh has gentle radial falloff with faint bright aperture rim
-  float bokehDisc = smoothstep(1.0, 0.62, rn) * (0.78 + 0.22 * smoothstep(0.45, 0.82, rn));
-  float shape = mix(crispEdge, bokehDisc, vBlur);
-
-  vec3 col = mix(vec3(0.82, 0.90, 0.98), vec3(1.0, 0.92, 0.80), vSunTint * 0.65);
-  col = mix(col, uSunColor * 1.15, vSunTint * 0.28);
-
+  // An irregular soft tuft in focus, a soft disc away from focus.
+  float rough = sin(uv.x*8. + vSeed*34.) * sin(uv.y*7. - vSeed*11.);
+  float radius = r + rough*0.15*(1.-vBlur);
+  float shape = 1. - smoothstep(mix(0.44,0.02,vBlur),1.,radius);
+  vec3 col = mix(vec3(2.7,3.5,4.3),vec3(6.9,5.8,3.81),vSunTint);
   float a = shape * vAlpha;
   if (a < 0.01) discard;
 
@@ -313,6 +236,37 @@ void main() {
   #include <colorspace_fragment>
 }
 `;
+
+// Reuse a tile of soft, fractal noise across all the breath particles.
+// Many of them overlap in front of the camera at the end of an exhale.
+function makeMistTexture() {
+  const size = 256;
+  const random = makeSeededRng(321);
+  const pixels = new Float32Array(size * size);
+  const { lerp, smoothstep } = THREE.MathUtils;
+  for (let n = 8; n <= 64; n *= 2) {
+    const points = Float32Array.from({ length: n*n }, random);
+    const at = (x,y) => points[(y % n)*n + x % n];
+    for (let j = 0; j < size; j++) {
+      const y = j*n/size;
+      const v = Math.floor(y);
+      const fy = smoothstep(y-v, 0, 1);
+      for (let i = 0; i < size; i++) {
+        const x = i*n/size;
+        const u = Math.floor(x);
+        const fx = smoothstep(x-u, 0, 1);
+        const a = lerp(at(u,v), at(u+1,v), fx);
+        const b = lerp(at(u,v+1), at(u+1,v+1), fx);
+        pixels[j*size+i] += lerp(a,b,fy) * 4/n;
+      }
+    }
+  }
+  const tex = new THREE.DataTexture(Uint8Array.from(pixels, v => 255*v), size, size, THREE.RedFormat);
+  tex.wrapS = tex.wrapT = THREE.RepeatWrapping;
+  tex.minFilter = tex.magFilter = THREE.LinearFilter;
+  tex.needsUpdate = true;
+  return tex;
+}
 
 const STEAM_VERTEX = /* glsl */ `
 varying vec2 vUv;
@@ -336,31 +290,7 @@ uniform float uBacklight;
 varying vec2 vUv;
 varying float vCamDist;
 
-float sHash(vec2 p) {
-  return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453);
-}
-
-float sNoise(vec2 p) {
-  vec2 i = floor(p);
-  vec2 f = fract(p);
-  vec2 u = f * f * (3.0 - 2.0 * f);
-  return mix(
-    mix(sHash(i), sHash(i + vec2(1.0, 0.0)), u.x),
-    mix(sHash(i + vec2(0.0, 1.0)), sHash(i + vec2(1.0, 1.0)), u.x),
-    u.y
-  );
-}
-
-float sFbm(vec2 p) {
-  float v = 0.0;
-  float a = 0.5;
-  for (int i = 0; i < 4; i++) {
-    v += a * sNoise(p);
-    p = p * 2.08 + vec2(4.7, 9.1);
-    a *= 0.52;
-  }
-  return v;
-}
+uniform sampler2D uMist;
 
 void main() {
   vec2 c = vUv * 2.0 - 1.0;
@@ -369,11 +299,11 @@ void main() {
 
   // Billowing curled translucent wisps (delicate winter breath, never flat grey discs!)
   vec2 drift = vec2(uSeed * 3.7, -uAge * 0.85);
-  float n1 = sFbm(vUv * 3.6 + drift);
-  float n2 = sFbm(vUv * 7.0 - drift * 1.5 + vec2(n1 * 0.95));
-  float radial = pow(1.0 - r, 1.85);
-  float wisps = smoothstep(0.24, 0.82, n2 * 0.68 + n1 * 0.42);
-  float density = smoothstep(0.12, 0.72, radial * (0.48 + 0.92 * wisps));
+  float n1 = texture2D(uMist, (vUv * 3.6 + drift) / 8.).r;
+  float n2 = texture2D(uMist, (vUv * 7.0 - drift * 1.5 + vec2(n1 * 0.95)) / 8.).r;
+  float radial = pow(1.0 - r*r, 1.9);
+  float wisps = smoothstep(0.42, 0.65, n2 * 0.58 + n1 * 0.55);
+  float density = radial * (0.04 + 1.18 * wisps);
 
   // Soft near-lens fade so steam at 15 cm never shows a hard near-plane clip
   float lensFade = smoothstep(0.055, 0.125, vCamDist);
@@ -384,7 +314,7 @@ void main() {
   float edgeGlow = smoothstep(0.12, 0.80, r) * (0.48 + 0.52 * n1);
   vec3 coolVapor = mix(vec3(0.76, 0.86, 0.96), uFillColor * 1.15, 0.42);
   vec3 sunlitVapor = mix(vec3(1.0, 0.91, 0.72), uSunColor * 1.55, 0.72);
-  vec3 col = mix(coolVapor, sunlitVapor, clamp(uBacklight * (0.56 + 0.52 * edgeGlow), 0.0, 1.0));
+  vec3 col = 1.42 * mix(coolVapor, sunlitVapor, clamp(uBacklight * (0.56 + 0.52 * edgeGlow), 0.0, 1.0));
 
   gl_FragColor = vec4(col, alpha);
   #include <tonemapping_fragment>
@@ -403,19 +333,22 @@ export function buildWinterForestEnvironment(scene, renderer, sharedUniforms) {
   scene.add(envGroup);
 
   // 1. Golden-hour winter sky dome (exempt from fog!)
+  const trees = makeSpruces();
+  disposables.push(trees);
   const skyGeo = new THREE.SphereGeometry(48, 32, 20);
   const skyMat = new THREE.ShaderMaterial({
     vertexShader: SKY_VERTEX,
     fragmentShader: SKY_FRAGMENT,
     uniforms: {
       uSunDir: sharedUniforms.uSunDir,
+      uTrees: { value: trees },
     },
     side: THREE.BackSide,
     depthWrite: false,
     fog: false,
   });
   const skyDome = new THREE.Mesh(skyGeo, skyMat);
-  skyDome.renderOrder = -10;
+  skyDome.renderOrder = 1;
   envGroup.add(skyDome);
   disposables.push(skyGeo, skyMat);
 
@@ -448,110 +381,12 @@ export function buildWinterForestEnvironment(scene, renderer, sharedUniforms) {
   envGroup.add(river);
   disposables.push(riverGeo, riverMat);
 
-  // 3. Out-of-focus dark boreal spruce shapes encircling the snowy clearing
-  //    AND overhead canopy boughs so looking UP from the snow never sees an empty sky!
-  const spruceTexA = createBlurredSpruceTexture(101, 13);
-  const spruceTexB = createBlurredSpruceTexture(207, 17);
-  const boughTexA = createCanopyBoughTexture(313, 18);
-  const boughTexB = createCanopyBoughTexture(419, 24);
-  disposables.push(spruceTexA, spruceTexB, boughTexA, boughTexB);
-
-  const spruceCardGeo = new THREE.PlaneGeometry(1, 1);
-  disposables.push(spruceCardGeo);
-
   const rng = makeSeededRng(7719);
-  const treeMatA = new THREE.MeshBasicMaterial({
-    map: spruceTexA,
-    color: '#9bb2c2', // cool winter atmospheric tint over dark pine silhouettes
-    transparent: true,
-    opacity: 0.95,
-    depthWrite: false,
-    fog: true,
-    side: THREE.DoubleSide,
-  });
-  const treeMatB = new THREE.MeshBasicMaterial({
-    map: spruceTexB,
-    color: '#b8c8d8', // slightly mistier far ring
-    transparent: true,
-    opacity: 0.82,
-    depthWrite: false,
-    fog: true,
-    side: THREE.DoubleSide,
-  });
-  const boughMatA = new THREE.MeshBasicMaterial({
-    map: boughTexA,
-    color: '#8ca3b5',
-    transparent: true,
-    opacity: 0.90,
-    depthWrite: false,
-    fog: true,
-    side: THREE.DoubleSide,
-  });
-  const boughMatB = new THREE.MeshBasicMaterial({
-    map: boughTexB,
-    color: '#c9bba8', // subtle warm sunlit mist through upper boughs near sun!
-    transparent: true,
-    opacity: 0.72,
-    depthWrite: false,
-    fog: true,
-    side: THREE.DoubleSide,
-  });
-  disposables.push(treeMatA, treeMatB, boughMatA, boughMatB);
-
-  // Full 360-degree spruce forest ring around clearing (denser behind the bear, leaving
-  // an intentional sun-shaft gap behind-right so the low winter sun glows past the bear's fur!)
-  const ringConfigs = [
-    { count: 16, distMin: 7.5, distMax: 11.5, hMin: 9.5, hMax: 13.5, mat: treeMatA },
-    { count: 22, distMin: 13.0, distMax: 19.5, hMin: 13.0, hMax: 18.5, mat: treeMatB },
-  ];
-
-  for (const cfg of ringConfigs) {
-    for (let i = 0; i < cfg.count; i += 1) {
-      const angle = (i / cfg.count) * Math.PI * 2 + (rng() - 0.5) * 0.24;
-      // Leave a natural sun break around azimuth ~2.45 rad (behind-right of bear)
-      const sunGap = Math.abs(Math.atan2(Math.sin(angle - 2.48), Math.cos(angle - 2.48)));
-      if (sunGap < 0.22 && cfg.distMin < 12) continue;
-
-      const dist = cfg.distMin + rng() * (cfg.distMax - cfg.distMin);
-      const h = cfg.hMin + rng() * (cfg.hMax - cfg.hMin);
-      const w = h * (0.58 + rng() * 0.16);
-      const card = new THREE.Mesh(spruceCardGeo, cfg.mat);
-      card.position.set(Math.sin(angle) * dist, h * 0.44 - 0.5, Math.cos(angle) * dist);
-      card.scale.set(w, h, 1);
-      card.lookAt(0, card.position.y * 0.55, 1.0);
-      envGroup.add(card);
-    }
-  }
-
-  // Overhead out-of-focus dark spruce boughs framing the sky directly behind/above the bear's head!
-  const canopySpecs = [
-    // Upper-left dark spruce frame
-    { pos: [-3.4, 5.2, -2.6], scale: [5.4, 3.6, 1], rotZ: -0.35, mat: boughMatA },
-    { pos: [-4.8, 4.4, -0.8], scale: [5.0, 3.3, 1], rotZ: -0.52, mat: boughMatA },
-    { pos: [-1.8, 6.4, -4.4], scale: [5.8, 3.4, 1], rotZ: -0.18, mat: boughMatA },
-    // Upper-right sunlit spruce edge (slightly thinner so low golden sun bleeds through!)
-    { pos: [3.8, 5.6, -2.4], scale: [4.8, 3.0, 1], rotZ: 0.34, mat: boughMatB },
-    { pos: [4.9, 4.3, -0.4], scale: [4.6, 2.9, 1], rotZ: 0.48, mat: boughMatA },
-    // High behind-bear pine crown edge
-    { pos: [0.4, 7.2, -5.8], scale: [6.4, 3.5, 1], rotZ: 0.08, mat: boughMatB },
-    // Extra framing for three-quarter angle (looking toward -X/-Z)
-    { pos: [-5.4, 4.8, 1.8], scale: [5.2, 3.4, 1], rotZ: -0.25, mat: boughMatA },
-    { pos: [5.4, 4.9, 1.6], scale: [5.0, 3.2, 1], rotZ: 0.28, mat: boughMatA },
-  ];
-  for (const b of canopySpecs) {
-    const mesh = new THREE.Mesh(spruceCardGeo, b.mat);
-    mesh.position.set(b.pos[0], b.pos[1], b.pos[2]);
-    mesh.scale.set(b.scale[0], b.scale[1], 1);
-    mesh.lookAt(0, 0.85, 1.25);
-    mesh.rotateZ(b.rotZ);
-    envGroup.add(mesh);
-  }
-
-  // 4. Bake a real PMREM environment map of the winter sky + spruces + snowfield
-  //    so the bear's cornea & wet nose reflect this exact place!
+  // Bake the snowy clearing into a single cubemap
+  //    for the cornea, whiskers and snow.
   const pmrem = new THREE.PMREMGenerator(renderer);
   pmrem.compileEquirectangularShader();
-  const cubeRT = new THREE.WebGLCubeRenderTarget(128, {
+  const cubeRT = new THREE.WebGLCubeRenderTarget(256, {
     type: THREE.HalfFloatType,
     generateMipmaps: true,
     minFilter: THREE.LinearMipmapLinearFilter,
@@ -561,30 +396,27 @@ export function buildWinterForestEnvironment(scene, renderer, sharedUniforms) {
   cubeCam.update(renderer, scene);
   const envPMREM = pmrem.fromCubemap(cubeRT.texture);
   scene.environment = envPMREM.texture;
-  cubeRT.dispose();
+  disposables.push(cubeRT);
   pmrem.dispose();
   disposables.push(envPMREM);
 
-  // 5. Real falling snow with optical circle-of-confusion depth blur
-  const snowCount = 340;
+  // Falling snow with focus-dependent blur.
+  const snowCount = 1450;
   const snowPos = new Float32Array(snowCount * 3);
   const snowSizes = new Float32Array(snowCount);
   const snowSeeds = new Float32Array(snowCount);
   const snowSpeeds = new Float32Array(snowCount);
   const snowDrift = new Float32Array(snowCount);
-
-  for (let i = 0; i < snowCount; i += 1) {
-    // Concentrate a portion near the bear's head (0.4..2.4 m) and spread rest through canopy
-    const nearLayer = i < 150;
-    const radius = nearLayer ? 0.45 + rng() * 1.9 : 2.0 + rng() * 5.2;
-    const theta = rng() * Math.PI * 2;
-    snowPos[i * 3] = Math.cos(theta) * radius;
-    snowPos[i * 3 + 1] = 0.25 + rng() * (nearLayer ? 2.6 : 5.4);
-    snowPos[i * 3 + 2] = 0.8 + Math.sin(theta) * radius;
-    snowSizes[i] = 0.0028 + rng() * 0.0046;
+  const origin = new Float32Array(snowCount * 3);
+  for (let i = 0; i < snowCount; i++) {
+    const range = i < 48 ? 0.59 : i < 300 ? 2.2 : 6.2;
+    origin[3*i] = (rng() - 0.5) * range * 1.9;
+    origin[3*i+1] = rng() * (range+0.86);
+    origin[3*i+2] = 1.52 - rng()*range;
+    snowSizes[i] = 0.0021 + rng()**2 * 0.0072;
     snowSeeds[i] = rng();
-    snowSpeeds[i] = 0.22 + rng() * 0.34;
-    snowDrift[i] = rng() * Math.PI * 2;
+    snowSpeeds[i] = 0.19 + rng() * 0.34;
+    snowDrift[i] = rng()*Math.PI*2;
   }
 
   const snowGeo = new THREE.BufferGeometry();
@@ -595,8 +427,6 @@ export function buildWinterForestEnvironment(scene, renderer, sharedUniforms) {
   const snowUniforms = {
     uFocusDist: { value: 0.32 },
     uPixelHeight: { value: 1080 },
-    uSunColor: sharedUniforms.uSunColor,
-    uFillColor: sharedUniforms.uFillColor,
   };
   const snowMat = new THREE.ShaderMaterial({
     vertexShader: SNOW_VERTEX,
@@ -615,14 +445,16 @@ export function buildWinterForestEnvironment(scene, renderer, sharedUniforms) {
 
   // 6. Sunlit breath steam plumes curling gently from the bear's twin nostrils
   const steamGeo = new THREE.PlaneGeometry(1, 1);
-  disposables.push(steamGeo);
+  const mist = makeMistTexture();
+  disposables.push(steamGeo, mist);
   const steamPool = [];
-  const STEAM_COUNT = 26;
+  const STEAM_COUNT = 48;
   for (let i = 0; i < STEAM_COUNT; i += 1) {
     const mat = new THREE.ShaderMaterial({
       vertexShader: STEAM_VERTEX,
       fragmentShader: STEAM_FRAGMENT,
       uniforms: {
+        uMist: { value: mist },
         uOpacity: { value: 0 },
         uAge: { value: 0 },
         uSeed: { value: (i * 0.371) % 1 },
@@ -633,7 +465,7 @@ export function buildWinterForestEnvironment(scene, renderer, sharedUniforms) {
       transparent: true,
       depthWrite: false,
       depthTest: true,
-      side: THREE.DoubleSide,
+      side: THREE.FrontSide,
     });
     const mesh = new THREE.Mesh(steamGeo, mat);
     mesh.visible = false;
@@ -675,13 +507,13 @@ export function buildWinterForestEnvironment(scene, renderer, sharedUniforms) {
       if (p.active) continue;
       p.active = true;
       p.age = 0;
-      p.life = 1.25 + steamRand() * 0.50;
-      p.baseScale = (0.048 + steamRand() * 0.028) * (0.88 + 0.25 * intensity);
-      p.peakOpacity = (0.34 + steamRand() * 0.15) * intensity;
+      p.life = 0.75 + steamRand() * 0.29;
+      p.baseScale = (0.072 + steamRand() * 0.022) * (0.88 + 0.25 * intensity);
+      p.peakOpacity = (0.158 + steamRand() * 0.09) * intensity;
       p.rotZ = steamRand() * Math.PI * 2;
       p.rotSpeed = (steamRand() - 0.5) * 0.75;
       p.mesh.position.copy(origin);
-      p.vel.copy(dir).multiplyScalar(0.19 + steamRand() * 0.09);
+      p.vel.copy(dir).multiplyScalar(0.39 + steamRand() * 0.062);
       p.vel.x += (steamRand() - 0.5) * 0.04;
       p.vel.y += (steamRand() - 0.5) * 0.025;
       p.vel.z += (steamRand() - 0.5) * 0.03;
@@ -695,18 +527,14 @@ export function buildWinterForestEnvironment(scene, renderer, sharedUniforms) {
     snowUniforms.uFocusDist.value = focusDist;
     snowUniforms.uPixelHeight.value = pixelHeight;
 
-    // Deterministic gentle snow fall & winter wind swirl
+    // Absolute time makes a reset or a stepped capture deterministic.
     const posAttr = snowGeo.attributes.position;
-    for (let i = 0; i < snowCount; i += 1) {
-      const nearLayer = i < 150;
-      let y = posAttr.getY(i) - snowSpeeds[i] * dt;
-      let x = posAttr.getX(i) + (Math.sin(time * 0.85 + snowDrift[i]) * 0.11 + 0.045) * dt;
-      let z = posAttr.getZ(i) + Math.cos(time * 0.65 + snowDrift[i] * 1.3) * 0.06 * dt;
-      if (y < 0.02) {
-        y = nearLayer ? 2.45 : 5.25;
-        x = ((i * 73.13) % 1 - 0.5) * (nearLayer ? 4.2 : 11.0);
-        z = 0.8 + (((i * 31.7) % 1) - 0.5) * (nearLayer ? 4.0 : 10.5);
-      }
+    for (let i = 0; i < snowCount; i++) {
+      const height = i < 48 ? 1.45 : i < 300 ? 3.06 : 7.06;
+      const fallen = time * snowSpeeds[i] % height;
+      const y = (origin[3*i+1] - fallen + height) % height;
+      const x = origin[3*i] + Math.sin(time * 1.41 + snowDrift[i]) * 0.09 + (height-y)*0.062;
+      const z = origin[3*i+2] + Math.cos(time * 0.86 + snowDrift[i]*1.35)*0.055;
       posAttr.setXYZ(i, x, y, z);
     }
     posAttr.needsUpdate = true;
@@ -724,19 +552,20 @@ export function buildWinterForestEnvironment(scene, renderer, sharedUniforms) {
       const u = p.age / p.life;
       // Air drag + gentle buoyant rise as warm breath cools & drifts sideways in winter breeze
       p.vel.multiplyScalar(Math.exp(-1.55 * dt));
-      p.vel.y += 0.045 * dt;
-      p.vel.x += 0.022 * dt;
+      p.vel.y += 0.12 * dt;
+      p.vel.x += 0.14 * dt;
       p.mesh.position.addScaledVector(p.vel, dt);
 
-      const scale = p.baseScale * (0.38 + Math.pow(u, 0.78) * 2.25);
+      const scale = p.baseScale * (0.125 + Math.pow(u, 0.88) * 2.56);
       p.mesh.scale.setScalar(scale);
       p.mesh.quaternion.copy(camQuat);
       p.rotZ += p.rotSpeed * dt;
       p.mesh.rotateZ(p.rotZ);
 
-      const fadeIn = Math.min(1, u * 5.6);
+      const fadeIn = Math.min(1, u * 11.0);
       const fadeOut = Math.pow(1 - u, 1.65);
       p.mat.uniforms.uOpacity.value = fadeIn * fadeOut * p.peakOpacity;
+      p.mesh.visible = p.mat.uniforms.uOpacity.value > 0.004;
       p.mat.uniforms.uAge.value = p.age;
     }
   }
@@ -752,6 +581,7 @@ export function buildWinterForestEnvironment(scene, renderer, sharedUniforms) {
   return {
     envGroup,
     envTexture: envPMREM.texture,
+    reflection: cubeRT.texture,
     emitNostrilPuff,
     resetSteam,
     update: updateEnvironment,

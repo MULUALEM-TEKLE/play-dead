@@ -165,16 +165,17 @@ function resetPerfStats() {
 }
 
 function recordFrameTiming(dtMs) {
-  if (dtMs <= 0 || dtMs > 500) return;
+  if (dtMs <= 0 || (!bearCloseScene && dtMs > 500)) return;
   perfStats.frameCount += 1;
   perfStats.frameDeltasMs.push(dtMs);
-  if (perfStats.frameDeltasMs.length > 300) {
+  // Hold the entire 8.2 s close-up measurement, including slow frames.
+  if (perfStats.frameDeltasMs.length > (bearCloseScene ? 1500 : 300)) {
     perfStats.frameDeltasMs.shift();
   }
   if (dtMs > perfStats.worstFrameMs) {
     perfStats.worstFrameMs = Math.round(dtMs * 100) / 100;
   }
-  if (perfStats.frameCount % 10 === 0 && perfStats.frameDeltasMs.length > 5) {
+  if (perfStats.frameCount % (bearCloseScene ? 60 : 10) === 0 && perfStats.frameDeltasMs.length > 5) {
     const arr = perfStats.frameDeltasMs;
     const sum = arr.reduce((a, b) => a + b, 0);
     const meanMs = sum / arr.length;
@@ -700,9 +701,9 @@ els.btnMute.addEventListener('click', () => {
 // Keyboard controls (global shortcuts + simulated signal inputs)
 window.addEventListener('keydown', (event) => {
   if (bearCloseScene) {
-    if (event.code === 'Digit1') bearCloseScene.pose({ preset: 'front', clipTime: 0.45, seedSteam: true });
-    else if (event.code === 'Digit2') bearCloseScene.pose({ preset: 'three-quarter', clipTime: 1.05, seedSteam: true });
-    else if (event.code === 'Digit3') bearCloseScene.pose({ preset: 'muzzle-15cm', clipTime: 0.52, seedSteam: true });
+    if (event.code === 'Digit1') bearCloseScene.pose({ preset: 'front', clipTime: 1.13, resetClock: true });
+    else if (event.code === 'Digit2') bearCloseScene.pose({ preset: 'three-quarter', clipTime: 2.72, resetClock: true });
+    else if (event.code === 'Digit3') bearCloseScene.pose({ preset: 'muzzle-15cm', clipTime: 0.48, resetClock: true });
     else if (event.code === 'Digit4') bearCloseScene.pose({ preset: 'clip', resetClock: true });
     else if (event.code === 'KeyF') bearCloseScene.pose({ furEnabled: !bearCloseScene.poseState.furEnabled });
     return;
@@ -881,6 +882,14 @@ window.__bearCloseControl = {
     return {
       frameCount: perfStats.frameCount,
       sampleCount: arr.length,
+      over33ms: arr.filter(ms => ms > 33).length,
+      longestFrames: arr.map((ms, i) => ({ frame: i + 1, ms: Number(ms.toFixed(2)) }))
+        .sort((a, b) => b.ms - a.ms).slice(0, 5),
+      durationMs: Math.round(sum),
+      drawingBuffer: [els.canvas.width, els.canvas.height],
+      windowSize: [window.innerWidth, window.innerHeight],
+      devicePixelRatio: window.devicePixelRatio,
+      visibility: document.visibilityState,
       avgFps: meanMs > 0 ? Math.round((1000 / meanMs) * 10) / 10 : 0,
       meanFrameMs: Math.round(meanMs * 100) / 100,
       p99FrameMs: Math.round(p99 * 100) / 100,
@@ -888,7 +897,6 @@ window.__bearCloseControl = {
     };
   },
   getInfo: () => (bearCloseScene ? bearCloseScene.getDebugInfo() : null),
-  benchmark1080p: (frames = 120) => (bearCloseScene ? bearCloseScene.benchmarkOffscreen1080p(frames) : null),
 };
 
 // Main 60 fps loop

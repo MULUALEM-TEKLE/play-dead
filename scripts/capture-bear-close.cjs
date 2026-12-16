@@ -8,8 +8,10 @@
  *   - Default: runs bare 1920x1080 FPS benchmark with fur on, captures 3 stills
  *     (front, three-quarter, muzzle-15cm) + 8 s stepped clip (head movement,
  *     breath steam; sniffing & blink when supported by the rig) into
- *     `_/shots/<date-time>-bear-close/`.
+ *     `_/shots/<date-time>-bear-close-2/`.
  *   - PLAY_DEAD_STILLS_ONLY=1: fast iteration pass (stills + FPS, skips video).
+ *   - PLAY_DEAD_PREVIEW=1: skip the window timing pass for rapid previews.
+ *   - PLAY_DEAD_PROFILE=1: compare visible frame times with and without fur.
  *   - PLAY_DEAD_FALLBACK_CHECK=1: proves clean startup with the old felt bear
  *     and one-line status message when assets/own/bear.glb is missing.
  */
@@ -60,7 +62,6 @@ module.exports = async function runBearCapture(win, app) {
   const stillsOnly = process.env.PLAY_DEAD_STILLS_ONLY === '1';
 
   const consoleErrors = [];
-  const consoleLogs = [];
   const forbiddenRequests = [];
 
   win.webContents.session.webRequest.onBeforeRequest((details, callback) => {
@@ -75,10 +76,9 @@ module.exports = async function runBearCapture(win, app) {
     callback({});
   });
 
-  win.webContents.on('console-message', (_e, level, message) => {
-    if (level <= 1) consoleLogs.push(message);
-    if (level >= 2) console.error(`[renderer:${level}]`, message);
-    if (level >= 3) consoleErrors.push(message);
+  win.webContents.on('console-message', ({ level, message }) => {
+    if (level === 'warning' || level === 'error') console.error(`[renderer:${level}]`, message);
+    if (level === 'error') consoleErrors.push(message);
   });
 
   await new Promise((resolve) => win.webContents.once('did-finish-load', resolve));
@@ -115,7 +115,7 @@ module.exports = async function runBearCapture(win, app) {
     return;
   }
 
-  // Wait for BearCloseScene to finish loading assets/own/bear.glb & building fur shells
+  // Wait for BearCloseScene to finish loading assets/own/bear.glb & growing fur
   const loadStart = Date.now();
   let loaded = false;
   while (Date.now() - loadStart < 30000) {
@@ -128,7 +128,7 @@ module.exports = async function runBearCapture(win, app) {
     throw new Error(`BearCloseScene failed to load. Debug state: ${JSON.stringify(dbg)}`);
   }
 
-  const outDirName = process.env.PLAY_DEAD_SHOT_DIR || `${formatTimestamp()}-bear-close`;
+  const outDirName = process.env.PLAY_DEAD_SHOT_DIR || `${formatTimestamp()}-bear-close-2`;
   const outDir = path.resolve(__dirname, '..', '_', 'shots', outDirName);
   fs.mkdirSync(outDir, { recursive: true });
 
@@ -137,64 +137,47 @@ module.exports = async function runBearCapture(win, app) {
     window.__bearCloseControl.setSteppedMode(false);
     window.__bearCloseControl.pose({ preset: 'clip', resetClock: true, furEnabled: true });
   `);
-  await sleep(900);
-  await win.webContents.executeJavaScript('window.__bearCloseControl.resetPerf()');
-  await sleep(3200);
-  const rafPerf = await win.webContents.executeJavaScript('window.__bearCloseControl.getPerf()');
-
-  // Measure exact GPU-completed frame times at 1920x1080 on swapchain & offscreen 4x-MSAA
-  const gpuPerf = await win.webContents.executeJavaScript(`
-    (() => {
-      window.__bearCloseControl.setSteppedMode(true);
-      const canvas = document.getElementById('stage-canvas');
-      const gl = canvas.getContext('webgl2') || canvas.getContext('webgl');
-      for (let i = 0; i < 12; i++) {
-        window.__bearCloseControl.stepFixed(1 / 60);
-        gl.finish();
+  let rafPerf = null;
+  if (process.env.PLAY_DEAD_PREVIEW !== '1') {
+    if (!win.isVisible()) throw new Error('Frame timing requires a visible browser window.');
+    if (process.env.PLAY_DEAD_PROFILE === '1') {
+      for (const furEnabled of [false, true]) {
+        await win.webContents.executeJavaScript(
+          `window.__bearCloseControl.pose({ preset:'clip', resetClock:true, furEnabled: ${furEnabled} })`,
+        );
+        await sleep(1200);
+        await win.webContents.executeJavaScript('window.__bearCloseControl.resetPerf()');
+        await sleep(4000);
+        const sample = await win.webContents.executeJavaScript('window.__bearCloseControl.getPerf()');
+        console.log('[bear-profile]', JSON.stringify({ furEnabled, sample }));
       }
-      const times = [];
-      for (let i = 0; i < 120; i++) {
-        const t0 = performance.now();
-        window.__bearCloseControl.stepFixed(1 / 60);
-        gl.finish();
-        times.push(performance.now() - t0);
-      }
-      const sum = times.reduce((a, b) => a + b, 0);
-      const meanMs = sum / times.length;
-      const sorted = [...times].sort((a, b) => a - b);
-      const worstMs = sorted[sorted.length - 1];
-      const p99Ms = sorted[Math.floor(sorted.length * 0.99)];
-      return {
-        frames: times.length,
-        avgFps: Math.round((1000 / meanMs) * 10) / 10,
-        meanFrameMs: Math.round(meanMs * 100) / 100,
-        p99FrameMs: Math.round(p99Ms * 100) / 100,
-        worstFrameMs: Math.round(worstMs * 100) / 100,
-        top5Ms: sorted.slice(-5).map((v) => Math.round(v * 100) / 100),
-        drawingBuffer: { width: canvas.width, height: canvas.height },
-      };
-    })()
-  `);
-  const offscreenGpuPerf = await win.webContents.executeJavaScript(
-    'window.__bearCloseControl.benchmark1080p(150)',
-  );
-  console.log('[bear-capture] rAF perf:', JSON.stringify(rafPerf));
-  console.log('[bear-capture] GPU-finish 1920x1080 (swapchain) perf:', JSON.stringify(gpuPerf));
-  console.log('[bear-capture] GPU-finish 1920x1080 (4x MSAA unblocked) perf:', JSON.stringify(offscreenGpuPerf));
+      app.exit(0);
+      return;
+    }
+    await sleep(1800);
+    await win.webContents.executeJavaScript('window.__bearCloseControl.resetPerf()');
+    await sleep(8200);
+    rafPerf = await win.webContents.executeJavaScript('window.__bearCloseControl.getPerf()');
+    if (rafPerf.visibility !== 'visible' || rafPerf.drawingBuffer.join('x') !== '1920x1080') {
+      throw new Error('Frame timing needs a visible 1920x1080 drawing buffer.');
+    }
+    console.log('[bear-capture] rAF perf:', JSON.stringify(rafPerf));
+  }
+  await win.webContents.executeJavaScript('window.__bearCloseControl.setSteppedMode(true)');
 
   // 2. Capture the 3 required 1920x1080 stills on the stepped clock
   const stillSpecs = [
     {
       file: '01-front.png',
-      pose: { preset: 'front', clipTime: 0.42, blink: 0, furEnabled: true, resetClock: true, seedSteam: true },
+      pose: { preset: 'front', clipTime: 1.13, blink: 0, furEnabled: true, resetClock: true },
     },
     {
       file: '02-three-quarter.png',
-      pose: { preset: 'three-quarter', clipTime: 0.65, blink: 0, furEnabled: true, resetClock: true, seedSteam: true },
+      pose: { preset: 'three-quarter', clipTime: 2.72, blink: 0, furEnabled: true, resetClock: true },
     },
     {
       file: '03-muzzle-15cm.png',
-      pose: { preset: 'muzzle-15cm', clipTime: 0.48, blink: 0, furEnabled: true, resetClock: true, seedSteam: true },
+      pose: { preset: 'muzzle-15cm', clipTime: 0.48, blink: 0, furEnabled: true, resetClock: true },
     },
   ];
 
@@ -215,7 +198,7 @@ module.exports = async function runBearCapture(win, app) {
   // In stills-only mode, also capture a closed-blink verification shot if the rig has real lids
   if (stillsOnly && shotMetrics['01-front.png']?.capabilities?.hasLids) {
     const blinkInfo = await win.webContents.executeJavaScript(
-      `window.__bearCloseControl.pose(${JSON.stringify({ preset: 'front', clipTime: 0.42, blink: 1.0, furEnabled: true, resetClock: true, seedSteam: true })})`,
+      `window.__bearCloseControl.pose(${JSON.stringify({ preset: 'front', clipTime: 0.42, blink: 1.0, furEnabled: true, resetClock: true })})`,
     );
     const blinkPng = await readCanvasPng(win);
     const blinkPath = path.join(outDir, '_debug-blink-closed.png');
@@ -224,6 +207,7 @@ module.exports = async function runBearCapture(win, app) {
   }
 
   let clipOut = null;
+  let clipMetrics = null;
   if (!stillsOnly) {
     const framesDir = path.join(outDir, '_frames-tmp');
     fs.rmSync(framesDir, { recursive: true, force: true });
@@ -244,6 +228,8 @@ module.exports = async function runBearCapture(win, app) {
     `);
 
     let maxBlinkSeen = 0;
+    let blinkCount = 0;
+    let closed = false;
     for (let f = 0; f < TOTAL_FRAMES; f += 1) {
       const info = await win.webContents.executeJavaScript(
         `window.__bearCloseControl.stepFixed(${STEP_DT})`,
@@ -251,7 +237,10 @@ module.exports = async function runBearCapture(win, app) {
       if (info?.metrics?.blinkAmount > maxBlinkSeen) {
         maxBlinkSeen = info.metrics.blinkAmount;
       }
-      const jpg = await readCanvasJpeg(win, 0.94);
+      const isClosed = info?.metrics?.blinkAmount >= 0.95;
+      if (isClosed && !closed) blinkCount++;
+      closed = isClosed;
+      const jpg = await readCanvasJpeg(win, 0.97);
       fs.writeFileSync(path.join(framesDir, `frame-${String(f).padStart(4, '0')}.jpg`), jpg);
     }
 
@@ -264,12 +253,14 @@ module.exports = async function runBearCapture(win, app) {
         String(FPS),
         '-i',
         path.join(framesDir, 'frame-%04d.jpg'),
+        '-vf',
+        'scale=in_range=full:out_range=tv:in_color_matrix=bt601:out_color_matrix=bt709',
         '-c:v',
         'libx264',
         '-preset',
         'medium',
         '-crf',
-        '17',
+        '16',
         '-pix_fmt',
         'yuv420p',
         '-color_primaries',
@@ -285,16 +276,16 @@ module.exports = async function runBearCapture(win, app) {
       { stdio: 'pipe' },
     );
     fs.rmSync(framesDir, { recursive: true, force: true });
+    clipMetrics = { frames: TOTAL_FRAMES, fps: FPS, blinkCount, maxBlinkSeen };
     console.log(`[bear-capture] saved ${clipOut} (${TOTAL_FRAMES} frames @ ${FPS}fps = ${DURATION_SEC}s, maxBlink=${maxBlinkSeen})`);
   }
 
   const summary = {
     outDir,
     rafPerf,
-    gpuPerf,
-    offscreenGpuPerf,
     shotMetrics,
     clipOut,
+    clipMetrics,
     forbiddenRequests,
     consoleErrors,
   };

@@ -28,14 +28,14 @@ export const BEAR_RIG_TABLE = Object.freeze({
     rootOffset: [0.0, 0.0, 0.0],
     // Bones that receive additive `sniff` movement on top of the held end of `lean-in`
     sniffOverlayBones: [
-      'Head', 'Poll', 'Ear_L', 'Ear_R', 'Brow_L', 'Brow_R', 'Eye_L', 'Eye_R', 'Nostril_L', 'Nostril_R',
+      'Head', 'Poll', 'Ear_L', 'Ear_R', 'Brow_L', 'Brow_R', 'Nostril_L', 'Nostril_R',
     ],
     coatStyle: 'brown',
     coatMeshes: Object.freeze([
-      { name: 'HeadCoat', shellCount: 24, zMinFilter: null, maxLengthM: 0.052 },
-      { name: 'BodyCoat', shellCount: 12, zMinFilter: 0.14, maxLengthM: 0.058 },
+      { name: 'HeadCoat', zMinFilter: null, maxLengthM: 0.052 },
+      { name: 'BodyCoat', zMinFilter: 0.14, maxLengthM: 0.058 },
     ]),
-    // Non-coat sub-meshes (never grow shell fur on these)
+    // Non-coat sub-meshes (never grow fur on these)
     eyeMeshNames: ['Eyes'],
     corneaMeshNames: ['Corneas'],
     lidMeshNames: ['Lids'],
@@ -141,7 +141,7 @@ export const BEAR_RIG_TABLE = Object.freeze({
     rootOffset: [-0.26, 0.0, -0.45],
     coatStyle: 'brown',
     coatMeshes: Object.freeze([
-      { name: null, shellCount: 24, zMinFilter: null, maxLengthM: 0.044 },
+      { name: null, zMinFilter: null, maxLengthM: 0.044 },
     ]),
     eyeMeshNames: [],
     corneaMeshNames: [],
