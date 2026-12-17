@@ -1,9 +1,7 @@
 import * as T from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
-import { MeshoptDecoder } from 'three/addons/libs/meshopt_decoder.module.js';
 import { createPlace, DEFAULT_PLACE } from './place.mjs';
-import { VulturePose } from './vulture-pose.mjs';
-import { dressVulture } from './vulture-surface.mjs';
+import { eagleActor } from '../../scripts/eagle/actor.mjs';
 
 const v = (x, y, z) => new T.Vector3(x,y,z);
 const position = bone => bone.getWorldPosition(v());
@@ -11,33 +9,7 @@ const ease = T.MathUtils.smootherstep;
 
 // Pass model bytes from the host. The actor itself never requests a file.
 export async function createVulture(bytes, light) {
-  const gltf = await new GLTFLoader().setMeshoptDecoder(MeshoptDecoder).parseAsync(bytes, '');
-  const mesh = gltf.scene.getObjectByProperty('isSkinnedMesh', true);
-  if (!mesh) throw new Error('Vulture requires a skinned mesh');
-  gltf.scene.updateMatrixWorld(true);
-  const motion = new VulturePose(gltf, mesh);
-  const surface = dressVulture(mesh, motion, light);
-  mesh.frustumCulled = false;
-  mesh.castShadow = mesh.receiveShadow = true;
-  return {
-    root: gltf.scene, mesh, motion, stats: surface.stats,
-    set(t, blinkAt = Infinity, visit) {
-      const state = motion.set(t, blinkAt, visit);
-      surface.set(t, state);
-      gltf.scene.updateMatrixWorld(true);
-      return state;
-    },
-    dispose() {
-      gltf.scene.removeFromParent();
-      gltf.scene.traverse(node => {
-        if (!node.isMesh) return;
-        node.geometry.dispose();
-        node.material.map?.dispose();
-        node.material.dispose();
-      });
-      mesh.skeleton.dispose();
-    },
-  };
+  return eagleActor(await new GLTFLoader().parseAsync(bytes, ''), light);
 }
 
 export async function createVultureScene(canvas, bytes, place = DEFAULT_PLACE) {

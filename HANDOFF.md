@@ -8,11 +8,19 @@ Play Dead: lie still in the snow while a brown bear and then a bald eagle inspec
 
 ## In flight
 
-- None. Sound and polish done on `MULUALEM-TEKLE/pd-game`; films, sync table and report in `_/shots/2026-12-17-1527-sound/` on this Mac.
+- `MULUALEM-TEKLE/pd-game`, worker task_d732c33e2d56: merge pd-eagle 2a8806d, eagle sounds on its clip contacts, eagle GLB in git, soft paw snow, eagle-caught film.
 
 ## Blocked / waiting
 
-- The eagle worker (branch `pd-eagle`) sets `peckTime` in `src/game/vulture-round.mjs` from its 3D dive clip. Until then the crack starts at 0.30 s.
+- The model files remain local under the asset guard. For a playable distribution, include the owned eagle with the owned bear and spruces. Leave the licensed development model out.
+
+## Bald eagle on `MULUALEM-TEKLE/pd-eagle`
+
+The eagle branch includes `pd-game` through `d2dc4ad`. The host now loads `assets/own/eagle.glb` by the fixed id in `scripts/eagle/profile.cjs`. The visit still owns the two stares, blink allowance, text, snow contact and camera. Its crack cue uses `peckTime` from the attack, frame 18 at 60 Hz. The game branch supplies the overlay in `b5dbd41`.
+
+- Install `_/eagle/eagle-runtime.zip` at the game root. It contains the GLB and `assets/own/EAGLE-SOURCES.md`. This is a separate handoff alongside the source branch. A checkout without the GLB ends after the bear.
+- [Build and review instructions](scripts/eagle/README.md) cover the offline Blender pipeline, the editable scene in `_/eagle/editable.zip`, the 16 actions and the muted simulation. [Source record](scripts/eagle/EAGLE-SOURCES.md) lists the two Meshy tasks, 49 credits, and the CC0 motion study. Keep the approved source and reference in `_/eagle/`.
+- Local evidence and measurements are in `_/shots/2026-12-17-1452-eagle/report.md`. The 40,903-triangle export and live visit pass the 10 mm motion test at 48 and 60 Hz. The standalone shadowed actor ran under 3 ms per frame in warmed 1080p batches on this Mac.
 
 ## Decisions (last 2 weeks)
 
@@ -29,7 +37,6 @@ Play Dead: lie still in the snow while a brown bear and then a bald eagle inspec
 
 ## Next
 
-- Merge the eagle worker's clip and set `peckTime`.
 - Owner listens to `_/shots/2026-12-17-1527-sound/01-won-with-sound-720p.mp4` with headphones; tune levels in `CUES`.
 - Bench again with playtest-swarm stopped (it ran during all of r1–r3; r3 attack worst 10.3 ms at load 26).
 - Optional bear clips: a step back and a grumpy turn before the walk-off.
