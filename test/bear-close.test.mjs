@@ -5,7 +5,7 @@ import { buildBearStrands } from '../src/scene/shell-fur.mjs';
 
 // Small synthetic patch with three different joint influences.
 // The art file is neither required nor read by this test.
-function patch(mask) {
+function patch(mask, options = {}) {
   const g = new THREE.BufferGeometry();
   g.setAttribute('position', new THREE.Float32BufferAttribute([
     0, 0, 0.5,  0.01, 0, 0.5,  0, 0.01, 0.5,
@@ -21,20 +21,20 @@ function patch(mask) {
     furCombArr: [0,1,0, 0,1,0, 0,1,0],
     furParamsArr: [mask,0.02,0,0.4, mask,0.02,0,0.4, mask,0.02,0,0.4],
   };
-  return buildBearStrands(source, analysis, {}, { isHeadMesh: true }).geometry;
+  return buildBearStrands(source, analysis, {}, { isHeadMesh: true, ...options });
 }
 
 test('bare skin has no strands, including at zero coverage', () => {
-  const bare = patch(0);
+  const bare = patch(0).geometry;
   assert.equal(bare.instanceCount, 0);
   assert.equal(bare.attributes.skinWeight.itemSize, 4);
 });
 
 test('strand roots are deterministic and follow the skin at their exact attachment point', () => {
-  const coat = patch(1);
+  const coat = patch(1).geometry;
   const { aRoot, aUV, skinWeight, skinIndex } = coat.attributes;
   assert.ok(coat.instanceCount > 10);
-  assert.deepEqual(aRoot.array, patch(1).attributes.aRoot.array);
+  assert.deepEqual(aRoot.array, patch(1).geometry.attributes.aRoot.array);
   for (let i = 0; i < coat.instanceCount; i++) {
     const weight = [0, 0, 0];
     for (let k = 0; k < 4; k++) {
@@ -46,4 +46,19 @@ test('strand roots are deterministic and follow the skin at their exact attachme
     assert.ok(Math.abs(aRoot.getX(i) - 0.01 * weight[1]) < 1e-6);
     assert.ok(Math.abs(aRoot.getY(i) - 0.01 * weight[2]) < 1e-6);
   }
+});
+
+test('light ruff strands puff independently and leave bear defaults intact', () => {
+  const bear = patch(1);
+  const puff = { value:0 };
+  const ruff = patch(1, { rootsPerM2:200000, singleTriangle:true, widthScale:0.5, puff });
+  assert.equal(ruff.stats.strands, 10);
+  assert.equal(ruff.stats.totalTriangles, 10);
+  assert.equal(ruff.geometry.index.count, 3);
+  assert.equal(ruff.geometry.attributes.aStyle.getX(0), bear.geometry.attributes.aStyle.getX(0) / 2);
+  assert.equal(bear.geometry.index.count, 9);
+  assert.equal(bear.stats.totalTriangles, bear.stats.strands * 3);
+  puff.value = 1;
+  assert.equal(ruff.material.uniforms.uPuff.value, 1);
+  assert.equal(bear.material.uniforms.uPuff.value, 0);
 });

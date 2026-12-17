@@ -495,6 +495,7 @@ attribute vec3 aNormal;
 attribute vec3 aFlow;
 attribute vec4 aStyle; // width, loft, shade, guard fraction
 attribute vec2 aUV;
+uniform float uPuff;
 uniform sampler2D uCoat;
 uniform vec3 uSunDir;
 uniform vec3 uSunColor;
@@ -525,7 +526,9 @@ void main() {
   vec3 flow = normalize(mat3(world) * aFlow);
   float wave = sin(dot(aRoot, vec3(34.,20.,30.)) + uTime*2.12);
   vec3 wind = vec3(0.039*wave,-0.19,0.) * smoothstep(0.006,0.034,len);
-  vec3 lift = N * aStyle.y;
+  float puff = uPuff * smoothstep(0.01,0.033,len);
+  len *= 1. + 0.44*puff;
+  vec3 lift = N * (aStyle.y + puff*0.62);
   vec3 curve = flow * 0.27 - lift * 0.44 + wind;
   vec3 tangent = flow * 0.59 + lift;
   vec3 strand = tangent + curve * t;
@@ -574,7 +577,7 @@ void main() {
 
 // Distribute roots by triangle area rather than UV density or vertex count.
 // This also avoids rows of dots where the atlas changes scale at a seam.
-export function buildBearStrands(source, analysis, shared, { isHeadMesh }) {
+export function buildBearStrands(source, analysis, shared, { isHeadMesh, rootsPerM2, singleTriangle = false, widthScale = 1, puff = {value:0} }) {
   const geo = source.geometry;
   const { position, skinIndex, skinWeight, uv } = geo.attributes;
   const { outerSkin, weldedNormals, furCombArr, furParamsArr } = analysis;
@@ -629,7 +632,7 @@ export function buildBearStrands(source, analysis, shared, { isHeadMesh }) {
     const area = tmp.subVectors(b,a).cross(side.subVectors(c,a)).length() * 0.5;
     const z = (a.z + b.z + c.z) / 3;
     const face = THREE.MathUtils.smoothstep(z, 0.36, 0.57);
-    const density = isHeadMesh ? 286000 + 853000 * face : 30000;
+    const density = rootsPerM2 ?? (isHeadMesh ? 286000 + 853000 * face : 30000);
     const roots = Math.floor(area * density + random());
     for (let j = 0; j < roots; j++) {
       const u = Math.sqrt(random());
@@ -658,17 +661,18 @@ export function buildBearStrands(source, analysis, shared, { isHeadMesh }) {
       attr.aRoot.push(x,y,z);
       attr.aNormal.push(normal.x,normal.y,normal.z);
       attr.aFlow.push(flow.x,flow.y,flow.z);
-      attr.aStyle.push(width,loft,shade,guard);
+      attr.aStyle.push(width * widthScale,loft,shade,guard);
       attr.aUV.push(sample(uv.array,2,0),sample(uv.array,2,1));
       attach();
     }
   }
 
   const geometry = new THREE.InstancedBufferGeometry();
-  geometry.setAttribute('position', new THREE.Float32BufferAttribute([
+  const blade = singleTriangle ? [-1,0,0, 1,0,0, 0,1,0] : [
     -1,0,0, 1,0,0, -1,0.57,0, 1,0.57,0, 0,1,0,
-  ], 3));
-  geometry.setIndex([0,1,2, 1,3,2, 2,3,4]);
+  ];
+  geometry.setAttribute('position', new THREE.Float32BufferAttribute(blade, 3));
+  geometry.setIndex(singleTriangle ? [0,1,2] : [0,1,2, 1,3,2, 2,3,4]);
   const strands = attr.aRoot.length / 3;
   const sizes = { aRoot: 3, aNormal: 3, aFlow: 3, aStyle: 4, aUV: 2, skinIndex: 4, skinWeight: 4 };
   for (const [name, values] of Object.entries(attr)) {
@@ -682,6 +686,7 @@ export function buildBearStrands(source, analysis, shared, { isHeadMesh }) {
     fragmentShader: STRAND_FRAGMENT,
     uniforms: {
       uCoat: { value: source.material.map },
+      uPuff: puff,
       uTime: shared.uTime,
       uSunDir: shared.uSunDir,
       uSunColor: shared.uSunColor,
@@ -704,7 +709,7 @@ export function buildBearStrands(source, analysis, shared, { isHeadMesh }) {
       coatName: source.name,
       strands,
       baseTriangles,
-      totalTriangles: strands * 3,
+      totalTriangles: strands * geometry.index.count / 3,
       authoredMask: analysis.hasAuthoredMask,
     },
   };
