@@ -15,6 +15,7 @@ run_blender() {
 run_blender prepare "$source_mesh" "$work"
 "$python" -B "$tools/maps.py" "$work"
 "$python" -B "$tools/coverts.py" "$work"
+"$python" -B "$tools/detail.py" "$work"
 run_blender eagle "$work"
 run_blender verify --wings --save "$work/eagle.glb"
 zip -qj "$work/editable.zip" "$work/eagle.blend"

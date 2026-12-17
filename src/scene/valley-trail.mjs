@@ -64,8 +64,10 @@ export function buildTrail(heightAt) {
     }
     if (bird) {
       press(0,0,0.023,0.028,0,100);
-      for (const angle of [-0.54,0,0.54,3.2]) {
-        press(0.038*Math.sin(angle),0.038*Math.cos(angle),0.009,0.052,angle,104);
+      // From the pad to each hook, with a longer central digit and
+      // a shorter, deep impression where the rear talon takes weight.
+      for (const [angle,length] of [[-.54,.108],[0,.138],[.54,.108],[Math.PI,.099]]) {
+        press(length*.5*Math.sin(angle),length*.5*Math.cos(angle),.013,length*.57,angle,109);
       }
     } else {
       press(0,0,0.083,0.087,0,118);

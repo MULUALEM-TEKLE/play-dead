@@ -4,6 +4,7 @@ import C from './eagle-sound-contacts.json' with { type: 'json' };
 
 const { lerp, smootherstep: ease } = T.MathUtils;
 const UP = new T.Vector3(0,1,0);
+const IDENTITY = new T.Quaternion();
 const TURN = 0.34;
 const perch = new T.Vector3(-0.613,0,-0.175);
 
@@ -34,6 +35,9 @@ export class VisitDirector {
     this.eye = new T.Vector3();
     this.target = new T.Vector3();
     this.foot = new T.Vector3();
+    this.normal = new T.Vector3();
+    this.tilt = new T.Quaternion();
+    this.parentRotation = new T.Quaternion();
     this.down = [false,false];
     this.reset();
   }
@@ -77,32 +81,47 @@ export class VisitDirector {
     const swipe = time-this.forgiven;
     const membrane = isStare(phase)
       ? ease(swipe,0,0.12)-ease(swipe,0.12,0.32) : undefined;
-    const pose = actor.set(clip, failed ? clip-age : Infinity, { clock:time, rest, membrane });
+    // The bow and farewell stretch on the visit clock. Only their
+    // trigger instants follow that clock, never the 320 ms lid sweep.
+    const blinkAge = phase === V.LAND ? t - (t < 8.5 ? 3.57 : 11.12) :
+      phase === V.FLY ? t - 4.60 : Infinity;
+    const pose = actor.set(clip, failed ? clip-age : Infinity, { clock:time, rest, membrane, blinkAge });
     actor.root.visible = true;
     actor.root.position.applyAxisAngle(UP,TURN).add(perch);
     actor.root.rotation.y += TURN;
-    actor.root.position.y += trail.heightHere(actor.root.position.x,actor.root.position.z);
+    const snow = trail.heightHere(actor.root.position.x,actor.root.position.z);
+    actor.root.position.y += snow;
     actor.root.updateMatrixWorld(true);
     const { bones } = actor.motion;
     for (let i=0;i<2;i++) {
       const prefix = i === 0 ? 'Bip01_L_' : 'Bip01_R_';
-      const toe = bones[prefix+'Toe1'];
-      const p = toe.getWorldPosition(this.foot);
-      // The claw bases are 2 cm above a flat floor. Move the entire
-      // foot chain to its own patch of snow, preserving the lift in the hop.
-      const floor = trail.heightHere(p.x,p.z);
-      const offset = (floor-trail.heightHere(actor.root.position.x,actor.root.position.z)) * (1-pose.flight);
       const foot = bones[prefix+'Foot'];
-      foot.getWorldPosition(p);
-      p.y += offset - 0.025*(1-pose.flight); // talons sink about 5 mm into the snow
-      foot.position.copy(foot.parent.worldToLocal(p));
-      toe.getWorldPosition(p);
-      const lift = p.y-floor;
-      trail.paws[i].set(p.x,Math.max(0,lift-0.02),p.z);
-      if (lift > 0.052) this.down[i] = false;
-      if (!this.down[i] && lift < 0.032 && pose.flight < 0.1) {
+      const p = foot.getWorldPosition(this.foot);
+      const floor = trail.heightHere(p.x,p.z);
+      // The lowest scutes sit 2.7 mm above bind zero, the talon tips
+      // at zero and the foot pivot 26 mm up. Fit the support plane across
+      // the toes and hallux. Preserve the animated hop above this plane.
+      const weight = 1-pose.flight;
+      if (weight>0) {
+        const dx = trail.heightHere(p.x+.06,p.z)-trail.heightHere(p.x-.06,p.z);
+        const dz = trail.heightHere(p.x,p.z+.11)-trail.heightHere(p.x,p.z-.11);
+        this.normal.set(-dx/.12,1,-dz/.22).normalize();
+        const inv = foot.parent.getWorldQuaternion(this.parentRotation).invert();
+        this.tilt.setFromUnitVectors(UP,this.normal);
+        this.tilt.premultiply(inv).multiply(inv.invert());
+        this.tilt.slerp(IDENTITY,1-weight);
+        foot.quaternion.premultiply(this.tilt);
+        p.y += (floor-snow-.005)*weight;
+        foot.position.copy(foot.parent.worldToLocal(p));
+        foot.getWorldPosition(p);
+      }
+      const lift = p.y-floor-.021;
+      trail.paws[i].set(p.x,Math.max(0,lift),p.z);
+      if (lift > .03) this.down[i] = false;
+      if (!this.down[i] && lift < .006 && pose.flight < .1 && clip >= C.land) {
         this.down[i] = true;
         trail.stamp(p.x,p.z,TURN,true);
+        p.y = floor;
         env.emitSnowPuff(p,0.7);
         stage._cues.push({type:'step',who:'eagle',dist:1.4,pan:i===0?-0.14:0.14});
       }

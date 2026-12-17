@@ -10,6 +10,7 @@ sys.path.insert(0, str(Path(__file__).parent))
 from anatomy import layout, SIDES, FEET, toe, orbit, frame, plane
 from geometry import Eagle, tube, unit, normal_vectors, Y
 from face import face, gape
+from detail import refine, relief
 from maps import feathers
 from plumes import ruff, wings
 
@@ -22,12 +23,22 @@ def smooth(a, b, t):
 def body(rig):
     raw = np.load(rig.folder / "body.npz")
     p, ids, uv, f = [raw[k] for k in ("p", "ids", "uv", "f")]
+    p, ids, uv, f = refine(p, ids, uv, f)
+    relief(p)
     x, y, z = p.T
     # Shorten the generated quills under the new, freely articulated fan.
     tail = smooth(0.212, 0.52, -z)
     x[:] *= 1 - 0.47 * tail
     y[:] += 0.124 * tail
     z[:] += 0.72 * np.maximum(0, -z - 0.31)
+    # Round the keel down between the thighs, keeping the mantle clear
+    # of the folded wing. Full trousers hide the upper tarsus.
+    breast = smooth(0.15, 0.24, y) * (1 - smooth(0.38, 0.59, y)) * smooth(-0.11, 0.072, z)
+    y[:] -= 0.041 * breast
+    x[:] *= 1 + 0.095 * breast
+    leg = smooth(0.076, 0.139, y) * (1 - smooth(0.19, 0.273, y)) * smooth(-0.16, -0.089, z)
+    x[:] += 0.18 * leg * (x - np.sign(x) * 0.078)
+    z[:] += 0.14 * leg * (z + 0.038)
     # The standing source includes both folded wings. Recess that mass
     # under the articulated plumage, keeping the breast and legs intact.
     for _, s in SIDES:
@@ -43,9 +54,11 @@ def body(rig):
     for side, s in SIDES:
         q = frame(side)
         u, v, w = ((p - orbit(side)) @ q).T
-        radius = np.hypot(u, v * 1.065)
-        mask = (1 - smooth(0.011, 0.019, radius)) * smooth(-0.003, 0.005, w)
+        radius = np.hypot(u, (v - s * u * 0.12) * 1.1)
+        mask = (1 - smooth(0.010, 0.017, radius)) * smooth(-0.003, 0.005, w)
         p[:] -= np.outer(mask * np.maximum(0, w - 0.008), q[:, 2])
+        shelf = np.exp(-((v - 0.012 - s * 0.19 * u) / 0.006) ** 2 - (u / 0.019) ** 4)
+        p[:] += np.outer(shelf * smooth(0.004, 0.013, w), q @ [0, -0.0024, 0.0031])
     weights = np.zeros((len(p), len(rig.names)), "f")
     joints = ["Hips", "Spine1", "Spine2", "Spine3"] + [f"Neck{j+1}" for j in range(6)] + ["Head"]
     h = y + 0.17 * np.minimum(0, z + 0.02)
