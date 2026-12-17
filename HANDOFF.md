@@ -12,13 +12,13 @@ Play Dead: lie still in the snow while a brown bear and then a bald eagle inspec
 
 ## Blocked / waiting
 
-- The model files remain local under the asset guard. For a playable distribution, include the owned eagle with the owned bear and spruces. Leave the licensed development model out.
+- The bear and spruce models remain local under the asset guard. Leave the licensed development bird out of any distribution.
 
-## Bald eagle on `MULUALEM-TEKLE/pd-eagle`
+## Bald eagle (merged from `pd-eagle` 2a8806d)
 
-The eagle branch includes `pd-game` through `d2dc4ad`. The host now loads `assets/own/eagle.glb` by the fixed id in `scripts/eagle/profile.cjs`. The visit still owns the two stares, blink allowance, text, snow contact and camera. Its crack cue uses `peckTime` from the attack, frame 18 at 60 Hz. The game branch supplies the overlay in `b5dbd41`.
+Merged into `pd-game` on 17 Dec. The host now loads `assets/own/eagle.glb` by the fixed id in `scripts/eagle/profile.cjs`. The visit still owns the two stares, blink allowance, text, snow contact and camera. Its crack cue uses `peckTime` from the attack, frame 18 at 60 Hz. The game branch supplies the overlay in `b5dbd41`.
 
-- Install `_/eagle/eagle-runtime.zip` at the game root. It contains the GLB and `assets/own/EAGLE-SOURCES.md`. This is a separate handoff alongside the source branch. A checkout without the GLB ends after the bear.
+- `assets/own/eagle.glb` and `assets/own/EAGLE-SOURCES.md` are in git (our own Meshy model); the guard allows only `assets/own/eagle*.glb`. Eagle sounds use `src/scene/eagle-sound-contacts.json` (`node scripts/eagle/sound-contacts.mjs` after a rebuild).
 - [Build and review instructions](scripts/eagle/README.md) cover the offline Blender pipeline, the editable scene in `_/eagle/editable.zip`, the 16 actions and the muted simulation. [Source record](scripts/eagle/EAGLE-SOURCES.md) lists the two Meshy tasks, 49 credits, and the CC0 motion study. Keep the approved source and reference in `_/eagle/`.
 - Local evidence and measurements are in `_/shots/2026-12-17-1452-eagle/report.md`. The 40,903-triangle export and live visit pass the 10 mm motion test at 48 and 60 Hz. The standalone shadowed actor ran under 3 ms per frame in warmed 1080p batches on this Mac.
 
@@ -44,7 +44,7 @@ The eagle branch includes `pd-game` through `d2dc4ad`. The host now loads `asset
 
 ## Do not touch
 
-- `assets/own/` and `assets/licensed/` stay out of git. Rebuild the bear with `scripts/bear/build.sh <source glb> assets/own` (Blender 5.2). Never use a WildMesh bear.
+- `assets/own/` (except the eagle) and `assets/licensed/` stay out of git. Rebuild the bear with `scripts/bear/build.sh <source glb> assets/own` (Blender 5.2). Never use a WildMesh bear.
 - `_/tune/` logs are the owner's private data: only on this Mac, never in git or commits.
 
 ## Play and checks

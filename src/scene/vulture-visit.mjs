@@ -9,7 +9,7 @@ const perch = new T.Vector3(-0.613,0,-0.175);
 
 // Stretch the quiet periods, not the wingbeats, toe lifts or peck.
 // In particular the first stare ends before the head switches sides.
-function timeAt(phase,t) {
+export function timeAt(phase,t) {
   switch (phase) {
     case V.LAND:
       if (t < 2.2) return t;
