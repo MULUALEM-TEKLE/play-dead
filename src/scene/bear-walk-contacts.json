@@ -1,0 +1,33 @@
+{
+  "clip": "walk",
+  "fps": 30,
+  "frames": 40,
+  "periodSec": 1.333333,
+  "note": "Touchdown and lift-off frames in the looping walk clip (frame 0 = clip time 0). Use touchdown for prints, puffs and step sounds.",
+  "contacts": [
+    {
+      "paw": "ForePaw_L",
+      "touchdownFrame": 24,
+      "touchdownSec": 0.8,
+      "liftoffFrame": 2
+    },
+    {
+      "paw": "ForePaw_R",
+      "touchdownFrame": 4,
+      "touchdownSec": 0.1333,
+      "liftoffFrame": 22
+    },
+    {
+      "paw": "HindPaw_L",
+      "touchdownFrame": 16,
+      "touchdownSec": 0.5333,
+      "liftoffFrame": 34
+    },
+    {
+      "paw": "HindPaw_R",
+      "touchdownFrame": 36,
+      "touchdownSec": 1.2,
+      "liftoffFrame": 14
+    }
+  ]
+}

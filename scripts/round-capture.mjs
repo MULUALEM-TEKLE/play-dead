@@ -95,7 +95,8 @@ export function installRoundCapture({ advance, engine, simSource, stage, startSi
       frame += count;
       await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
       return { frame, done: finished >= 150, phase: engine.phase, metrics: stage.lastMetrics,
-        elapsed:engine.phaseElapsed, outcome:engine.outcome, cause:engine.causeOfLife, holds:engine.holdsSurvived, stares:engine.staresSurvived };
+        elapsed:engine.phaseElapsed, outcome:engine.outcome, cause:engine.causeOfLife, holds:engine.holdsSurvived, stares:engine.staresSurvived,
+        swipeHit:Boolean(stage.attackSwipe?.hit) };
     },
     async finish(exportPcm = true) {
       const audio = await SoundEngine.renderOffline(events, frame / fps);

@@ -55,14 +55,15 @@ function tornStrip(ctx, x0, y0, x1, y1, width, rand) {
   ctx.stroke();
 }
 
-function drawClaws(w, h) {
-  const c = new OffscreenCanvas(w, h);
+// Three claw tears along +x, centred; drawn rotated onto the paw's path.
+function drawClaws(len, s) {
+  const hgt = s * 0.5;
+  const c = new OffscreenCanvas(Math.ceil(len), Math.ceil(hgt));
   const ctx = c.getContext('2d');
   const rand = rng(7);
-  const s = Math.min(w, h);
   for (let i = 0; i < 3; i++) {
     const off = (i - 1) * s * 0.11;
-    tornStrip(ctx, w * 0.78 + off, h * 0.08 + off * 0.3, w * 0.24 + off, h * 0.9 + off * 0.3, s * (0.026 + 0.006 * i), rand);
+    tornStrip(ctx, len * 0.06, hgt / 2 + off * 1.15, len * 0.94, hgt / 2 + off, s * (0.026 + 0.006 * i), rand);
   }
   return c;
 }
@@ -212,7 +213,7 @@ export class AttackOverlay {
     this.h = this.canvas.height = h;
     const s = Math.min(w, h);
     this.hit = [w * 0.5, h * 0.42];
-    this.claws = drawClaws(w, h);
+    this.claws = drawClaws(Math.hypot(w, h), s);
     this.crack = drawCrack(w, h, ...this.hit);
     this.red = drawRed(w, h);
     this.paw = drawPaw(s * 0.9);
@@ -240,58 +241,77 @@ export class AttackOverlay {
     ctx.clearRect(0, 0, w, h);
     this.canvas.style.opacity = onCard ? '0.42' : '1';
 
-    // Lunge toward the lens and a short damped shake from the hit.
-    const hitAt = d.kind === 'bear' ? 0.24 : 0.3;
+    // A drawn lunge unless the bear's own clip lunges; a short damped shake
+    // and tilt from the hit.
+    const real = d.kind === 'bear' && d.swipe;
+    const hitAt = d.hitAt;
     if (!rm) {
-      const zoom = 1 + (d.kind === 'bear' ? 0.32 : 0.22) * smooth(0, hitAt, t) * (1 - 0.6 * smooth(0.5, 1.4, t));
-      const k = Math.max(0, t - hitAt);
-      const amp = t >= hitAt ? s * 0.018 * Math.exp(-k * 9) : 0;
-      const sx = amp * Math.sin(k * 71), sy = amp * Math.cos(k * 53);
+      const zoom = real ? 1 : 1 + (d.kind === 'bear' ? 0.32 : 0.22) * smooth(0, 0.3, t) * (1 - 0.6 * smooth(0.5, 1.4, t));
+      const k = hitAt === null ? 0 : t - hitAt;
+      const amp = hitAt === null ? 0 : Math.exp(-k * 9);
+      const sx = s * 0.018 * amp * Math.sin(k * 71), sy = s * 0.018 * amp * Math.cos(k * 53);
+      const tilt = d.kind === 'bear' && hitAt !== null ? 2.4 * Math.exp(-k * 5) * Math.sin(k * 18 + 0.6) : 0;
+      // Scale up just enough that the tilted, shaken picture still covers the window.
+      const cover = 1 + Math.abs(tilt) * Math.PI / 180 * (w / h + 0.3) + 0.045 * amp;
       this.stage.style.transformOrigin = '50% 42%';
-      this.stage.style.transform = `translate(${sx.toFixed(1)}px, ${sy.toFixed(1)}px) scale(${zoom.toFixed(4)})`;
+      this.stage.style.transform = `translate(${sx.toFixed(1)}px, ${sy.toFixed(1)}px) rotate(${tilt.toFixed(2)}deg) scale(${(zoom * cover).toFixed(4)})`;
     }
 
-    // Red edges bleed in from the sides, then pulse with the heart.
-    const bleed = smooth(hitAt, hitAt + (rm ? 0.8 : 0.4), t);
+    // Red edges bleed in from the sides after the hit, then pulse with the heart.
+    const bleed = hitAt === null ? 0 : smooth(hitAt, hitAt + (rm ? 0.8 : 0.4), t);
     ctx.globalAlpha = bleed * (0.55 + 0.45 * beatPulse(d.beat));
     ctx.drawImage(this.red, 0, 0);
     ctx.globalAlpha = 1;
 
     if (d.kind === 'bear') {
-      // Paw swipe from upper right to lower left; the tear follows it.
-      // Along the claw marks, from (0.9w, -0.1h) to (0.1w, 1.1h), claws leading.
-      const u = smooth(0.26, 0.46, t);
-      const px = w * (0.9 - 0.8 * u), py = h * (-0.1 + 1.2 * u);
-      if (u > 0 && t < 0.62) {
-        const dx = -0.8 * w, dy = 1.2 * h, len = Math.hypot(dx, dy);
-        for (let i = 3; i >= 0; i--) {
-          ctx.save();
-          ctx.globalAlpha = (i ? 0.2 : 0.95) * (1 - smooth(0.46, 0.62, t));
-          ctx.translate(px - dx / len * i * s * 0.07, py - dy / len * i * s * 0.07);
-          ctx.rotate(Math.atan2(dy, dx) + Math.PI / 2);
-          ctx.drawImage(this.paw, -this.paw.width / 2, -this.paw.height / 2);
-          ctx.restore();
+      // Claw marks along the paw's path: the real paw's screen track, or the
+      // drawn paw from upper right to lower left.
+      let from = [w * 0.9, -0.1 * h], at = [w * 0.1, 1.1 * h], centre = [w / 2, h / 2];
+      if (real && d.swipe.from) {
+        from = [d.swipe.from[0] * w, d.swipe.from[1] * h];
+        at = [d.swipe.at[0] * w, d.swipe.at[1] * h];
+        centre = at;
+      }
+      if (!real) {
+        const u = smooth(0.26, 0.46, t);
+        const px = w * (0.9 - 0.8 * u), py = h * (-0.1 + 1.2 * u);
+        if (u > 0 && t < 0.62) {
+          const dx = -0.8 * w, dy = 1.2 * h, len = Math.hypot(dx, dy);
+          for (let i = 3; i >= 0; i--) {
+            ctx.save();
+            ctx.globalAlpha = (i ? 0.2 : 0.95) * (1 - smooth(0.46, 0.62, t));
+            ctx.translate(px - dx / len * i * s * 0.07, py - dy / len * i * s * 0.07);
+            ctx.rotate(Math.atan2(dy, dx) + Math.PI / 2);
+            ctx.drawImage(this.paw, -this.paw.width / 2, -this.paw.height / 2);
+            ctx.restore();
+          }
         }
       }
-      if (u > 0) {
+      if (hitAt !== null) {
+        // Half the tear opens on the hit frame, behind the paw; the rest follows it.
+        const L = this.claws.width, H = this.claws.height;
+        const open = 0.5 + 0.5 * smooth(hitAt, hitAt + 0.08, t);
         ctx.save();
+        ctx.translate(centre[0], centre[1]);
+        ctx.rotate(Math.atan2(at[1] - from[1], at[0] - from[0]));
         ctx.beginPath();
-        ctx.rect(px - s * 0.25, 0, w, py + s * 0.1);
+        ctx.rect(-L / 2, -H / 2, L * open, H);
         ctx.clip();
-        ctx.drawImage(this.claws, 0, 0);
+        ctx.drawImage(this.claws, -L / 2, -H / 2);
         ctx.restore();
       }
     } else {
       // Dive: wings grow toward the lens, then the beak hits the glass.
-      const u = smooth(0, hitAt, t);
-      if (t < hitAt + 0.12) {
+      const dive = 0.3;
+      const u = smooth(0, dive, t);
+      if (t < dive + 0.12) {
         const k = 0.25 + 2.6 * u * u;
-        ctx.globalAlpha = 0.92 * (1 - smooth(hitAt, hitAt + 0.12, t));
+        ctx.globalAlpha = 0.92 * (1 - smooth(dive, dive + 0.12, t));
         const ww = this.wing.width * k, wh = this.wing.height * k;
         ctx.drawImage(this.wing, this.hit[0] - ww / 2, this.hit[1] - wh * 0.6, ww, wh);
         ctx.globalAlpha = 1;
       }
-      const r = smooth(hitAt, hitAt + 0.14, t) * 0.85 + smooth(0.62, 0.74, t) * 0.15;
+      const r = smooth(dive, dive + 0.14, t) * 0.85 + smooth(0.62, 0.74, t) * 0.15;
       if (r > 0) {
         const rr = Math.hypot(w, h) * r;
         ctx.save();

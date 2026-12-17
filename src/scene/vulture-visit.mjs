@@ -89,7 +89,7 @@ export class VisitDirector {
       const offset = (floor-trail.heightHere(actor.root.position.x,actor.root.position.z)) * (1-pose.flight);
       const foot = bones[prefix+'Foot'];
       foot.getWorldPosition(p);
-      p.y += offset - 0.015*(1-pose.flight);
+      p.y += offset - 0.025*(1-pose.flight); // talons sink about 5 mm into the snow
       foot.position.copy(foot.parent.worldToLocal(p));
       toe.getWorldPosition(p);
       const lift = p.y-floor;
@@ -98,6 +98,7 @@ export class VisitDirector {
       if (!this.down[i] && lift < 0.032 && pose.flight < 0.1) {
         this.down[i] = true;
         trail.stamp(p.x,p.z,TURN,true);
+        env.emitSnowPuff(p,0.7);
         stage._cues.push({type:'step',gain:0.23,pan:i===0?-0.14:0.14});
       }
     }

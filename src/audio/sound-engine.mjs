@@ -219,11 +219,14 @@ export class SoundEngine {
       case 'exhale': air(0, 0.64, 0.12, 570, 235, 0.8, 0.52); break;
       case 'heart': this._playHeartbeat(now, gain); break;
       case 'roar':
-        // Caught by the bear: growl into the lens, a thud and the swipe.
+        // Caught by the bear: a growl into the lens. The swipe follows on the hit.
         this._growl(now, 1.05);
         air(0, 0.9, 0.06, 420, 140, 0.7, 0.9);
-        air(0.22, 0.2, 0.01, 160, 60, 0.9, 1.1);
-        air(0.26, 0.24, 0.03, 2600, 700, 1.2, 0.55);
+        break;
+      case 'claw':
+        // The paw crosses the lens: a whoosh with a thud.
+        air(0, 0.2, 0.01, 160, 60, 0.9, 1.1);
+        air(0, 0.24, 0.03, 2600, 700, 1.2, 0.55);
         break;
       case 'peck':
         // Caught by the eagle: wing beat, then two pecks on the glass.

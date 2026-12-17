@@ -18,10 +18,10 @@ run_blender() {
 
 run_blender prepare "$source_glb" "$work"
 "$python" -B "$here/bake.py" "$source_glb" "$work"
-"$python" -B "$here/bear.py" "$work" 8
+"$python" -B "$here/bear.py" "$work" 9
 run_blender verify "$work/bear.glb"
 if [[ -n "$sheets" ]]; then
-    clips=(breathe sniff lean-in ear-to-chest look offended walk leave)
+    clips=(breathe sniff lean-in ear-to-chest look offended walk leave attack)
     run_blender render "$work/bear.glb" "$work/photos" face
     run_blender render "$work/bear.glb" "$work/photos" detail
     run_blender render "$work/bear.glb" "$work/photos" blink

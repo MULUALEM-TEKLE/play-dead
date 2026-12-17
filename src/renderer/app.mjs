@@ -1052,7 +1052,7 @@ function advance(dtSec, draw = true) {
   // The caught attack: once per verdict, cleared by anything that leaves the card.
   const caughtOrCard = [ROUND_PHASES.FAIL_OFFENDED, ROUND_PHASES.FLUSTERED, ROUND_PHASES.RESULT];
   if (attack.active && !caughtOrCard.includes(lastSnapshot.phase)) attack.reset();
-  const attackCues = attack.update(dtSec, lastSnapshot);
+  const attackCues = attack.update(dtSec, lastSnapshot, stage.attackSwipe ?? null);
   sound.play(attackCues);
   if (draw) {
     attackOverlay.draw(attack, lastSnapshot.phase === ROUND_PHASES.RESULT);

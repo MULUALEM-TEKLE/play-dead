@@ -3,7 +3,10 @@
 import { ROUND_PHASES as P } from './bear-round.mjs';
 
 export const ATTACK_SEC = 1.6;
+export const BEAR_ATTACK_SEC = 2.0; // the bear's own attack clip, swipe at about 1 s
 export const CALM_BPM = 64;
+// Hit times when nothing in the scene reports one: the drawn paw and the eagle.
+const DRAWN_HIT = { bear: 0.36, eagle: 0.3 };
 
 export class AttackDirector {
   constructor() { this.reset(); }
@@ -16,11 +19,13 @@ export class AttackDirector {
     this.beat = 0;        // beat phase in [0, 1)
     this.beats = 0;       // whole beats since the hit
     this.plays = 0;
+    this.hitAt = null;    // seconds after the start when the paw or beak hits the lens
     this._armed = true;
   }
 
-  // Returns the cues to play this frame.
-  update(dt, snap) {
+  // Returns the cues to play this frame. `swipe` comes from a scene with the
+  // bear's attack clip: the hit is the frame its paw crosses the lens.
+  update(dt, snap, swipe = null) {
     const caught = snap.phase === P.FAIL_OFFENDED || snap.phase === P.FLUSTERED;
     const cues = [];
     if (caught && this._armed) {
@@ -30,6 +35,8 @@ export class AttackDirector {
       this.beat = 0;
       this.beats = 0;
       this.plays += 1;
+      this.hitAt = null;
+      this.swipe = this.kind === 'bear' ? swipe : null;
       const bpm = snap.displayPulse;
       this.bpm = Number.isFinite(bpm) && bpm > 30 && bpm < 220 ? Math.round(bpm) : null;
       cues.push({ type: this.kind === 'bear' ? 'roar' : 'peck' });
@@ -38,6 +45,15 @@ export class AttackDirector {
     }
     if (!this.kind) return cues;
     this.t += dt;
+    if (this.hitAt === null) {
+      const real = this.kind === 'bear' && swipe;
+      // ponytail: a paw that never crosses the lens still tears at 1.4 s.
+      if (real ? swipe.hit || this.t >= 1.4 : this.t >= DRAWN_HIT[this.kind]) {
+        this.hitAt = this.t;
+        this.swipe = real ? swipe : null;
+        if (this.kind === 'bear') cues.push({ type: 'claw' });
+      }
+    }
     this.beat += dt * (this.bpm ?? CALM_BPM) / 60;
     if (this.beat >= 1) {
       this.beat -= Math.floor(this.beat);

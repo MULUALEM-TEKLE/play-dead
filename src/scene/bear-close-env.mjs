@@ -541,7 +541,31 @@ export function buildColdAir(scene, sharedUniforms, reflection, envGroup = new T
       p.vel.z += (steamRand() - 0.5) * 0.03;
       p.mesh.scale.setScalar(p.baseScale * 0.36);
       p.mesh.visible = true;
+      p.fall = false;
       return;
+    }
+  }
+
+  // Powder kicked up by a landing paw: low, outward, settles back down.
+  function emitSnowPuff(origin, intensity = 1.0) {
+    let n = 3;
+    for (const p of steamPool) {
+      if (p.active) continue;
+      const a = steamRand() * Math.PI * 2;
+      p.active = true;
+      p.fall = true;
+      p.age = 0;
+      p.life = 0.5 + steamRand() * 0.25;
+      p.baseScale = (0.05 + steamRand() * 0.02) * intensity;
+      p.peakOpacity = (0.22 + steamRand() * 0.08) * intensity;
+      p.rotZ = steamRand() * Math.PI * 2;
+      p.rotSpeed = (steamRand() - 0.5) * 0.6;
+      p.mesh.position.copy(origin);
+      p.mesh.position.y += 0.02;
+      p.vel.set(Math.cos(a) * 0.32, 0.22 + steamRand() * 0.1, Math.sin(a) * 0.32);
+      p.mesh.scale.setScalar(p.baseScale * 0.36);
+      p.mesh.visible = true;
+      if (--n === 0) return;
     }
   }
 
@@ -573,8 +597,8 @@ export function buildColdAir(scene, sharedUniforms, reflection, envGroup = new T
       }
       const u = p.age / p.life;
       // Air drag + gentle buoyant rise as warm breath cools & drifts sideways in winter breeze
-      p.vel.multiplyScalar(Math.exp(-1.55 * dt));
-      p.vel.y += 0.12 * dt;
+      p.vel.multiplyScalar(Math.exp((p.fall ? -3.2 : -1.55) * dt));
+      p.vel.y += (p.fall ? -0.9 : 0.12) * dt;
       p.vel.x += 0.14 * dt;
       p.mesh.position.addScaledVector(p.vel, dt);
 
@@ -605,6 +629,7 @@ export function buildColdAir(scene, sharedUniforms, reflection, envGroup = new T
     envTexture: scene.environment,
     reflection,
     emitNostrilPuff,
+    emitSnowPuff,
     pawContacts: prints,
     resetSteam,
     update: updateEnvironment,

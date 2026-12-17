@@ -81,6 +81,7 @@ export const BEAR_RIG_TABLE = Object.freeze({
       offended: ['offended', 'Offended'],
       walk: ['walk', 'Walk'],
       leave: ['leave', 'Leave'],
+      attack: ['attack'],
       idle: ['breathe', 'idle', 'Idle'],
       blink: ['blink', 'Blink'],
       walkSpeedMps: 0.66,
@@ -409,6 +410,7 @@ export function resolveBearRig(gltf) {
     offended: resolveClip(animations, profile, 'offended'),
     walk: resolveClip(animations, profile, 'walk'),
     leave: resolveClip(animations, profile, 'leave'),
+    attack: resolveClip(animations, profile, 'attack'),
     idle: resolveClip(animations, profile, 'idle'),
     blink: resolveClip(animations, profile, 'blink'),
   };

@@ -37,7 +37,7 @@ for obj in list(objects):
         bpy.data.objects.remove(obj, do_unlink=True)
 arm = objects["Bear"]
 assert len(arm.pose.bones) == 44
-expected = ["breathe", "sniff", "lean-in", "ear-to-chest", "look", "offended", "walk", "leave"]
+expected = ["breathe", "sniff", "lean-in", "ear-to-chest", "look", "offended", "walk", "leave", "attack"]
 assert set(bpy.data.actions.keys()) == set(expected)
 depg = bpy.context.evaluated_depsgraph_get()
 
@@ -64,7 +64,12 @@ def check_spikes(name, frames):
     peak = spikes[sample, joint]
     bone = arm.pose.bones[int(joint)].name
     print(name, "peak spike %.3f mm" % (1000 * peak), bone)
-    assert peak < 0.005, (name, bone, sample + 1, peak)
+    if name == "attack":
+        worst = spikes.max(0)
+        for j in np.argsort(-worst)[:5]:
+            print("  %s %.2f mm at sample %d" % (arm.pose.bones[int(j)].name, 1000 * worst[j], spikes[:, j].argmax() + 1))
+    # The caught swipe is fast by design; it still may not jump.
+    assert peak < (0.010 if name == "attack" else 0.005), (name, bone, sample + 1, peak)
 
 
 body, head = objects["BodyCoat"], objects["HeadCoat"]

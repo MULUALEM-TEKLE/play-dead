@@ -497,7 +497,7 @@ attribute vec3 aNormal;
 attribute vec3 aFlow;
 attribute vec4 aStyle; // width, loft, shade, guard fraction
 attribute vec2 aUV;
-uniform float uPuff, uDensity;
+uniform float uPuff, uDensity, uSnowCling;
 uniform sampler2D uCoat;
 uniform vec3 uSunDir;
 uniform vec3 uSunColor;
@@ -547,6 +547,11 @@ void main() {
   #ifdef BROWN_COAT
     pigment = neckCoat(aRoot, pigment);
   #endif
+  // Snow caught in clumps of paw and lower-leg hair, more toward the tips.
+  float clump = fract(sin(dot(aRoot, vec3(127.1, 311.7, 74.7))) * 43758.5);
+  float cling = uSnowCling * (1. - smoothstep(0.02, 0.07 + 0.16 * uSnowCling, aRoot.y))
+    * smoothstep(0.3, 0.8, clump + 0.35 * t);
+  pigment = mix(pigment, vec3(0.86, 0.88, 0.92), cling);
   float sunSide = dot(N, uSunDir);
   float sun = smoothstep(-0.32,0.92,sunSide);
   float fill = smoothstep(-0.9,0.85,dot(N,uFillDir));
@@ -716,6 +721,7 @@ export function buildBearStrands(source, analysis, shared, { isHeadMesh, rootsPe
       uSunColor: shared.uSunColor,
       uFillDir: shared.uFillDir,
       uFillColor: shared.uFillColor,
+      uSnowCling: shared.uSnowCling ?? { value: 0 },
     },
     side: THREE.DoubleSide,
     transparent: true,

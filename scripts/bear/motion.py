@@ -70,6 +70,8 @@ class Pose:
         self.sit = 0
         self.step_weight = 0
         self.feet = [(self.B[k].copy(), I) for _, _, k, _ in legs]
+        # Optional elbow direction per leg in character space, with a blend weight.
+        self.poles = {}
 
     def trunk(self, shift, rot=I, pivot=(0, 0.68, -0.78)):
         self.p[1:] = (self.B[1:] - pivot) @ rot.T + pivot + shift
@@ -122,6 +124,10 @@ class Pose:
                 bend = self.r[a] @ (
                     pole + (-1 if front else 1) * Z * max(0, radius - length(pole)) * 2
                 )
+            if index in self.poles:
+                # A raised paw: point the elbow out and down, never along the limb.
+                pole_dir, weight = self.poles[index]
+                bend = (1 - weight) * unit(bend) + weight * pole_dir
             elbow = start + direction * along + unit(bend - direction * (bend @ direction)) * radius
             self.p[a], self.p[b], self.p[k] = start, elbow, target
             self.p[toe] = target + foot_r @ (self.B[toe] - self.B[k])
@@ -330,6 +336,109 @@ def offended(p, t):
     )
 
 
+# The right forepaw's swipe in character space, in two strokes. Lift and
+# cock beside the head (stops there), then swipe across the player's eye
+# about 30 cm from the lens and follow through low to the bear's left.
+# Each stroke is one curve with one speed profile, so no joint accelerates
+# hard enough to jump (second difference under 10 mm at 48 Hz).
+COCK = np.array([[-0.155, 0.068, 0.011], [-0.43, 0.16, 0.36], [-0.42, 0.58, 0.76]])
+SWIPE = np.array([[-0.42, 0.58, 0.76], [-0.10, 0.48, 0.96], [0.14, 0.32, 0.95], [0.27, 0.23, 0.92]])
+COCK_TIME, SWIPE_TIME = (0.0, 0.5), (0.5, 1.06)
+
+
+def curve(points, samples=400):
+    # Three points: one quadratic arc through the middle point (even bend).
+    # More: uniform Catmull-Rom through them. Resample by arc length.
+    pts = np.vstack([2 * points[0] - points[1], points, 2 * points[-1] - points[-2]])
+    out = []
+    if len(points) == 3:
+        q = 2 * points[1] - (points[0] + points[2]) / 2
+        for u in np.linspace(0, 1, 180, endpoint=False):
+            out.append((1 - u) ** 2 * points[0] + 2 * u * (1 - u) * q + u * u * points[2])
+        pts = pts[:3]
+    for i in range(1, len(pts) - 2):
+        p0, p1, p2, p3 = pts[i - 1 : i + 3]
+        for u in np.linspace(0, 1, 60, endpoint=False):
+            out.append(
+                0.5
+                * (
+                    2 * p1
+                    + (p2 - p0) * u
+                    + (2 * p0 - 5 * p1 + 4 * p2 - p3) * u * u
+                    + (3 * p1 - p0 - 3 * p2 + p3) * u**3
+                )
+            )
+    out.append(points[-1])
+    out = np.array(out)
+    arc = np.r_[0, np.cumsum(length(np.diff(out, axis=0), axis=1))]
+    s = np.linspace(0, arc[-1], samples)
+    return np.column_stack([np.interp(s, arc, out[:, k]) for k in range(3)])
+
+
+_COCK, _SWIPE = curve(COCK), curve(SWIPE)
+
+
+def stroke_at(path, span, t):
+    a = min(1, max(0, (t - span[0]) / (span[1] - span[0])))
+    u = (1 - cos(pi * a)) / 2
+    x = u * (len(path) - 1)
+    i = min(int(x), len(path) - 2)
+    return path[i] + (x - i) * (path[i + 1] - path[i]), u
+
+
+def swipe_at(t):
+    if t < SWIPE_TIME[0]:
+        point, u = stroke_at(_COCK, COCK_TIME, t)
+        return point, u, 0
+    point, u = stroke_at(_SWIPE, SWIPE_TIME, t)
+    return point, 1, u
+
+
+ATTACK_SLOW = 1.3  # authored on a faster clock; slowed to keep every joint under the jump limit
+
+
+def attack(p, t):
+    # Caught: rear up and roar, swipe across the lens, then stay close
+    # and breathe hard. Starts from the end of the reach; hind paws stay planted.
+    t /= ATTACK_SLOW
+    # Soft reach cap: the girdle slides smoothly when the swipe needs more arm.
+    p.step_weight = 1
+    rear = ease(t, 0.0, 0.52) * (1 - 0.4 * ease(t, 0.8, 1.55))
+    lunge = ease(t, 0.28, 0.72) * (1 - 0.5 * ease(t, 0.85, 1.55))
+    twist = ease(t, 0.3, 0.74) - 0.7 * ease(t, 0.8, 1.55)
+    roar = pulse(t, 0.02, 0.38, 0.95)
+    pant = ease(t, 0.75, 1.05) * sin(2 * pi * 2.2 * (t - 0.75))
+    p.trunk(
+        Z * (0.37112 - 0.05 * rear + 0.12 * lunge)
+        - Y * (0.11725 - 0.03 * rear - 0.005 * pant)
+        + X * 0.03 * twist,
+        rotation(6 - 22 * rear, 12 * twist, -4 * twist),
+        [0, 0.45, -0.8],
+    )
+    p.p[3] += Y * 0.012 * pant
+    p.child(17, rotation(4 - 4 * roar))
+    p.child(27, rotation(14 - 18 * roar + 4 * lunge, 6 * twist, -5 * twist), Z * 0.035)
+    p.child(26, rotation(3 - 14 * roar + 5 * lunge))
+    p.child(25, rotation(4 - 12 * roar + 6 * lunge))
+    p.face(
+        jaw=1.4 + 22 * roar + 5 * lunge * (1 - roar) + 2 * max(0, pant),
+        down=8 - 7 * roar,
+        focus=10,
+        brows=(-5 * (roar + lunge), -5 * (roar + lunge)),
+        ears=(-20 * (roar + 0.5 * lunge), -20 * (roar + 0.5 * lunge)),
+        fold=10 * roar,
+        flare=0.31 + 0.7 * roar + 0.3 * max(0, pant),
+    )
+    # The left forepaw leaves the snow as the bear rears and braces in the air.
+    p.feet[0] = (p.B[29] + Y * 0.12 * rear + Z * 0.14 * rear, rotation(18 * rear))
+    p.poles[1] = (unit(np.array([-0.6, -0.3, -0.3])), 1)
+    target, cocked, across = swipe_at(t)
+    # The paw first lifts clear, so the sole never slides through the snow.
+    target = target + Y * 0.032 * sin(pi * min(1, t / 0.5)) ** 2
+    # The palm turns to the lens while cocking; the claws lead across it.
+    p.feet[1] = (target, rotation(-50 * cocked + 20 * across, 20 * cocked - 30 * across, -25 * cocked))
+
+
 stride = 0.88
 period = 40 / 30
 swing = 22 / 40
@@ -438,6 +547,7 @@ library = [
     ("offended", 132, offended),
     ("walk", 40, walk),
     ("leave", 156, leave),
+    ("attack", 60, attack),
 ]
 
 

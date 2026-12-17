@@ -16,6 +16,8 @@
 import * as THREE from 'three';
 import { BearCloseScene } from './bear-close-scene.mjs';
 import { ROUND_PHASES as P, isPulseReadingValid } from '../game/bear-round.mjs';
+import { BEAR_ATTACK_SEC } from '../game/attack.mjs';
+import WALK_CONTACTS from './bear-walk-contacts.json' with { type: 'json' };
 
 import { buildCoat } from './winter-coat.mjs';
 import { riverPlace } from './river-place.mjs';
@@ -25,12 +27,14 @@ import { VisitDirector } from './vulture-visit.mjs';
 const WALK_START_SEC = 2.6;
 const EYE = new THREE.Vector3(-0.135, 0.223, 1.206);
 const IDLE_GAZE = new THREE.Vector3(1.7, 2.9, -2.35);
+const PAW_SINK = 0.018; // a planted paw sinks this far into the snow
+const TRAIL_HALF_WIDTH = 1.3; // keep the walk-off on the printable strip
 
 export const REAL_BEAR_TIMING = Object.freeze({
   valleySec: 9,
   approachSec: 23,
   victoryDepartSec: 6.3,
-  failOffendedSec: 1.6, // = ATTACK_SEC: the attack plays, then the card.
+  failOffendedSec: BEAR_ATTACK_SEC, // the attack clip plays, then the card.
 });
 
 const PLAYER_LIDS_VERTEX = /* glsl */ `
@@ -128,6 +132,7 @@ export class BearRoundScene extends BearCloseScene {
         swing: hind ? [-1.01, -0.56] : [-0.77, -0.3],
       };
     });
+    this._contacts = rig.profile.paws.map(name => WALK_CONTACTS.contacts.find(c => c.paw === name));
     this._plantTurn = new THREE.Quaternion();
     this._plantParent = new THREE.Quaternion();
     this._plantPaw = new THREE.Quaternion();
@@ -234,6 +239,10 @@ export class BearRoundScene extends BearCloseScene {
     this.camera.updateProjectionMatrix();
     this.bearRigRoot.visible = visible;
     this.bearRigRoot.position.set(0, 0, -this.walkDistance);
+    this.bearRigRoot.rotation.y = 0;
+    this._off = null;
+    this._walkPrevT = null;
+    this._walked = 0;
     this._setCoatDensity(this.walkDistance);
     this.poseSampler.play('walk', 0);
     this.poseSampler.sample(0);
@@ -263,6 +272,7 @@ export class BearRoundScene extends BearCloseScene {
       this._resetBearFar(phase === P.APPROACH);
       return;
     }
+    if (phase === 'rest') return; // the bear walks off while the view lifts
     if (this._snap.visiting) {
       this.bearRigRoot.visible = false;
       for (const p of this.env.pawContacts) p.y = 5;
@@ -270,8 +280,8 @@ export class BearRoundScene extends BearCloseScene {
       return;
     }
     this.bearRigRoot.visible = true;
-    this.bearRigRoot.position.z = 0;
-    s.gazeW = phase === P.RESULT && this.baseKey === 'leave' ? 0 : 1;
+    if (!this._off) this.bearRigRoot.position.z = 0;
+    s.gazeW = phase === P.RESULT && (this.baseKey === 'leave' || this._off) ? 0 : 1;
     if (phase === P.SNIFF_1 || phase === P.SNIFF_2) {
       s.sniffTime = 0;
       s.sniffWasOpen = false;
@@ -288,6 +298,8 @@ export class BearRoundScene extends BearCloseScene {
       this.camera.fov = 58;
       this.camera.updateProjectionMatrix();
       this.env.resetSteam();
+      this.bearRigRoot.rotation.y = 0;
+      this._off = null;
       this.poseSampler.play('leanIn', 0);
       this.poseSampler.sample(0);
       s.gaze.set(0, 0.66, 0.5);
@@ -377,7 +389,18 @@ export class BearRoundScene extends BearCloseScene {
       case P.FAIL_OFFENDED: {
         // Stand up before the authored steps begin. Leave bakes its own travel.
         const failed = phase === P.FAIL_OFFENDED;
-        if (!failed) s.gazeW = 1 - THREE.MathUtils.smootherstep(t,4.4,6.1);
+        const leaveEnd = 0.9 + clips.leave.duration;
+        if (!failed && t >= leaveEnd) {
+          this._walkOff(t - leaveEnd);
+          break;
+        }
+        if (failed && this.poseSampler.clips.attack) {
+          // Caught: rear, roar and swipe the right forepaw across the lens.
+          this._sample('attack', t, t, 0.25);
+          s.aimTarget = 0.75;
+          s.stareTarget = 1;
+          break;
+        }
         const ct = Math.max(0, t - 0.9);
         this._sample(failed ? 'offended' : 'leave', ct, t, 0.9);
         if (failed) {
@@ -391,9 +414,19 @@ export class BearRoundScene extends BearCloseScene {
         }
         break;
       }
+      case 'rest':
+        // Follow the bear toward the trees, then lift the view to the sky.
+        this._walkOff(this._departWalk() + t);
+        s.gazeW = 1 - THREE.MathUtils.smootherstep(t, 2.4, 5.2);
+        this._once('eagle-wing', t >= 4.3, () => this._cues.push({ type: 'wing', pan: -0.5, gain: 0.5 }));
+        break;
       case P.RESULT:
+        if (this._off) {
+          this._walkOff(this._departWalk() + t);
+          break;
+        }
         this._sample(this.baseKey, clips[this.baseKey].duration);
-        if (this.baseKey === 'offended') { s.aimTarget = 0.75; s.stareTarget = 1; }
+        if (this.baseKey === 'offended' || this.baseKey === 'attack') { s.aimTarget = 0.75; s.stareTarget = 1; }
         break;
       default:
         this._sample('walk', 0);
@@ -401,6 +434,73 @@ export class BearRoundScene extends BearCloseScene {
   }
 
   get baseKey() { return this.poseSampler.key; }
+
+  _departWalk() {
+    return REAL_BEAR_TIMING.victoryDepartSec - 0.9 - this.poseSampler.clips.leave.duration;
+  }
+
+  // After leave: the walk loop carries the bear away along its own heading.
+  // The first frame lines the walk up under the leave pose and re-expresses
+  // the fade's start pose in the new root, so nothing pops.
+  _walkOff(w) {
+    const root = this.bearRigRoot;
+    if (!this._off) {
+      root.updateMatrixWorld(true);
+      const pelvis = this.rig.bones.pelvis.getWorldPosition(new THREE.Vector3());
+      const head = this.rig.bones.head.getWorldPosition(new THREE.Vector3());
+      let yaw = Math.atan2(head.x - pelvis.x, head.z - pelvis.z);
+      // Bend the heading toward the trees (-z) so ~6 m of walk stays on the strip.
+      const room = (TRAIL_HALF_WIDTH - Math.abs(pelvis.x)) / 6;
+      const side = Math.sin(yaw);
+      if (Math.abs(side) > Math.max(0, room)) yaw = Math.atan2(Math.sign(side) * Math.max(0, room), -1);
+      const tops = this.poseSampler.joints.filter(j => !j.bone.parent?.isBone);
+      const before = tops.map(j => j.bone.parent.matrixWorld.clone());
+      const fade = 0.6;
+      this.poseSampler.play('walk', fade);
+      this.poseSampler.sample(0, fade, true);
+      this.poseSampler.fade = fade;
+      root.position.set(0, root.position.y, 0);
+      root.rotation.y = yaw;
+      root.updateMatrixWorld(true);
+      const walkPelvis = this.rig.bones.pelvis.getWorldPosition(new THREE.Vector3());
+      root.position.x = pelvis.x - walkPelvis.x;
+      root.position.z = pelvis.z - walkPelvis.z;
+      root.updateMatrixWorld(true);
+      const m = new THREE.Matrix4();
+      tops.forEach((j, i) => {
+        m.compose(j.fromPos, j.fromRot, j.bone.scale)
+          .premultiply(before[i]).premultiply(j.bone.parent.matrixWorld.clone().invert());
+        m.decompose(j.fromPos, j.fromRot, new THREE.Vector3());
+      });
+      this._off = { start: root.position.clone(), dir: new THREE.Vector3(Math.sin(yaw), 0, Math.cos(yaw)) };
+    }
+    root.position.x = this._off.start.x + this._off.dir.x * w * this.walkSpeed;
+    root.position.z = this._off.start.z + this._off.dir.z * w * this.walkSpeed;
+    this._sample('walk', w, w, 0.6, true);
+  }
+
+  // The swiping paw in screen units (0..1, y down). The hit is the frame the
+  // paw crosses the middle of the lens; the overlay tears the claw marks there.
+  _trackSwipe() {
+    if (this.baseKey !== 'attack' || this._phase !== P.FAIL_OFFENDED) {
+      this._swipe = null;
+      return;
+    }
+    const sw = this._swipe ??= { path: [], hit: false, paw: null };
+    const v = this.rig.boneMap.get('ForeToe_R').getWorldPosition(this._tmpK).project(this.camera);
+    const on = Math.abs(v.x) < 1 && Math.abs(v.y) < 1 && v.z < 1;
+    sw.paw = on ? [(v.x + 1) / 2, (1 - v.y) / 2] : null;
+    if (!on || sw.hit) return;
+    sw.path.push(sw.paw);
+    if (sw.path.length > 1 && Math.sign(sw.paw[0] - 0.5) !== Math.sign(sw.path[0][0] - 0.5)) sw.hit = true;
+  }
+
+  // Null without the attack clip (the overlay then draws its own paw).
+  get attackSwipe() {
+    if (!this.poseSampler?.clips.attack) return null;
+    const sw = this._swipe;
+    return sw?.hit ? { hit: true, from: sw.path[0], at: sw.path.at(-1), paw: sw.paw } : { hit: false };
+  }
 
   // At frame 31.5 the two right paws are airborne. Shorten the last left
   // strides while each paw is in the air, then pin them at their standing
@@ -478,7 +578,7 @@ export class BearRoundScene extends BearCloseScene {
       this.lastMetrics = { phase, progress };
       return;
     }
-    if (snap.visiting) {
+    if (snap.visiting && phase !== 'rest') {
       this._updatePlayer(dt,t,snap.signal,false);
       const visit = this.visit.step(dt,snap);
       this.env.update(dt,t,this.camera,this.poseState.focusDist,this.canvas.height);
@@ -489,6 +589,12 @@ export class BearRoundScene extends BearCloseScene {
     this.bearRigRoot.position.y = 0;
     this._runPhase(phase, snap?.phaseElapsed ?? 0);
     this._groundPose();
+    // Snow builds up on the paws with every metre walked.
+    const r = this.bearRigRoot.position;
+    const step = Math.hypot(r.x - (this._lastX ?? r.x), r.z - (this._lastZ ?? r.z));
+    if (step < 0.2) this._walked = (this._walked ?? 0) + step;
+    this._lastX = r.x; this._lastZ = r.z;
+    this.sharedUniforms.uSnowCling.value = Math.min(1, 0.3 + 0.07 * (this._walked ?? 0));
 
     const sig = snap?.signal;
     const playerExhaling = this.bearRigRoot.visible && Boolean(sig?.breathJudgingReady && sig?.breath?.exhaling);
@@ -516,6 +622,7 @@ export class BearRoundScene extends BearCloseScene {
     if (this.rig.bones.head) this.sharedUniforms.uSkull.value.setFromMatrix4(this.rig.bones.head.matrixWorld);
     this._updateHeadBasis();
     this._setCoatDensity(this._noseTip.distanceTo(EYE));
+    this._trackSwipe();
 
     // 3. Footsteps from the paws.
     this._detectSteps();
@@ -745,7 +852,9 @@ export class BearRoundScene extends BearCloseScene {
       p.liftNow = lift;
       const floor = heightHere(at.x,at.z);
       const parent = upper.parent.getWorldQuaternion(this._plantParent).invert();
-      const shift = this._tmpA.set(0, floor-y-0.005, 0).applyQuaternion(parent);
+      // A planted paw sinks into the snow; a lifted one clears it.
+      const sink = PAW_SINK * (1 - THREE.MathUtils.smoothstep(lift, 0.004, 0.035));
+      const shift = this._tmpA.set(0, floor-y-0.005-sink, 0).applyQuaternion(parent);
       upper.position.addScaledVector(shift, p.hind ? 1 : 1-sit);
     }
   }
@@ -757,12 +866,22 @@ export class BearRoundScene extends BearCloseScene {
     const centre = this.rig.bones.pelvis.getWorldPosition(v);
     this.sunLight.target.position.set(centre.x, 0.4, centre.z + 0.18);
     this.sunLight.position.copy(this.sunLight.target.position).add(this.sunOffset);
+    // In the walk, prints, puffs and steps land on the clip's exact contact
+    // frames (bear-walk-contacts.json); other clips use the paw height.
+    const walkT = this.baseKey === 'walk' ? this.poseSampler.time : null;
+    const prevT = this._walkPrevT;
+    this._walkPrevT = walkT;
+    const crossed = at => walkT !== null && prevT != null && walkT !== prevT &&
+      (prevT < walkT ? prevT < at && at <= walkT : at > prevT || at <= walkT);
     for (const [index, p] of this._paws.entries()) {
       const y = p.liftNow;
       p.bone.getWorldPosition(v);
       this.env.pawContacts[index].set(v.x,y,v.z);
-      if (p.down && y > 0.035) p.down = false;
-      else if (!p.down && y < 0.012) {
+      const c = this._contacts[index];
+      const lifts = walkT !== null ? crossed(c.liftoffFrame / 30) : p.down && y > 0.035;
+      const lands = walkT !== null ? crossed(c.touchdownFrame / 30) : !p.down && y < 0.012;
+      if (lifts) p.down = false;
+      else if (lands) {
         p.down = true;
         const toe = p.bone.children[0]?.getWorldPosition(this._tmpJ);
         const yaw = toe ? Math.atan2(toe.x-v.x, toe.z-v.z) : 0;
@@ -771,6 +890,7 @@ export class BearRoundScene extends BearCloseScene {
         const right = this._tmpJ.set(1, 0, 0).applyQuaternion(this.camera.quaternion);
         const pan = THREE.MathUtils.clamp(v.sub(this.camera.position).normalize().dot(right), -1, 1);
         const hind = p.hind;
+        this.env.emitSnowPuff(p.bone.getWorldPosition(this._tmpJ), hind ? 0.8 : 1);
         this._cues.push({ type: 'step', dist, pan, gain: hind ? 0.8 : 1 });
         if (this.rand() < 0.5) this._cues.push({ type: 'fur', dist, pan, gain: 0.35, len: 0.35 });
       }

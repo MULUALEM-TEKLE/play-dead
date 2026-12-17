@@ -71,13 +71,19 @@ module.exports = async function capture(win, app) {
     ['won','valley',1.25,'01-valley'],
     ['won','approach',9,'02-bear-far'],
     ['won','sniff_1',1.3,'03-bear-close'],
-    ['bear','fail_offended',4.8,'04-bear-sitting'],
+    ['bear','result',0.5,'04-bear-caught'],
     ['won','land',5.7,'05-vulture-standing'],
     ['won','stare_1',1.1,'06-vulture-eye'],
-    ['bear','fail_offended',0.36,'att-1-bear-swipe'],
-    ['bear','fail_offended',1.1,'att-2-claw-marks'],
+    ['won','approach',21,'walk-1-paws-in-snow'],
+    ['won','victory_depart',6.25,'walk-2-walk-off-starts'],
+    ['won','rest',2.0,'walk-3-follow-the-bear'],
+    ['won','rest',5.0,'walk-4-view-lifts'],
+    ['won','land',1.2,'walk-5-eagle-lands'],
+    ['bear','hit',0,'att-0-bear-hit-frame'],
+    ['bear','fail_offended',0.8,'att-1-bear-swipe'],
+    ['bear','fail_offended',1.5,'att-2-claw-marks'],
     ['bird','flustered',0.8,'att-3-eagle-crack'],
-    ['bear','fail_offended',0.86,'att-4-red-pulse-peak'],
+    ['bear','fail_offended',1.8,'att-4-red-pulse-peak'],
   ];
   const clipsOnly = process.env.PLAY_DEAD_CLIPS_ONLY === '1';
   for (const route of routes) {
@@ -114,7 +120,8 @@ module.exports = async function capture(win, app) {
       fs.writeFileSync(path.join(temp,String(frame).padStart(4,'0')+'.jpg'),jpg);
       if (frame%600===0) console.log(route,frame,phase);
       for (const [run,key,at,name] of stills) {
-        if (route===run && phase===key && elapsed>=at && !fs.existsSync(file(name+'.png'))) {
+        const now = key==='hit' ? state.swipeHit : phase===key && elapsed>=at;
+        if (route===run && now && !fs.existsSync(file(name+'.png'))) {
           fs.writeFileSync(file(name+'.png'),image.toPNG());
         }
       }
