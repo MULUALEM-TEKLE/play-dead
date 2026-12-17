@@ -1,6 +1,6 @@
 # Handoff
 
-Updated: 17 Dec 2026 16:30, after the eagle merge, worker task_d732c33e2d56 (done).
+Updated: 17 Dec 2026 17:05, after the eagle r2 merge (7765ada), worker task_00180a25e34e.
 
 ## Goal
 
@@ -8,13 +8,13 @@ Play Dead: lie still in the snow while a brown bear and then a bald eagle inspec
 
 ## In flight
 
-- None. Eagle merge round done; evidence in `_/shots/2026-12-17-1614-eagle-merge/`.
+- None. Eagle r2 (layered wing feathers) merged; evidence in `_/shots/2026-12-17-1654-eagle-r2-merge/`.
 
 ## Blocked / waiting
 
 - The bear and spruce models remain local under the asset guard. Leave the licensed development bird out of any distribution.
 
-## Bald eagle (merged from `pd-eagle` 2a8806d)
+## Bald eagle (merged from `pd-eagle` 2a8806d, r2 7765ada)
 
 Merged into `pd-game` on 17 Dec. The host now loads `assets/own/eagle.glb` by the fixed id in `scripts/eagle/profile.cjs`. The visit still owns the two stares, blink allowance, text, snow contact and camera. Its crack cue uses `peckTime` from the attack, frame 18 at 60 Hz. The game branch supplies the overlay in `b5dbd41`.
 
