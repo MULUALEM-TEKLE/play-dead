@@ -1,6 +1,6 @@
 # Handoff
 
-Updated: 17 Dec 2026 17:05, after the eagle r2 merge (7765ada), worker task_00180a25e34e.
+Updated: 17 Dec 2026 22:45, after the eagle r2 checks, worker task_fd1478eacc3b (done).
 
 ## Goal
 
@@ -8,7 +8,7 @@ Play Dead: lie still in the snow while a brown bear and then a bald eagle inspec
 
 ## In flight
 
-- None. Eagle r2 (layered wing feathers) merged; evidence in `_/shots/2026-12-17-1654-eagle-r2-merge/`.
+- None. Eagle r2 merged and checked; report in `_/shots/2026-12-17-1654-eagle-r2-merge/report.md`.
 
 ## Blocked / waiting
 
