@@ -138,7 +138,7 @@ def mouth(rig, ring, smooth):
     # Walk around the actual split in the source mesh and pull two sets
     # of lips inwards. Seal the soft palate to a shared point in the throat.
     center = [0.014, 0.675, 0.529]
-    pieces = []
+    pieces, throat, throat_weights = [], [], []
     for lower in (False, True):
         s = -1 if lower else 1
         t = np.array([0, 0.025, 0.068, 0.145, 0.29, 0.54, 0.8, 1])[:, None, None]
@@ -158,6 +158,11 @@ def mouth(rig, ring, smooth):
             [0.015, 0.002, 0.003],
             [0.006, 0.001, 0.001],
         ]
+        # A shared back wall seals the two arches, including the cheeks
+        # seen obliquely just as the jaw drops.
+        # Return down the two open side seams all the way to the corners.
+        throat.append(np.vstack([rows[:5, 0], rows[5], rows[4::-1, -1]]))
+        throat_weights.append(np.r_[jaw_mix[:5, 0], jaw_mix[5], jaw_mix[4::-1, -1]])
         count = rows.shape[1]
         apex = (len(rows) - 1) * count
         faces = grid(rows, lower)
@@ -175,53 +180,58 @@ def mouth(rig, ring, smooth):
                 blend=jaw_mix.ravel()[: apex + 1],
             )
         )
+    wall = np.array(throat)
+    pieces.append(piece(rig, lining, wall, grid(wall), 25,
+                        np.full_like(wall, [0.011, 0.001, 0.002]),
+                        blend=np.ravel(throat_weights)))
     # A low gum ridge follows each arcade, dipping around each incisor.
     # The gum moves with the bone that carries the teeth.
     for lower in (True, False):
         s = 1 if lower else -1
-        x, a = np.meshgrid(np.linspace(-0.025, 0.025, 37), np.linspace(0, np.pi, 6))
-        scallop = 0.00043 * np.cos(2 * np.pi * x / 0.0063)
-        rise = (0.0025 + scallop + 0.00045 * np.sin(x * 190)) * smooth(0.0255, 0.019, abs(x))
+        x, a = np.meshgrid(np.linspace(-0.032, 0.032, 43), np.linspace(0, np.pi, 6))
+        scallop = -0.00072 * np.cos(2 * np.pi * x / 0.0063)
+        rise = (0.0042 + scallop + 0.00038 * np.sin(x * 190)) * smooth(0.032, 0.027, abs(x))
         z = (
             (0.613 if lower else 0.620)
             - 0.011 * (x / 0.025) ** 2
-            + 0.0037 * np.cos(a) * smooth(0.0255, 0.020, abs(x))
+            + (0.0049 + 0.0028 * smooth(0.016, 0.025, abs(x))) * np.cos(a) * smooth(0.032, 0.028, abs(x))
         )
         y = (0.6709 if lower else 0.6762) + s * (
-            rise * np.sin(a) - 0.004 * smooth(0.018, 0.025, abs(x))
+            rise * np.sin(a) - 0.0018 * smooth(0.018, 0.028, abs(x))
         )
         p = np.stack([0.014 + x, y, z], axis=2)
-        shade = 0.61 + 0.36 * np.sin(a) + 0.05 * np.cos(380 * x)
-        rgb = np.array([0.175, 0.044, 0.037]) * shade[:, :, None]
+        shade = (0.27 + 0.57 * np.sin(a) + 0.08 * np.cos(380 * x)) * smooth(0.033,0.022,abs(x))
+        rgb = np.array([0.152, 0.038, 0.033]) * shade[:, :, None]
         pieces.append(piece(rig, lining, p, grid(p, not lower), 32 if lower else 25, rgb))
     rig.mesh("Lips", [merge(pieces)])
     # Tongue has a centre groove and a dark root. Flatten and curl the tip.
     a, t = np.meshgrid(np.linspace(-1, 1, 19), np.linspace(0, 1, 17))
-    width = 0.024 * np.sqrt(1 - t**6)
+    width = 0.024 * (1 - 0.27 * t**6)
     x = 0.014 + width * a
-    y = 0.67 + 0.0085 * (1 - a * a) - 0.002 * np.exp(-a * a * 24) + 0.003 * t**4
-    z = 0.538 + 0.067 * t - 0.005 * a * a
+    y = 0.67 + 0.011 * (1 - a * a) - 0.0027 * np.exp(-a * a * 24) + 0.005 * t**4
+    z = 0.538 + 0.072 * t - 0.009 * a * a
     top = np.stack([x, y, z], 2)
     bottom = top.copy()
     bottom[:, :, 1] -= 0.008 * (1 - a * a) * (1 - t**6)
     surface = np.concatenate([top, bottom[::-1]])
     color = (0.49 + 0.50 * t - 0.1 * np.exp(-a * a * 35))[:, :, None] * np.array(
-        [0.49, 0.103, 0.097]
+        [0.265, 0.048, 0.045]
     )
     color = np.concatenate([color, color[::-1] * 0.5])
     rig.mesh("Tongue", [piece(rig, tongue, surface, grid(surface, True), 32, color)])
     teeth = []
     for lower in (False, True):
-        # Keep the original canines. Vary the height, rake, spacing and
-        # enamel tint of the three incisors on each side of the midline.
+        # Vary the height, rake, spacing and tint on each side of the midline.
         for s in (-1, 1):
             rng = np.random.default_rng(735 + 10 * lower + s)
             for k in range(4):
                 fang = k == 3
-                dx = 0.026 if fang else (0.0031, 0.0093, 0.0162)[k] + rng.uniform(-0.00045, 0.00045)
+                dx = (0.0215 if lower else 0.0265) if fang else (
+                    (0.0031, 0.0093, 0.0162)[k] + rng.uniform(-0.00045, 0.00045)
+                )
                 cx = 0.014 + s * dx
                 cz = (
-                    (0.594 if lower else 0.603)
+                    (0.601 if lower else 0.6065)
                     if fang
                     else (
                         (0.613 if lower else 0.620)
@@ -231,28 +241,24 @@ def mouth(rig, ring, smooth):
                 )
                 base_y = (0.664 if lower else 0.683) if fang else (0.667 if lower else 0.68)
                 length = (
-                    (0.022 if lower else 0.024)
+                    (0.018 if lower else 0.023)
                     if fang
-                    else ((0.0087, 0.0085, 0.0095)[k] + rng.uniform(-0.00065, 0.00065))
+                    else ((0.0113, 0.0115, 0.0123)[k] + rng.uniform(-0.00065, 0.00065))
                 )
-                width = 0.0057 if fang else (0.00266, 0.00279, 0.003)[k] * rng.uniform(0.94, 1.05)
+                width = (0.0046 if lower else 0.00535) if fang else (0.00266, 0.00279, 0.003)[k] * rng.uniform(0.94, 1.05)
                 a, t = np.meshgrid(np.arange(8) * tau / 8, [0, 0.27, 0.56, 0.81, 0.95, 1])
-                radius = width * (1 - t ** (1.4 if fang else 4)) ** 0.57
-                rake = -s * 0.0019 if fang else rng.uniform(-0.00066, 0.00066)
+                radius = width * (1 - t ** (1.46 if fang else 6)) ** (0.74 if fang else 0.42)
+                rake = -s * (0.00055 if lower else 0.0024) if fang else rng.uniform(-0.00066, 0.00066)
                 p = np.stack(
                     [
-                        cx + radius * np.cos(a) + rake * t,
+                        cx + radius * np.cos(a) + rake * t**1.5,
                         base_y + length * t * (1 if lower else -1),
-                        cz + radius * np.sin(a) - (0.003 if fang else 0.00065) * t * t,
+                        cz + radius * np.sin(a) - (0.0045 if fang else 0.00065) * t * t,
                     ],
                     axis=2,
                 )
-                tint = np.ones_like(p)
-                if not fang:
-                    tint = (
-                        np.array([0.98, 0.95, 0.87])
-                        * (0.88 + 0.12 * t[:, :, None])
-                        * rng.uniform(0.88, 1.0)
-                    )
+                root = smooth(0.35, 0.96, t)[:, :, None]
+                tint = (np.array([0.107, 0.043, 0.024]) + root * [0.72, 0.75, 0.8])
+                tint *= rng.uniform(0.86, 1.0) * (0.92 + 0.08 * np.cos(2 * a[:, :, None]))
                 teeth.append(piece(rig, tooth, p, grid(p, lower, True), 32 if lower else 25, tint))
     rig.mesh("Teeth", [merge(teeth)])

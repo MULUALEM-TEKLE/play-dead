@@ -6,6 +6,8 @@ import numpy as np
 
 from glb import Rig
 from lids import sockets
+from muzzle import rhinarium
+from paws import forepaws
 from face import face_parts, mouth, eyes
 
 BONES = """Root Rump Pelvis SpineFront SpineMid SpineRear TailBase
@@ -118,11 +120,28 @@ def dress(data):
     # The face must move as one skull to keep new parts seated. Retain
     # the source neck blend, limb and trunk weights away from attachments.
     below, ring = cut_mouth(data)
+    rhinarium(data)
     p, w = data["p"], data["weights"]
+    below = np.pad(below, (0, len(p) - len(below)))
+    # Carry the philtrum into the doubled seam and its mouth lining.
+    for surface in (p, ring):
+        u, v, depth = surface.T
+        cleft = np.exp(-((u - 0.0145) / 0.006) ** 2) * smooth(0.612, 0.635, depth)
+        cleft *= smooth(0.653, 0.673, v) * smooth(0.7, 0.676, v)
+        v += 0.0028 * cleft
+        depth -= 0.0023 * cleft
     x, y, z = p.T
     # Correct a 0.5 mm change at the rump from edge collapse.
     z[:] += (np.ptp(z) - 1.75) * smooth(-0.99, -1.07, z)
     lateral = abs(x - 0.014)
+    # The shoulder mantle climbs from the back, breaking higher over the
+    # scapulae and falling more steeply into the nape. Leave the skull alone.
+    shoulder = np.exp(-((z + 0.062) / np.where(z < -0.062, 0.24, 0.17)) ** 2)
+    shoulder *= smooth(0.325, 0.204, z)
+    x += x * 0.083 * shoulder * smooth(0.35, 0.63, y)
+    y += 0.083 * shoulder * smooth(0.64, 0.994, y)
+    # Flatten the bridge over the wings, keeping the point of reach fixed.
+    y -= 0.0056 * smooth(0.741, 0.757, y) * smooth(0.792, 0.762, y) * smooth(0.62, 0.655, z) * smooth(0.045, 0.006, lateral)
     side = x > 0.014
 
     def transfer(j, amount):
@@ -142,11 +161,11 @@ def dress(data):
             )
         )
         transfer(37 + i, brow * 0.96)
-        nostril = smooth(0.006, 0.024, lateral) * smooth(0.053, 0.029, lateral)
+        nostril = smooth(0.006, 0.027, lateral) * smooth(0.050, 0.035, lateral)
         transfer(
             39 + i,
             nostril
-            * smooth(0.64, 0.659, z)
+            * smooth(0.629, 0.65, z)
             * smooth(0.756, 0.731, y)
             * smooth(0.692, 0.711, y)
             * (side == (sign == 1)),
@@ -161,23 +180,32 @@ def dress(data):
         paw = (s * x > 0) & ((z > -0.4) == front)
         y[paw] -= y[paw].min() * smooth(0.10, 0.008, y[paw])
         toe_mix = smooth(data["bones"][toe, 2] - 0.035, data["bones"][toe, 2] + 0.036, z)
-        a = smooth(0.165, 0.07, y) * paw
+        a = smooth(0.195 if front else 0.165, 0.059 if front else 0.07, y) * paw
         w *= 1 - a[:, None]
         w[:, ankle] += a * (1 - toe_mix)
         w[:, toe] += a * toe_mix
     # A continuous fur mask across the atlas boundary. The alpha channel
     # does not modulate albedo in the glTF OPAQUE mode.
     fur = 0.66 + 0.34 * np.exp(-(((z - 0.085) / 0.32) ** 2))
+    mantle = smooth(0.34, 0.68, y) * smooth(0.37, 0.14, z)
+    locks = np.sin(83*z - 38*y + 1.9*np.sin(32*x + 24*y)) * np.cos(41*z + 17*y)
+    fur = np.minimum(1, fur + mantle * (0.065 + 0.15 * locks))
     fur *= 0.62 + 0.38 * smooth(0.12, 0.6, y)
-    fur *= smooth(0.033, 0.118, y)
+    cuff = 0.008 * np.sin(96 * x + 57 * z) + 0.005 * np.sin(170 * z)
+    fur *= smooth(0.008, 0.103, y + cuff)
+    # Short bristles in the webbing. The pad and claw meshes stay bare.
+    fur += 0.058 * smooth(0.11, 0.042, y) * smooth(-0.15, -0.04, z)
     fur *= 1 - 0.85 * smooth(0.255, 0.55, z)
     fur *= 1 - smooth(0.619, 0.636, z) * smooth(0.060, 0.045, lateral) * smooth(0.784, 0.765, y)
     fur *= 1 - smooth(0.515, 0.537, z) * smooth(0.021, 0.009, abs(y - lip(z)))
-    fur *= 1 - smooth(0.48, 0.502, z) * smooth(0.033, 0.019, np.hypot(lateral - 0.063, y - 0.818))
+    orbit = np.hypot(lateral - 0.063, (y - 0.818) * 1.23)
+    arc = 0.003 * np.sin(x * 390 + 122 * y) + 0.002 * np.cos(309 * y)
+    fur *= 1 - smooth(0.48, 0.502, z) * smooth(0.032, 0.015, orbit + arc)
     fur *= 1 - smooth(0.49, 0.536, z) * smooth(0.89, 0.848, y) * 0.48
     fur *= 1 - smooth(0.36, 0.4, z) * smooth(0.89, 0.958, y) * 0.4
-    fur[(y < 0.06) & ((z > 0.105) | ((z < -0.4) & (z > -0.715)))] = 0
+    fur[(y < 0.06) & (z < -0.4) & (z > -0.715)] = 0
     data["fur"] = fur
+    forepaws(data)
     return ring
 
 
@@ -193,6 +221,7 @@ def coat(rig, data, head):
     )
     ix = ids[first]
     colors = np.ones((len(ix), 4))
+    colors[:, :3] = data["paint"][ix]
     colors[:, 3] = data["fur"][ix]
     rig.mesh(
         name + "Coat",

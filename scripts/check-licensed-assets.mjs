@@ -4,8 +4,8 @@
  *
  * Refuses:
  *   - .glb, .fbx, .blend (anywhere in working tree, index, or commits), except
- *     our own eagle, assets/own/eagle*.glb (Meshy model we own, see
- *     assets/own/EAGLE-SOURCES.md)
+ *     assets/own/bear.glb and assets/own/eagle*.glb (our own models, see
+ *     ASSETS.md and assets/own/EAGLE-SOURCES.md)
  *   - a1.bin, index.bin (tracked, staged, or in commits)
  *   - *.key (tracked, staged, or in commits)
  *   - anything under assets/licensed/ (tracked, staged, or in commits)
@@ -23,14 +23,14 @@ const RAW_MODEL_EXT_RE = /\.(glb|fbx|blend)$/i;
 const KEY_EXT_RE = /\.key$/i;
 const PACKED_FILE_RE = /(?:^|\/)(?:a\d+\.bin|index\.bin)$/i;
 const LICENSED_DIR_RE = /(?:^|\/)assets\/licensed(?:\/|$)/i;
-// Our own bald eagle may be committed. Only this exact folder and name.
-const OWNED_EAGLE_RE = /^assets\/own\/eagle[\w-]*\.glb$/;
+// Allow the finished bear only. Source rigs and other models remain private.
+const OWNED_MODEL_RE = /^assets\/own\/(?:bear|eagle[\w-]*)\.glb$/;
 
 export function classifyForbiddenPath(relPath) {
   const normalized = String(relPath).replace(/\\/g, '/').replace(/^\.\//, '');
   if (!normalized) return null;
   if (normalized.startsWith('_/')) return 'private captures and diagnostics';
-  if (OWNED_EAGLE_RE.test(normalized)) return null;
+  if (OWNED_MODEL_RE.test(normalized)) return null;
   if (RAW_MODEL_EXT_RE.test(normalized)) return 'raw 3D model (.glb/.fbx/.blend)';
   if (KEY_EXT_RE.test(normalized)) return 'key file (*.key)';
   if (PACKED_FILE_RE.test(normalized)) return 'packed animal file (a*.bin/index.bin)';
@@ -102,11 +102,11 @@ export function checkLicensedAssets({ cwd = process.cwd(), prePushStdin = '' } =
   }
 
   // 3. Raw model extensions (.glb, .fbx, .blend) anywhere in working tree,
-  //    except ignored local tree/bear models and the private preview bird (still refused
+  //    except ignored local tree models and the private preview bird (still refused
   //    if tracked, staged, unignored, committed, or pushed).
   for (const p of walkForRawModels(cwd)) {
     const norm = p.replace(/\\/g, '/');
-    if (OWNED_EAGLE_RE.test(norm)) continue;
+    if (OWNED_MODEL_RE.test(norm)) continue;
     if (/^assets\/own\/[^/]+\.glb$/i.test(norm) || norm === 'assets/licensed/buzzard-stylized.glb') {
       // Only permit locally on disk when gitignore actually ignores it.
       let ignored = false;

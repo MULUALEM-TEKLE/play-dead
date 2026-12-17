@@ -4,7 +4,7 @@ dist/
 .env*
 .DS_Store
 
-# Own local bear model (kept out of git for now)
+# Local builds and source rigs stay private. Only the finished owned models ship.
 assets/own/*
 # Our own bald eagle (Meshy model we own) is committed; see EAGLE-SOURCES.md.
 !assets/own/eagle*.glb
@@ -18,4 +18,5 @@ index.bin
 *.glb
 *.fbx
 *.blend
+!assets/own/bear.glb
 !assets/own/eagle*.glb

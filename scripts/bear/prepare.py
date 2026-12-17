@@ -118,7 +118,8 @@ for i in range(11):
     if ids:
         protect.add(ids, i / 10, "REPLACE")
 mod = bear.modifiers.new("Keep muzzle and eyes", "DECIMATE")
-mod.ratio = 0.242
+# Reserve the close-up triangle budget for the nose, pads and horn.
+mod.ratio = 0.219
 mod.vertex_group = protect.name
 mod.vertex_group_factor = 1
 mod.use_collapse_triangulate = True

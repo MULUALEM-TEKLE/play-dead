@@ -73,19 +73,20 @@ def socket_map(data, center, side, atlas):
     y, x = np.indices((SIZE, SIZE), dtype=float)
     x = ((x + 0.5) / SIZE - 0.5) * SPAN * 1000 * side - 3
     y = (0.5 - (y + 0.5) / SIZE) * SPAN * 1000
-    radius = np.hypot(x / 24, y / 18)
+    radius = np.hypot(x / 24, (y - 0.1*x) / 17)
     line = -2.2 + 0.115 * x + 0.011 * x * x
     v = y - line
     coarse = noise(x / 5, y / 4)
     u = x + 0.26 * noise(x / 2, y / 3)
-    curl = y - 0.13 * x - 0.009 * x * x + 0.24 * noise(x / 3, y / 4)
+    curl = y - 0.13 * x - 0.009 * x * x + 0.35 * noise(x / 3, y / 4)
+    curl += smooth(3, 16, y) * (0.48 * x + 0.56 * coarse)
     fibers = noise(u / 1.9, curl / 0.23) + 0.58 * noise(u / 0.84, curl / 0.18)
     grain = noise(x / 0.35, y / 0.32) * 0.72 + noise(x / 0.18, y / 0.16) * 0.46
-    grow = smooth(1.7, 8.4, abs(v) + coarse * 0.85)
+    grow = smooth(1.0, 7.0, abs(v) + coarse * 1.2)
     pigment = coarse * 0.075 + fibers * (0.028 + 0.15 * grow) + 0.087 * grain
     skin = (1 + pigment[..., None]) * np.array([52, 32, 24])
     skin += (grow * (11 + np.maximum(0, fibers - 1.2) * 14) + coarse * 1.1)[..., None]
-    fade = smooth(0.55, 1.0, radius + 0.04 * coarse)[..., None]
+    fade = smooth(0.45, 1.0, radius + 0.09 * coarse + 0.048 * fibers)[..., None]
     rgb = (1 - fade) * skin + fade * coat
     # Height gradients in the UV frame, including the skin grain.
     dy, dx = np.gradient(
@@ -138,7 +139,9 @@ def lid(center, sign, upper, index, surface, bone_count):
     z = crest + (edge - crest) * smooth(0.18, 1, t) + v * (fold - 0.6 * np.exp(-((t / 0.023) ** 2)))
     closed = np.stack([x, y, z], axis=2) / 1000
     theta = np.radians(31 if upper else -17)
-    weight = (0.84 if upper else 0.96) * v**1.26 * (1 - t) ** 1.18
+    # Invert the same closed seam with a heavier upper overhang. The
+    # lower rim thins out before the corners and meets the tear duct.
+    weight = (0.705 if upper else 0.84) * v**(1.48 if upper else 1.91) * (1 - t) ** 1.18
     a, b = 1 - weight * (1 - np.cos(theta)), weight * np.sin(theta)
     denom = a * a + b * b
     py, pz = (a * y + b * z) / denom, (a * z - b * y) / denom
@@ -160,7 +163,9 @@ def lid(center, sign, upper, index, surface, bone_count):
         [0, 0.022, 0.056, 0.092, 0.15, 0.225, 0.30, 0.38, 0.47, 0.57, 0.69, 0.82, 1],
         [0.015, 0.043, 0.093, 0.71, 0.41, 1, 0.83, 0.48, 0.94, 1, 1, 1, 1],
     )
-    value = 1 + (value - 1) * smooth(0, 0.33, v)
+    value = 1 + (value - 1) * smooth(0, 0.46 if upper else 0.88, v)
+    if not upper:
+        value += (1 - value) * 0.31 * smooth(0.02, 0.16, t)
     colors = np.stack([value, value, value, np.zeros_like(t)], axis=2)
     # Continue the wet inner edge back into the globe. This seals the
     # corners in profile where the globe is narrower than the aperture.

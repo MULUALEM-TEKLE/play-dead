@@ -25,7 +25,8 @@ print("GLB", len(raw), "bytes", triangles, "triangles")
 for clip in doc["animations"]:
     for sampler in clip["samplers"]:
         times = doc["accessors"][sampler["input"]]
-        assert times["min"] == [0] and abs(times["max"][0] * 30 + 1 - times["count"]) < 0.001
+        fps = 120 if clip["name"] == "walk" else 30
+        assert times["min"] == [0] and abs(times["max"][0] * fps + 1 - times["count"]) < 0.001
 
 bpy.ops.wm.read_factory_settings(use_empty=True)
 scene = bpy.context.scene
@@ -49,10 +50,10 @@ def coordinates(obj):
     return points.reshape(-1, 3)[:, [0, 2, 1]] * [1, 1, -1]
 
 
-def check_spikes(name, frames):
-    # Sample the reimported animation at half a 24 fps frame, as in jerk.py.
+def check_spikes(name, frames, hz):
+    # Sample the reimported animation at both review and gameplay rates.
     # Include the second difference across a loop's repeated endpoint.
-    count = round(frames * 48 / scene.render.fps)
+    count = round(frames * hz / scene.render.fps)
     points = []
     for t in np.linspace(0, frames, count + 1):
         scene.frame_set(int(t), subframe=t % 1)
@@ -63,7 +64,7 @@ def check_spikes(name, frames):
     sample, joint = np.unravel_index(spikes.argmax(), spikes.shape)
     peak = spikes[sample, joint]
     bone = arm.pose.bones[int(joint)].name
-    print(name, "peak spike %.3f mm" % (1000 * peak), bone)
+    print(name, hz, "Hz peak spike %.3f mm" % (1000 * peak), bone)
     if name == "attack":
         worst = spikes.max(0)
         for j in np.argsort(-worst)[:5]:
@@ -100,7 +101,8 @@ for name in expected:
     arm.animation_data.action = action
     arm.animation_data.action_slot = action.slots[0]
     frames = round(action.frame_range[1])
-    check_spikes(name, frames)
+    check_spikes(name, frames, 48)
+    check_spikes(name, frames, 60)
     floor, drift = 1, 0
     prev = [None] * 4
     for frame in range(frames + 1):

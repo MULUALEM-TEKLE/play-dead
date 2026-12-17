@@ -48,7 +48,7 @@ test('gitignore covers assets/licensed/, *.key, and packed animal files in every
     'index.bin',
     'public/animals/a1.bin',
     'deep/sub/folder/index.bin',
-    'assets/own/bear.glb',
+    'assets/own/bear-source.glb',
     'assets/own/bear.md',
   ];
   for (const rel of samples) {
@@ -76,7 +76,7 @@ test('classifyForbiddenPath catches every banned extension, packed file, key, an
     '.animal.key',
     'assets/licensed/readme.txt',
     'assets/licensed/sub/data.json',
-    'assets/own/bear.glb',
+    'assets/own/bear-source.glb',
   ];
   for (const p of bad) {
     assert.ok(classifyForbiddenPath(p), `expected ${p} to be forbidden`);
@@ -100,17 +100,17 @@ test('asset guard refuses fake forbidden files in the working tree and staged in
     assert.ok(res.violations.some((v) => v.path === 'fake-bear.glb'));
     fs.rmSync(fakeGlb);
 
-    // Untracked gitignored local assets/own/bear.glb is allowed on disk...
+    // Untracked gitignored local assets/own/bear-source.glb is allowed on disk...
     fs.mkdirSync(path.join(dir, 'assets', 'own'), { recursive: true });
-    fs.writeFileSync(path.join(dir, 'assets', 'own', 'bear.glb'), 'own local bear');
+    fs.writeFileSync(path.join(dir, 'assets', 'own', 'bear-source.glb'), 'own local bear');
     assert.equal(checkLicensedAssets({ cwd: dir }).ok, true);
 
-    // ...but force-staging assets/own/bear.glb is immediately refused!
-    git(dir, ['add', '-f', 'assets/own/bear.glb']);
+    // ...but force-staging assets/own/bear-source.glb is immediately refused!
+    git(dir, ['add', '-f', 'assets/own/bear-source.glb']);
     res = checkLicensedAssets({ cwd: dir });
     assert.equal(res.ok, false);
-    assert.ok(res.violations.some((v) => v.path === 'assets/own/bear.glb'));
-    git(dir, ['rm', '--cached', 'assets/own/bear.glb']);
+    assert.ok(res.violations.some((v) => v.path === 'assets/own/bear-source.glb'));
+    git(dir, ['rm', '--cached', 'assets/own/bear-source.glb']);
     assert.equal(checkLicensedAssets({ cwd: dir }).ok, true);
 
     // Ignored local packed file in assets/licensed/ is allowed while untracked...
@@ -169,7 +169,7 @@ test('git pre-push hook refuses pushing a commit with a fake forbidden file (eve
   }
 });
 
-test('our own eagle GLB may be committed and pushed; WildMesh and other models stay refused', () => {
+test('our own bear and eagle GLBs may be committed and pushed; WildMesh and other models stay refused', () => {
   const remoteDir = fs.mkdtempSync(path.join(os.tmpdir(), 'play-dead-remote-'));
   const dir = makeTempRepo();
   try {
@@ -181,27 +181,31 @@ test('our own eagle GLB may be committed and pushed; WildMesh and other models s
     git(dir, ['push', '-u', 'origin', 'main']);
 
     assert.equal(classifyForbiddenPath('assets/own/eagle.glb'), null);
-    for (const p of ['assets/own/bear.glb', 'assets/own/sub/eagle.glb', 'eagle.glb', 'assets/licensed/eagle.glb',
+    for (const p of ['assets/own/bear-source.glb', 'assets/own/sub/eagle.glb', 'eagle.glb', 'assets/licensed/eagle.glb',
       'assets/licensed/buzzard-stylized.glb', 'assets/own/eagle.fbx']) {
       assert.ok(classifyForbiddenPath(p), `expected ${p} to stay forbidden`);
     }
 
-    // The eagle and its source record are not ignored: a plain add stages them, and they push.
+    assert.equal(classifyForbiddenPath('assets/own/bear.glb'), null);
+    assert.ok(classifyForbiddenPath('assets/own/sub/bear.glb'));
+    assert.ok(classifyForbiddenPath('assets/licensed/bear.glb'));
+    // Both finished animals and the eagle source record are not ignored: a plain add stages them, and they push.
     fs.mkdirSync(path.join(dir, 'assets', 'own'), { recursive: true });
+    fs.writeFileSync(path.join(dir, 'assets', 'own', 'bear.glb'), 'own bear');
     fs.writeFileSync(path.join(dir, 'assets', 'own', 'eagle.glb'), 'own eagle');
     fs.writeFileSync(path.join(dir, 'assets', 'own', 'EAGLE-SOURCES.md'), '# sources\n');
     git(dir, ['add', 'assets/own']);
     assert.deepEqual(git(dir, ['diff', '--cached', '--name-only']).trim().split('\n').sort(),
-      ['assets/own/EAGLE-SOURCES.md', 'assets/own/eagle.glb']);
-    git(dir, ['commit', '-m', 'add our eagle']);
+      ['assets/own/EAGLE-SOURCES.md', 'assets/own/bear.glb', 'assets/own/eagle.glb']);
+    git(dir, ['commit', '-m', 'add our bear and eagle']);
     assert.equal(checkLicensedAssets({ cwd: dir }).ok, true);
     git(dir, ['push', 'origin', 'main']);
 
-    // The WildMesh bird and the bear stay ignored on disk and refused when forced in.
+    // The WildMesh bird and the bear source stay ignored on disk and refused when forced in.
     fs.mkdirSync(path.join(dir, 'assets', 'licensed'), { recursive: true });
     const bird = 'assets/licensed/buzzard-stylized.glb';
     fs.writeFileSync(path.join(dir, bird), 'wildmesh');
-    fs.writeFileSync(path.join(dir, 'assets', 'own', 'bear.glb'), 'own bear');
+    fs.writeFileSync(path.join(dir, 'assets', 'own', 'bear-source.glb'), 'own bear');
     git(dir, ['add', 'assets']);
     assert.equal(git(dir, ['diff', '--cached', '--name-only']).trim(), '');
     git(dir, ['add', '-f', bird]);

@@ -114,6 +114,7 @@ void main() {
   // A small patch of open sky in the corneal reflection, even when the
   // player is looking up from below the muzzle.
   float glint = smoothstep(0.973, 0.998, dot(R, normalize(V + vec3(0.28,0.16,0.0))));
+  glint *= 0.72 * smoothstep(0.25, 0.95, uBlinkMask);
   gl_FragColor = vec4(reflected * light + vec3(1.3,1.2,1.0)*glint,
                       max(veil, 0.55 * glint * uBlinkMask));
   #include <tonemapping_fragment>
@@ -295,8 +296,7 @@ export class BearCloseScene {
       uFillColor: { value: new THREE.Color('#d0e0f3').multiplyScalar(1.30) },
       uSideRimDir: { value: new THREE.Vector3(-0.84, 0.36, -0.40).normalize() },
       uBlinkMask: { value: 1.0 },
-      uSnowCling: { value: 0 }, // snow stuck to the paws and lower legs, 0..1
-      uSnowSkin: { value: 0 }, // packed snow on the paw skin in the walk-off, 0..1
+      uSnowSkin: { value: new THREE.Vector4(0,0,0,0) }, // front L/R, hind L/R
     };
 
     this._restBoneQuats = new Map();
@@ -377,10 +377,33 @@ export class BearCloseScene {
         o.receiveShadow = !isCornea;
         for (const m of mats) {
           if (!m) continue;
-          if (m.name === 'Mouth') {
-            m.roughness = 1;
-            m.envMapIntensity = 0;
-            m.color.setScalar(0.1);
+          if (['Mouth', 'Tongue', 'Ivory'].includes(m.name)) {
+            // Vertex pigment carries root staining and deep oral occlusion.
+            // Limit sky reflection to the moist edge facing the opening.
+            m.envMapIntensity = 0.08;
+            m.roughness = m.name === 'Ivory' ? 0.4 : 0.32;
+            m.onBeforeCompile = shader => {
+              shader.uniforms.uPores = this.sharedUniforms.uPores;
+              shader.vertexShader = 'varying vec3 oralPos;\n' + shader.vertexShader.replace(
+                '#include <begin_vertex>', '#include <begin_vertex>\noralPos = position;');
+              shader.fragmentShader = 'varying vec3 oralPos;\nuniform highp sampler3D uPores;\n'
+                + shader.fragmentShader.replace('#include <opaque_fragment>', `
+                vec4 grain = textureLod(uPores, oralPos*120., 0.);
+                float enamel = smoothstep(.06,.16,diffuseColor.g);
+                vec3 N = normalize(normal + (.5 - grain.rgb) * mix(.48,.13,enamel));
+                vec3 V = normalize(vViewPosition);
+                float wrap = .5 + .5 * dot(N, normalize(vec3(-.48,.43,.7)));
+                float gloss = pow(max(0., dot(N, normalize(V + vec3(-.32,.51,.7)))), 46.);
+                float lit = smoothstep(.015,.11,diffuseColor.r);
+                float edge = pow(max(0.,1. - abs(dot(N,V))), 2.);
+                float cavity = smoothstep(.528,.616,oralPos.z);
+                outgoingLight = diffuseColor.rgb * (vec3(.18,.12,.11) + .72*wrap*wrap)
+                  * (.82 + .28*grain.a) * (.35 + .65*cavity)
+                  + outgoingLight * (.12 * lit)
+                  + lit * (vec3(.23,.24,.25)*gloss + vec3(.032,.008,.005)*edge);
+                #include <opaque_fragment>
+              `);
+            };
           }
           if (m.map) m.map = capTextureResolution(m.map, 4096, true);
           if (m.normalMap) m.normalMap = capTextureResolution(m.normalMap, 2048, false);

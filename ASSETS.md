@@ -5,7 +5,7 @@ Play Dead combines our own procedural assets with MIT, CC BY 4.0, and CC0 third-
 | Asset | Source | License | Where it lives |
 | --- | --- | --- | --- |
 | Buzzard used as a vulture | WildMesh3D, private development copy | Seller licence, no redistribution | `assets/licensed/buzzard-stylized.glb` and embedded textures. Keep all renders in `_/` |
-| Brown bear | Our Meshy bear, reduced, rigged and animated for Play Dead | Local only | `assets/own/bear.glb`, ignored by git |
+| Brown bear | Our Meshy bear, reduced, rigged and animated for Play Dead | Own work | `assets/own/bear.glb` rebuilt with `scripts/bear/build.sh`. The source rig stays local |
 | Bear coat, eyes, whiskers and skin | Own work (Three.js, shaders and skinned guard hairs) | Own work | `src/scene/bear-close-scene.mjs`, `bear-skin.mjs`, `shell-fur.mjs` |
 | First-person snow trail, breath, jacket and knitted jumper | Own work (procedural Three.js, shaders and canvas) | Own work | `src/scene/bear-close-env.mjs`, `winter-coat.mjs`, `river-place.mjs`, `valley-trail.mjs` |
 | Bear puppet geometry and animation rig | Own work (procedural Three.js) | Own work | `src/scene/bear-puppet.mjs` |

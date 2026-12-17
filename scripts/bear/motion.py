@@ -1,4 +1,4 @@
-"""30 Hz animation. Solve in character space, export local transforms."""
+"""30 fps timeline with four samples per walk frame. Solve in character space, export local transforms."""
 
 from math import cos, sin, sqrt, radians, pi
 
@@ -249,7 +249,7 @@ def reach(p, t, listen=0):
         ears=(9 * head - 22 * turn, 7 * head + 13 * turn - 9 * twitch),
         fold=6 * turn,
         flare=0.31 * head * (1 - held),
-        jaw=1.4 * head * (1 - held),
+        jaw=0,
     )
 
 
@@ -407,6 +407,8 @@ def attack(p, t):
     lunge = ease(t, 0.28, 0.72) * (1 - 0.5 * ease(t, 0.85, 1.55))
     twist = ease(t, 0.3, 0.74) - 0.7 * ease(t, 0.8, 1.55)
     roar = pulse(t, 0.02, 0.38, 0.95)
+    # Lead the upward pitch with the jaw, keeping the same attack envelope.
+    gape = pulse(t, 0.0, 0.245, 0.95)
     pant = ease(t, 0.75, 1.05) * sin(2 * pi * 2.2 * (t - 0.75))
     p.trunk(
         Z * (0.37112 - 0.05 * rear + 0.12 * lunge)
@@ -421,7 +423,7 @@ def attack(p, t):
     p.child(26, rotation(3 - 14 * roar + 5 * lunge))
     p.child(25, rotation(4 - 12 * roar + 6 * lunge))
     p.face(
-        jaw=1.4 + 22 * roar + 5 * lunge * (1 - roar) + 2 * max(0, pant),
+        jaw=22 * gape + 5 * lunge * (1 - roar) + 2 * max(0, pant),
         down=8 - 7 * roar,
         focus=10,
         brows=(-5 * (roar + lunge), -5 * (roar + lunge)),
@@ -441,7 +443,7 @@ def attack(p, t):
 
 stride = 0.88
 period = 40 / 30
-swing = 22 / 40
+swing = 18 / 40
 phases = [0.2, 0.7, 0, 0.5]
 
 
@@ -464,8 +466,8 @@ def lifted(u, front, scale=1):
 def walk(p, t):
     p.step_weight = 1
     # Wrap with a planted diagonal during the transfer of weight.
-    s = (t + 6 / 30) / period
-    phase = 2 * pi * s
+    s = (t + 2 / 30) / period
+    phase = 2 * pi * (s + 2 / 40)
     stride_roll = sin(phase - 0.56)
     p.trunk(
         -Y * (0.014 + 0.009 * cos(2 * phase - 0.65)) - X * 0.034 * cos(phase - 1.1),
@@ -554,9 +556,12 @@ library = [
 def clips(rig, parents, count):
     for name, frames, callback in library[:count]:
         positions, rotations, tips = [], [], []
-        for frame in range(frames + 1):
+        # Quarter-frame walk keys preserve planted intervals and smooth the
+        # faster swing when sampling the local transforms at 48 and 60 Hz.
+        rate = 4 if name == "walk" else 1
+        for frame in range(frames * rate + 1):
             pose = Pose(rig, parents)
-            callback(pose, frame / 30)
+            callback(pose, frame / (30 * rate))
             pose.solve()
             tips.append(pose.skin(25, nose))
             loc, quat = pose.local()
@@ -568,4 +573,4 @@ def clips(rig, parents, count):
             assert np.allclose(positions[0], positions[-1], atol=1e-6)
             assert np.allclose(rotations[0], rotations[-1], atol=1e-6)
         print(name, "nose minimum and end", np.min(tips, axis=0).round(3), tips[-1].round(3))
-        rig.animation(name, np.array(positions), np.array(rotations))
+        rig.animation(name, np.array(positions), np.array(rotations), fps=30 * rate)

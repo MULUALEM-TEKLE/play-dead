@@ -9,25 +9,25 @@
       "paw": "ForePaw_L",
       "touchdownFrame": 24,
       "touchdownSec": 0.8,
-      "liftoffFrame": 2
+      "liftoffFrame": 6
     },
     {
       "paw": "ForePaw_R",
       "touchdownFrame": 4,
       "touchdownSec": 0.1333,
-      "liftoffFrame": 22
+      "liftoffFrame": 26
     },
     {
       "paw": "HindPaw_L",
       "touchdownFrame": 16,
       "touchdownSec": 0.5333,
-      "liftoffFrame": 34
+      "liftoffFrame": 38
     },
     {
       "paw": "HindPaw_R",
       "touchdownFrame": 36,
       "touchdownSec": 1.2,
-      "liftoffFrame": 14
+      "liftoffFrame": 18
     }
   ]
 }

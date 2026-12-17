@@ -141,10 +141,10 @@ class Rig:
         self.doc["nodes"].append(dict(name=name, mesh=len(self.doc["meshes"]), skin=0))
         self.doc["meshes"].append(dict(name=name, primitives=primitives))
 
-    def animation(self, name, positions, rotations):
+    def animation(self, name, positions, rotations, fps=30):
         # Uniform frame samples. Omit constant rest channels.
         anim = dict(name=name, samplers=[], channels=[])
-        times = self.access(np.arange(len(positions)) / 30, bounds=True)
+        times = self.access(np.arange(len(positions)) / fps, bounds=True)
         for j in range(1, len(self.names)):
             for path, data, base in [
                 ("translation", positions[:, j], self.doc["nodes"][j]["translation"]),

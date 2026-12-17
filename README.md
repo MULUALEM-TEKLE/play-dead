@@ -23,7 +23,7 @@ Play Dead is a macOS game built with Electron, Three.js and the Presage SmartSpe
 
 Without the Keychain key, the app starts in Simulated mode.
 
-The brown bear rig lives in `assets/own/bear.glb` on the development Mac. It stays out of git. `pnpm start` uses it automatically. A clean checkout shows a notice and plays with the procedural felt bear.
+`pnpm start` uses the finished brown bear rig included in `assets/own/bear.glb`. The source rig stays local. See [the bear build guide](scripts/bear/README.md) to rebuild it.
 
 The local development build looks for the optional bird in `assets/licensed/buzzard-stylized.glb`. Without it the game ends after the bear. Keep the model and textures in that ignored directory and every render under `_/`. Keep them off external services. The spruce files also stay in `assets/own/`. See the valley preview below to generate them.
 

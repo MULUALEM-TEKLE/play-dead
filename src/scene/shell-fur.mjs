@@ -342,7 +342,7 @@ export function analyzeBearSurface(skinnedMesh, rig, options = {}) {
       if (earFactor > 0.15) {
         shaped = Math.min(shaped, 0.54 + 0.08 * (1 - earFactor));
       }
-      const orbit = smoothstep(0.023, 0.049, dEye);
+      const orbit = smoothstep(0.018, 0.044, dEye + 0.0025*Math.sin(280*wp.x + 97*wp.y));
       furMask *= orbit;
       furLen = shaped * maxLengthM * orbit;
 
@@ -442,6 +442,21 @@ export function analyzeBearSurface(skinnedMesh, rig, options = {}) {
       .multiplyScalar(-0.90 + 0.34 * earFactor)
       .addScaledVector(liveLeft, sideSign * (0.28 + 0.34 * cheekFactor + 0.42 * earFactor))
       .addScaledVector(worldUp, -0.10 - 0.24 * neckFactor + 0.34 * earFactor - 0.10 * smoothstep(0.02, -0.12, dyEye));
+    if (hasAuthoredMask && isHeadMesh && dEye < 0.062) {
+      const brow = smoothstep(0.062, 0.029, dEye);
+      comb.addScaledVector(liveLeft, 0.93 * sideSign * brow)
+          .addScaledVector(worldUp, brow * (0.53 - 0.85 * smoothstep(0,0.023,dyEye)));
+    }
+    if (hasAuthoredMask && !isHeadMesh) {
+      // Heavier locks drape down the shoulder and flank. Short hair
+      // on the toes grows towards the claws, following the wrist.
+      const mantle = smoothstep(.32,.61,wp.y) * smoothstep(.36,.09,wp.z);
+      comb.addScaledVector(worldUp, -mantle*(.74 + .18*Math.cos(71*wp.z - 37*wp.y)));
+      if (wp.z > -.16 && wp.y < .21) {
+        const cuff = smoothstep(.21,.07,wp.y);
+        comb.addScaledVector(horizFwd, 1.71*cuff).addScaledVector(worldUp, -0.82*cuff);
+      }
+    }
     const dotN = comb.dot(wn);
     comb.addScaledVector(wn, -dotN);
     if (comb.lengthSq() < 1e-5) comb.copy(horizFwd).negate();
@@ -498,6 +513,9 @@ attribute vec3 aFlow;
 attribute vec4 aStyle; // width, loft, shade, guard fraction
 attribute vec2 aUV;
 uniform float uPuff, uDensity, uSnowCling;
+#ifdef BROWN_COAT
+  uniform vec4 uSnowSkin;
+#endif
 uniform sampler2D uCoat;
 uniform vec3 uSunDir;
 uniform vec3 uSunColor;
@@ -552,8 +570,14 @@ void main() {
   // Full cover at the paw, clumps thinning up the leg, whitest at the tips.
   vec3 cell = floor(aRoot * 33.);
   float clump = fract(sin(dot(cell, vec3(127.1, 311.7, 74.7))) * 43758.5);
-  float cover = 1. - smoothstep(0.02, 0.10 + 0.22 * uSnowCling, aRoot.y);
-  float cling = uSnowCling * smoothstep(0.75 * clump, 0.75 * clump + 0.3, cover);
+  float powder = uSnowCling;
+  #ifdef BROWN_COAT
+    vec2 pair = aRoot.z > -0.4 ? uSnowSkin.xy : uSnowSkin.zw;
+    powder = aRoot.x > 0. ? pair.x : pair.y;
+    pigment *= mix(vec3(0.38,0.32,0.28),vec3(1.),smoothstep(.027,.146,aRoot.y));
+  #endif
+  float cover = 1. - smoothstep(0.02, 0.10 + 0.22 * powder, aRoot.y);
+  float cling = powder * smoothstep(0.75 * clump, 0.75 * clump + 0.3, cover);
   float tipW = mix(0.6, 1., smoothstep(0.15, 0.85, t));
   pigment = mix(pigment, vec3(0.93, 0.95, 0.99), min(1., 1.25 * cling) * tipW);
   float sunSide = dot(N, uSunDir);
@@ -645,7 +669,10 @@ export function buildBearStrands(source, analysis, shared, { isHeadMesh, rootsPe
       ids[j] = geo.index ? geo.index.getX(i+j) : i+j;
       corners[j].fromBufferAttribute(position, ids[j]);
     }
-    if (!ids.some(id => outerSkin[id] && furParamsArr[id*4] > 0.01)) continue;
+    // The authored toe webs are separate islands in the opaque body batch.
+    // Their fur mask stops at the pad rims and excludes horn entirely.
+    if (!ids.some(id => (outerSkin[id] || (rootsPerM2 == null && analysis.hasAuthoredMask))
+        && furParamsArr[id*4] > 0.01)) continue;
     baseTriangles++;
     const [a,b,c] = corners;
     const area = tmp.subVectors(b,a).cross(side.subVectors(c,a)).length() * 0.5;
@@ -654,7 +681,9 @@ export function buildBearStrands(source, analysis, shared, { isHeadMesh, rootsPe
     const y = (a.y + b.y + c.y) / 3;
     const neck = rootsPerM2 != null || !analysis.hasAuthoredMask ? Number(isHeadMesh)
       : smoothstep(0.13,0.43,z) * smoothstep(0.4,0.56,y);
-    const density = rootsPerM2 ?? (30000 + 256000 * neck + 853000 * face);
+    // Reallocate body roots to the leading paw and its wrist transition.
+    const wrist = z > -0.15 ? smoothstep(0.22,0.075,y) : 0;
+    const density = rootsPerM2 ?? (24800 + 94000 * wrist + 256000 * neck + 853000 * face);
     const roots = Math.floor(area * density + random());
     for (let j = 0; j < roots; j++) {
       const u = Math.sqrt(random());
@@ -672,12 +701,16 @@ export function buildBearStrands(source, analysis, shared, { isHeadMesh, rootsPe
       const { x,y,z } = root;
       const lock = Math.sin(420*x + 249*y + 275*z + 1.5*Math.cos(y*162-z*199));
       const curl = Math.sin(203*x - 292*y + 98*z + 1.4*Math.sin(z*109+x*165));
-      const guard = random() < 0.075 * sample(furParamsArr,4,3) ? 1 : 0;
-      const len = length * (0.57 + 0.38*random() + 0.16*curl + 0.59*guard);
+      const mantle = rootsPerM2 == null && analysis.hasAuthoredMask
+        ? smoothstep(.29,.64,y) * smoothstep(.36,.10,z) : 0;
+      const group = mantle * Math.sin(93*z - 57*y + 1.7*Math.sin(31*x + 36*y)) * Math.cos(67*x + 27*z);
+      const guard = random() < (0.075 + 0.086*mantle) * sample(furParamsArr,4,3) ? 1 : 0;
+      const len = length * (0.57 + 0.38*random() + 0.16*curl + 0.59*guard + 0.12*mantle + 0.19*group);
       const scatter = 0.27*lock + 0.24*curl + (random()-0.5)*(0.36 + guard*0.4);
       flow.addScaledVector(side, scatter).normalize().multiplyScalar(len);
       const frosted = sample(furParamsArr,4,2);
-      const shade = (0.65 + 0.78*random() + 0.12*lock) * (1 + (0.21+0.45*frosted)*guard);
+      const shade = (0.65 + 0.78*random() + 0.12*lock + 0.24*group - 0.11*mantle)
+        * (1 + (0.21 + 0.45*frosted + 0.68*mantle)*guard);
       const loft = 0.44 + 0.28*random() + 0.11*curl + 0.34*guard;
       const width = (0.00021 + 0.00014*random()) * (1.9 - neck*(0.67+0.48*face)) * (1 - 0.26*guard);
       attr.aRoot.push(x,y,z);
@@ -726,6 +759,7 @@ export function buildBearStrands(source, analysis, shared, { isHeadMesh, rootsPe
       uFillDir: shared.uFillDir,
       uFillColor: shared.uFillColor,
       uSnowCling: shared.uSnowCling ?? { value: 0 },
+      uSnowSkin: shared.uSnowSkin ?? { value: new THREE.Vector4(0,0,0,0) },
     },
     side: THREE.DoubleSide,
     transparent: true,
