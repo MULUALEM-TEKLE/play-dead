@@ -507,7 +507,7 @@ function syncScreens(snap) {
 
   els.topHud.classList.toggle('hidden', isConsent);
   els.bottomHud.classList.toggle('hidden', isConsent);
-  els.promptBanner.classList.toggle('hidden', !isPlay || phase === ROUND_PHASES.VALLEY);
+  els.promptBanner.classList.toggle('hidden', !isPlay);
   els.btnRetryHud.classList.toggle('hidden', !isPlay);
   els.practiceLegend.classList.toggle('hidden', !isPlay || !bootConfig.tuneMode || snap.visiting);
 
@@ -629,8 +629,11 @@ function syncScreens(snap) {
     els.warmupPracticeRow.classList.toggle('hidden', !w.done);
   }
 
-  if (isPlay && phase !== ROUND_PHASES.VALLEY) {
-    const p = roundPrompt(snap);
+  if (isPlay) {
+    const p = phase === ROUND_PHASES.VALLEY
+      ? { tone: 'calm', headline: 'Early spring.', subline: 'The bears are awake.', holdRemainingSec: null, holdMaxSec: null }
+      : snap.shh ? { ...snap.prompt, tone: 'alert', headline: 'Shh!', subline: 'No talking. Bears have good ears.' }
+      : roundPrompt(snap);
     const tone = `prompt-banner tone-${p.tone}`;
     if (els.promptBanner.className !== tone) els.promptBanner.className = tone;
     setTextIfChanged(els.promptHeadline, p.headline);
@@ -1104,8 +1107,8 @@ async function boot() {
       activeBearKind = 'own-brown-round';
       Object.assign(engine.config, REAL_BEAR_TIMING, { hasVulture:Boolean(stage.visit) });
       if (stage.visit) {
-        $('visitors').textContent = 'The bear & the vulture';
-        $('tagline').textContent = 'Hold your breath when the bear sniffs. Keep your eyes open when the vulture stares.';
+        $('visitors').textContent = 'The bear & the bald eagle';
+        $('tagline').textContent = 'Hold your breath when the bear sniffs. Keep your eyes open when the eagle stares.';
       }
       document.body.classList.add('winter-round');
       if (__ROUND_CAPTURE__ && bootConfig.roundCapture) {

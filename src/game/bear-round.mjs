@@ -858,7 +858,7 @@ export class BearRoundEngine {
     if (stare && edges) {
       this.blinks += edges;
       if (this.blinks > 1) {
-        this._triggerFail('blinked twice at the vulture.', { metricValue: this.blinks, threshold: 1 });
+        this._triggerFail('blinked twice at the eagle.', { metricValue: this.blinks, threshold: 1 });
         return;
       }
       this._recordEvent({ type: 'judgement', outcome: 'forgiven', reason: 'Third eyelid.' });

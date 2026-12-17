@@ -41,7 +41,7 @@ export function visitPrompt(phase, t, forgiven) {
     case VISIT.REST:
       return cue('Breathe freely', t < 3.5 ? 'The bear is gone.' : 'Someone else would like a second opinion.');
     case VISIT.LAND:
-      return cue('Blink now', t < 5 ? 'A vulture. Very polite. Very nosy.' :
+      return cue('Blink now', t < 5 ? 'A bald eagle. Very polite. Very nosy. Checking if you are dead.' :
         t < 9 ? 'When it turns one eye on you, don’t blink.' : 'First stare in ' + Math.ceil(13-t) + ' · 4 seconds', t < 9 ? 'breathe' : 'alert');
     case VISIT.BLINK_BREAK:
       return cue('Blink now', t < 6 ? 'It has another eye. Of course it does.' :
