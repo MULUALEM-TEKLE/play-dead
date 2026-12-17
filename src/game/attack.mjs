@@ -2,6 +2,7 @@
 // Pure timing. The overlay draws it and the sound engine plays its cues.
 import { ROUND_PHASES as P } from './bear-round.mjs';
 import { peckTime } from './vulture-round.mjs';
+import EAGLE from '../scene/eagle-sound-contacts.json' with { type: 'json' };
 
 export const ATTACK_SEC = 1.6;
 export const BEAR_ATTACK_SEC = 2.0; // the bear's own attack clip, swipe at about 1 s
@@ -40,7 +41,7 @@ export class AttackDirector {
       this.swipe = this.kind === 'bear' ? swipe : null;
       const bpm = snap.displayPulse;
       this.bpm = Number.isFinite(bpm) && bpm > 30 && bpm < 220 ? Math.round(bpm) : null;
-      cues.push(this.kind === 'bear' ? { type: 'roar' } : { type: 'peck', at: peckTime });
+      cues.push(this.kind === 'bear' ? { type: 'roar' } : { type: 'peck', at: peckTime, wings: EAGLE.attackBeats });
       cues.push({ type: 'heart', gain: 0.8 });
       return cues;
     }

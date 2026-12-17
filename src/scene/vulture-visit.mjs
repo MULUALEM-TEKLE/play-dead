@@ -1,5 +1,6 @@
 import * as T from 'three';
 import { VISIT as V, VISIT_SECONDS, isStare } from '../game/vulture-round.mjs';
+import C from './eagle-sound-contacts.json' with { type: 'json' };
 
 const { lerp, smootherstep: ease } = T.MathUtils;
 const UP = new T.Vector3(0,1,0);
@@ -43,6 +44,7 @@ export class VisitDirector {
     this.phase = null;
     this.forgiven = Infinity;
     this.blinks = 0;
+    this.prevClip = null;
   }
 
   step(dt,snap) {
@@ -54,6 +56,7 @@ export class VisitDirector {
     const failed = snap.failedStare;
     if (phase === V.REST || (phase === 'result' && !failed)) {
       actor.root.visible = false;
+      this.prevClip = null;
       return;
     }
     const age = phase === 'result' ? VISIT_SECONDS[V.FLUSTERED] : t;
@@ -106,13 +109,23 @@ export class VisitDirector {
     }
     sunLight.target.position.copy(perch).y = 0.47;
     sunLight.position.copy(sunLight.target.position).add(stage.sunOffset);
-    for (const beat of [0.12,0.68,1.42,10.2,10.78,11.38]) {
-      stage._once('wing'+beat, (phase === V.LAND ? beat < 2 : phase === V.FLY && beat > 10) &&
-        clip >= beat, () => stage._cues.push({type:'wing',pan:beat>10 ? 0.5 : -0.5,dist:beat>10 ? 2.5 : 3-beat}));
+    // Sounds on the eagle clip's own contact times (eagle-sound-contacts.json),
+    // when the visit clock crosses them.
+    const prev = this.prevClip;
+    this.prevClip = failed ? null : clip;
+    if (!failed && prev != null && clip > prev && clip - prev < 0.5) {
+      const crossed = at => prev < at && at <= clip;
+      const cue = c => stage._cues.push(c);
+      for (const at of C.wingBeats) {
+        if (!crossed(at) || (at >= C.takeOff - 0.1 && at <= C.takeOff)) continue;
+        if (at > 8.73 && at < 9.74) cue({type:'ruff',dist:1.5,pan:-0.2});
+        else cue({type:'wing',pan:at > 10 ? 0.5 : -0.4,dist:at < C.land ? 3.2-2*at : at > 10 ? 1.6+3*(at-10.4) : 1.5});
+      }
+      if (crossed(C.land)) cue({type:'land',dist:1.6,pan:-0.2});
+      if (crossed(C.hopUp)) cue({type:'step',who:'eagle',dist:1.5,pan:-0.1,gain:1.4});
+      if (crossed(C.hopDown)) cue({type:'land',dist:1.4,pan:-0.1,gain:0.4});
+      if (crossed(C.takeOff - 0.07)) cue({type:'takeoff',dist:1.8,pan:0.3});
     }
-    // Flare into the snow, and the push off it.
-    stage._once('eagle-land', phase === V.LAND && clip >= 1.42, () => stage._cues.push({type:'land',dist:1.6,pan:-0.2}));
-    stage._once('eagle-takeoff', phase === V.FLY && clip >= 10.2, () => stage._cues.push({type:'takeoff',dist:1.8,pan:0.3}));
     const eye = bones.BN_Eye_L.getWorldPosition(this.eye);
     eye.lerp(bones.BN_Eye_R.getWorldPosition(this.foot),0.5);
     const close = pose.lean;

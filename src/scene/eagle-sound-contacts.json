@@ -1,0 +1,18 @@
+{
+ "note": "Eagle sound contacts from scripts/eagle/sound-contacts.mjs. Visit times are on the visit clip clock; attack times are seconds after the caught verdict.",
+ "wingBeats": [
+  0.55,
+  3.5,
+  9.075,
+  10.425,
+  11.508
+ ],
+ "land": 1.183,
+ "hopUp": 3.325,
+ "hopDown": 3.742,
+ "takeOff": 10.492,
+ "attackBeats": [
+  0.467
+ ],
+ "peck": 0.3
+}

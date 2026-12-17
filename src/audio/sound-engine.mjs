@@ -310,9 +310,10 @@ export class SoundEngine {
       return;
     }
     if (type === 'peck') {
-      // Caught by the eagle: a wing beat, then two pecks on the glass from peckTime.
-      this._sample('wing', { gain: 1.2, dist: 0.8, pan: -0.3 }, now);
+      // Caught by the eagle: the beak on the glass at peckTime, and the
+      // attack clip's own downstrokes.
       this._sample('peck', { dist: 0.3 }, now + (cue.at ?? 0.3));
+      for (const at of cue.wings ?? [0]) this._sample('wing', { gain: 1.2, dist: 0.8, pan: -0.3 }, now + at);
       return;
     }
     if (type === 'roar') {
