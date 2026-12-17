@@ -1,6 +1,6 @@
 # Handoff
 
-Updated: 17 Dec 2026 15:20, after 010fcfa, worker task_1f082aa5825d (item 656, done).
+Updated: 17 Dec 2026 16:15, after the sound commit, worker task_6445f23442b2 (item 656 sound + polish, done).
 
 ## Goal
 
@@ -8,7 +8,7 @@ Play Dead: lie still in the snow while a brown bear and then a bald eagle inspec
 
 ## In flight
 
-- `MULUALEM-TEKLE/pd-game`, worker task_6445f23442b2 (item 656 sound + attack polish): fal takes mastered into `assets/sound/`, engine rewritten, claw marks and paw snow changed; next: capture the won and bear films with sound and measure sync and loudness.
+- None. Sound and polish done on `MULUALEM-TEKLE/pd-game`; films, sync table and report in `_/shots/2026-12-17-1527-sound/` on this Mac.
 
 ## Blocked / waiting
 
@@ -16,6 +16,9 @@ Play Dead: lie still in the snow while a brown bear and then a bald eagle inspec
 
 ## Decisions (last 2 weeks)
 
+- 17 Dec: sound = ElevenLabs takes through fal only (v3, about $0.64), mastered by `node scripts/sound/master.mjs` from `_/sound-takes/` into `assets/sound/` (+ `SOURCES.md`). HRTF sources from each cue's dist and pan, bags with no repeats, ambience duck under close bear sounds, chain clip at −1 dBFS. Nobody has listened yet.
+- 17 Dec: paw steps keep the contact-frame trigger; the step cue now carries `paw` and `speed`. Check sync with `node scripts/sound/check-run.mjs <dir> won` after a capture (it reads `won-steps.wav`).
+- 17 Dec: claw marks are four curved tears on the paw's arc (drawn live for 0.15 s, then cached). Paw skin snow shows only in the walk-off (`uSnowSkin`).
 - 17 Dec: breath fails only at 1.1 × threshold for 0.5 s; it resets below the threshold. The exhale flag alone never fails.
 - 17 Dec: talk is calibrated per player in the warm-up (talk hits ≥ 50 % and calm hits ≤ 10 %). Unreliable: talk only shows "Shh!". Reliable: 0.8 s of talk; the first one per round is a warning.
 - 17 Dec: chest listen waits at most 20 s for a pulse, then judges by breath only.
@@ -27,7 +30,8 @@ Play Dead: lie still in the snow while a brown bear and then a bald eagle inspec
 ## Next
 
 - Merge the eagle worker's clip and set `peckTime`.
-- Re-run the attack bench on a quiet machine: other work loaded the GPU during every run (worst attack frame 24.5 ms at load 47, 85 ms at load 137).
+- Owner listens to `_/shots/2026-12-17-1527-sound/01-won-with-sound-720p.mp4` with headphones; tune levels in `CUES`.
+- Bench again with playtest-swarm stopped (it ran during all of r1–r3; r3 attack worst 10.3 ms at load 26).
 - Optional bear clips: a step back and a grumpy turn before the walk-off.
 - Camera test 4: replay the new logs with `node scripts/replay-round.mjs <log>` and check the talk calibration on more players.
 
