@@ -75,6 +75,10 @@ function dress(node,light,flush) {
       float bill = smoothstep(.263,.34,p.z)*smoothstep(.72,.778,p.y);
       float white = smoothstep(.69,.75,p.y)*(1.-bill)*(1.-smoothstep(.225,.26,p.z));
       diffuseColor.rgb = mix(diffuseColor.rgb,vec3(.77,.74,.69),white*(1.-smoothstep(.025,.19,diffuseColor.r)));
+      // Warm reflected light in the white throat below the shaded bill.
+      float throat = smoothstep(.54,.605,p.y)*(1.-smoothstep(.72,.80,p.y));
+      float ivory = throat * smoothstep(.19,.62,diffuseColor.r) * (1.-bill);
+      diffuseColor.rgb *= mix(vec3(1.),vec3(1.37,1.08,.82),ivory);
       diffuseColor.rgb *= 1.+grain*(.081+.084*bill);
       diffuseColor.rgb *= mix(vec3(1.),vec3(1.08,.32,.28),cheek*flush);
       diffuseColor.rgb *= mix(vec3(1.),vec3(1.04,.92,.72),bill);
@@ -101,10 +105,10 @@ function down(mesh,light,puff) {
     const cere=1-ease(z-.85*Math.max(0,y-.85),.246,.292);
     const mask=ease(y,.59,.65)*orbit*cere;
     const ruff=1-ease(y,.688,.821);
-    const length=.004+.018*ruff+.004*(1-ease(z,.13,.24));
+    const length=.004+.013*ruff+.004*(1-ease(z,.13,.24));
     outerSkin[i]=Number(mask>.01);
     furParamsArr.set([.73*mask,length,.1,.48],i*4);
-    furCombArr.set([2.5*x,-.23-1.6*ruff,-1+.54*ruff],i*3);
+    furCombArr.set([(2.5-1.5*ruff)*x,-.23-1.6*ruff,-1+.88*ruff],i*3);
   }
   const coat=buildBearStrands(mesh,{outerSkin,weldedNormals:n.array,furParamsArr,furCombArr,
     hasAuthoredMask:false},light,{isHeadMesh:true,rootsPerM2:176000,widthScale:.72,singleTriangle:true,puff});
@@ -132,7 +136,8 @@ export function eagleActor(gltf,light) {
     dress(node,light,flush);
     triangles+=node.geometry.index.count/3;
   });
-  const fringe=down(mesh,light,flush);
+  const puff={value:0};
+  const fringe=down(mesh,light,puff);
   const skull=bones[joint.head], aim=new T.Quaternion(), delta=new T.Quaternion();
   const headPos=v(), q=new T.Quaternion(), baseQ=new T.Quaternion();
   const neck=Array.from({length:6},(_,i)=>bones[joint.neck+(i+1)]);
@@ -227,6 +232,7 @@ export function eagleActor(gltf,light) {
       globe.rotateY(rad(3.2*seek));
     }
     flush.value=fluster;
+    puff.value=fluster*.38;
     // The camera is lying in the snow. From the perch the skull needs
     // an extra downward pitch before the baked close inspection begins.
     const tip=(1-lean)*(1-flight)*(24+9*rest+6*ease(t,3.24,3.78))*(1-ease(t,9.97,10.48));

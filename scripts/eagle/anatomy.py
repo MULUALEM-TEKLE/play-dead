@@ -8,18 +8,42 @@ HEAD = vec(0, 0.795, 0.176)
 EYES = {"L": vec(0.0517, 0.838, 0.2603), "R": vec(-0.0509, 0.835, 0.2618)}
 FEET = {"L": vec(0.081, 0.026, 0.014), "R": vec(-0.064, 0.026, 0.032)}
 TOES = [(0.064, 0.084), (0.012, 0.126), (-0.046, 0.088), (-0.005, -0.093)]
-WING = {
-    "Shoulder": (0.088, 0.552, 0.088),
-    "Elbow": (0.339, 0.566, 0.003),
-    "Wrist": (0.557, 0.566, 0.122),
-    "Digit": (0.72, 0.566, 0.105),
+SHOULDER = vec(0.088, 0.552, 0.088)
+# Span and fore-aft coordinates in the two end poses, then sweep in degrees.
+# The same span stations drive the skin over the arm and the attached quills.
+STATIONS = {
+    "Tertial1": (0.078, -0.034, 0.094, -0.042, 6, 1),
+    "Secondary1": (0.085, -0.047, 0.151, -0.069, 6, 4),
+    "Secondary2": (0.091, -0.050, 0.240, -0.064, 5, 6),
+    "Secondary3": (0.116, -0.047, 0.320, -0.031, 6, 7),
+    "Primary1": (0.133, -0.062, 0.386, -0.033, 0, 12),
+    "Primary2": (0.144, -0.079, 0.427, -0.012, -3, 30),
+    "Primary3": (0.155, -0.100, 0.468, 0.002, -5, 48),
+    "Primary4": (0.166, -0.112, 0.509, 0.017, -6, 69),
+    "Primary5": (0.177, -0.125, 0.550, 0.025, -8, 87),
+    "Alula1": (0.151, -0.044, 0.407, 0.031, 6, 108),
 }
-FOLD = {
-    "Shoulder": (0.088, 0.552, 0.088),
-    "Elbow": (0.118, 0.443, -0.105),
-    "Wrist": (0.12, 0.421, 0.123),
-    "Digit": (0.133, 0.353, -0.025),
-}
+WING = {"Shoulder": None, "Elbow": "Secondary2", "Wrist": "Primary1", "Digit": "Primary5"}
+
+
+def plane(s, spread):
+    # The folded fan lies along the flank, tapering toward the tail. All
+    # the quills share its normal even as the leading edge rolls open.
+    fold = 1 - spread
+    origin = vec(s * 0.178, 0.566 - 0.001 * fold, 0.088)
+    # Roll follows the projected span of the hand. Its folded drop is
+    # 0.177 m for 0.550 m extended, with a small inward cant at rest.
+    roll = np.degrees(np.arctan2((0.177 / 0.550) * fold, spread - 0.017 * fold))
+    return origin, rotation(-19 * fold, s * 9 * fold, -s * roll)
+
+
+def fan(s, station, spread, sweep=None):
+    origin, basis = plane(s, spread)
+    x, z, u, v, closed, opened = STATIONS[station]
+    span = np.hypot(x * (1 - spread), u * spread)
+    point = origin + basis @ vec(s * span, 0, z + (v - z) * spread)
+    angle = closed + (opened - closed) * (spread if sweep is None else sweep)
+    return point, basis @ rotation(0, -s * angle)
 
 
 def frame(side):
@@ -76,48 +100,19 @@ def layout():
             a, b, _ = toe(side, j)
             pair(f"Toe{j+1}", "Foot", a)
             pair(f"Claw{j+1}", f"Toe{j+1}", b)
-        for k, parent in zip(WING, ["Spine3", "Shoulder", "Elbow", "Wrist"]):
-            pair(k, parent, np.array(FOLD[k]) * [s, 1, 1])
-        for group, count, parent in [
-            ("Primary", 5, "Wrist"),
-            ("Secondary", 3, "Elbow"),
-            ("Tertial", 1, "Shoulder"),
-            ("Alula", 1, "Digit"),
+        parent = "Spine3"
+        for key, station in WING.items():
+            joint = fan(s, station, 0)[0] if station else SHOULDER * [s, 1, 1]
+            pair(key, parent, joint)
+            parent = key
+        # Keep the exported joint order stable for existing consumers.
+        for group, joint in [
+            ("Primary", "Wrist"),
+            ("Secondary", "Elbow"),
+            ("Tertial", "Shoulder"),
+            ("Alula", "Digit"),
         ]:
-            for j in range(count):
-                key = group + str(j + 1)
-                pair(key, parent, fan(s, group, j, 0)[0])
+            for key in STATIONS:
+                if key.startswith(group):
+                    pair(key, joint, fan(s, key, 0)[0])
     return bones
-
-
-def fan(s, group, j, spread):
-    """Card group frame. X across the vane, Y dorsal, -Z along the rachis.
-    The coverts overlap like shingles on the folded hand. The outermost
-    primaries open the full arc and the tertials use only its inner third.
-    """
-    if group == "Primary":
-        start = vec(0.096 + 0.003 * j, 0.425 + 0.011 * j, 0.039 - 0.036 * j)
-        end = vec(0.566 + 0.041 * j, 0.565 + 0.002 * j, 0.057 + 0.016 * j)
-        angle = [12, 30, 48, 70, 89][j]
-        tilt = 29 + j * 1.1
-        roll = 55 - 7 * j
-    elif group == "Secondary":
-        start = vec(0.088 + 0.005 * j, 0.461 + 0.014 * j, -0.068 + 0.076 * j)
-        end = vec(0.339 + 0.082 * j, 0.561, 0.006 + 0.041 * j)
-        angle = 6 + 2 * j
-        tilt = 30 + 1 * j
-        roll = 62
-    elif group == "Tertial":
-        start = vec(0.063, 0.509, 0.035)
-        end = vec(0.209, 0.558, 0.034)
-        angle, tilt, roll = 2, 29, 60
-    else:
-        start = vec(0.106, 0.45, 0.104)
-        end = vec(0.585, 0.585, 0.135)
-        angle, tilt, roll = 112, 33, 66
-    p = start + (end - start) * spread
-    p[0] *= s
-    rot = rotation(
-        -tilt * (1 - spread), s * (9 * (1 - spread) - angle * spread), -s * roll * (1 - spread)
-    )
-    return p, rot

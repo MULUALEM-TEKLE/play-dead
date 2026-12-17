@@ -7,7 +7,7 @@ from pathlib import Path
 import numpy as np
 
 sys.path.insert(0, str(Path(__file__).parent))
-from anatomy import layout, SIDES, FEET, toe, orbit, frame
+from anatomy import layout, SIDES, FEET, toe, orbit, frame, plane
 from geometry import Eagle, tube, unit, normal_vectors, Y
 from face import face, gape
 from maps import feathers
@@ -28,6 +28,15 @@ def body(rig):
     x[:] *= 1 - 0.47 * tail
     y[:] += 0.124 * tail
     z[:] += 0.72 * np.maximum(0, -z - 0.31)
+    # The standing source includes both folded wings. Recess that mass
+    # under the articulated plumage, keeping the breast and legs intact.
+    for _, s in SIDES:
+        origin, basis = plane(s, 0)
+        _, height, chord = ((p - origin) @ basis).T
+        apron = 1 - smooth(-0.027, 0.041, chord)
+        # A soft minimum in the wing's normal direction leaves room
+        # behind the deepest row without a hard seam on the breast.
+        x[:] -= s * apron * 0.009 * np.logaddexp(0, (height + 0.027) / 0.009)
     # Centre the throat (source head was turned) and recess the painted
     # irises behind the new spherical sockets, preserving the supraorbital ridge.
     x[:] -= 0.015 * np.exp(-(((y - 0.691) / 0.045) ** 2))
@@ -52,6 +61,14 @@ def body(rig):
         thigh = smooth(0.182, 0.259, y)
         for k, w in [("Thigh", thigh), ("Shin", 1 - tarsus - thigh), ("Tarsus", tarsus)]:
             weights[:, rig.index[k + "_" + side]] += leg * w
+    # Anchor the ruff to the throat itself. The two nearest radial
+    # controls raise the skin and its fine fringe together on a puff.
+    angle = np.arctan2(x, z - 0.15) * (4 / np.pi)
+    amount = 0.36 * smooth(0.58, 0.65, y) * (1 - smooth(0.66, 0.724, y))
+    weights *= 1 - amount[:, None]
+    for j in range(8):
+        distance = abs((angle - j + 4) % 8 - 4)
+        weights[:, rig.index[f"Hackle{j}"]] = amount * np.maximum(0, 1 - distance)
     mat = rig.material("Mantle", rough=0.78, coat=True, double=True)
     spec = rig.doc["materials"][mat]
     spec["normalTexture"]["scale"] = 0.57

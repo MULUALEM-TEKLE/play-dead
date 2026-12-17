@@ -1,6 +1,6 @@
 # Bald eagle
 
-Run these commands from the repository root. The game reads the finished `assets/own/eagle.glb` directly. No Blender, Meshy account or network is needed for play. The repository guard keeps all raw models local, including the owned bear and eagle. Extract the supplied `eagle-runtime.zip` at the root before playing a checkout. It contains only the finished model and its source note.
+Run these commands from the repository root. The game reads the finished `assets/own/eagle.glb` directly. No Blender, Meshy account or network is needed for play. For a checkout missing this file, extract the supplied `eagle-runtime.zip` at the root. It contains only the finished model and its source note.
 
 ## Rebuild
 
@@ -14,10 +14,11 @@ scripts/eagle/build.sh
 The build itself is offline. It uses Blender 5.2 with bundled NumPy, ImageMagick 7, zip, Node and the installed project dependencies. Override `BLENDER` and `BLENDER_PYTHON` for other installations. An optional first argument to the build selects a local copy of the same approved source. The build reopens the export, checks it, saves an editable Blender scene in `_/eagle/editable.zip`, installs the game model, packs `_/eagle/eagle-runtime.zip` and runs the director check.
 
 - `prepare.py` straightens the bind pose and reduces the mesh while preserving the original face and UV boundaries. `maps.py` and `coverts.py` create the supporting textures.
-- `anatomy.py` defines the skeleton in metres, with Y up and Z forward. `eagle.py`, `geometry.py`, `face.py` and `plumes.py` build and bind it. Grouped vanes use one rigid influence each.
-- `actions.py` solves character-space landmarks and bakes parent-local tracks at 60 Hz. The Blender file contains baked actions. Adjust the generator for changes to flight spread and timing.
+- `anatomy.py` defines the skeleton in metres, with Y up and Z forward. `eagle.py`, `geometry.py`, `face.py` and `plumes.py` build and bind it. Each wing has one continuous leading edge. The quills pivot in parallel planes so the feathers keep their stacking order while the fan closes. The throat and its short fringe share the mantle skin weights.
+- `actions.py` solves character-space landmarks and bakes parent-local tracks at 60 Hz. Adjust `stroke` for the common beat, `wing_pose` for left and right timing and balance, and `feather_sweep` for trailing-edge delay. Keep the average wrist peaks on the sound cues.
 - `profile.cjs` holds the host-selected asset, clip and joint names and the hit time. `actor.mjs` drives the existing visit, including the eye reflection, cheek colour and six-joint compensation for breathing.
-- `verify.py` checks skin weights, loops and the largest second difference of joint positions at 48 and 60 Hz. `node scripts/eagle/contact.mjs` repeats the motion test with the live director on a level snow patch and checks the hook against both crack cues.
+- `verify.py` checks skin weights, loops and the largest second difference of joint positions at 48 and 60 Hz. The build uses `--wings` to test deformed wing triangles against each other, the body and other vanes at both rates. It also checks the leading edge for self-intersections. The feather roots sit inside that sleeve by design.
+- `node scripts/eagle/contact.mjs` repeats the motion test with the live director on a level snow patch. It checks that the higher wrist changes sides through landing, the hop and departure, and that the beak hits both crack cues.
 
 ## Muted review
 
@@ -35,5 +36,7 @@ pnpm exec electron scripts/eagle/film.cjs --force-simulated --mute-audio --bench
 pnpm exec electron scripts/eagle/film.cjs --force-simulated --mute-audio --film
 pnpm run build
 ```
+
+For matched stills, run the sheet renderer again with `ONLY='^wing-'`, `EAGLE_ASSET` set to the previous export and a separate `EAGLE_SHOTS` directory. The wing views use the same clock, framing and lighting for each model.
 
 `isolated.json` measures warmed batches of draws at 1920 × 1080 with a GPU fence at each boundary. It includes the actor update, visit controller, fringe and shadow pass. `performance.json` records visible animation frame intervals for the complete successful game. `performance-caught.json` measures the failed second stare and dive. `frames.json` maps each frame of the short cut to the original 60 Hz simulation. Quiet stretches run faster so both the departure and the caught ending fit in one review film.

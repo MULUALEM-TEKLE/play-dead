@@ -16,7 +16,7 @@ run_blender prepare "$source_mesh" "$work"
 "$python" -B "$tools/maps.py" "$work"
 "$python" -B "$tools/coverts.py" "$work"
 run_blender eagle "$work"
-run_blender verify --save "$work/eagle.glb"
+run_blender verify --wings --save "$work/eagle.glb"
 zip -qj "$work/editable.zip" "$work/eagle.blend"
 mv "$work/editable.zip" _/eagle/editable.zip
 mv "$work/eagle.glb" assets/own/eagle.glb
