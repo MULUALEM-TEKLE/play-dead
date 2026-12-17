@@ -33,8 +33,33 @@ for obj in scene.objects:
     for v in obj.data.vertices:
         weights = [g.weight for g in v.groups if g.weight > 0]
         assert abs(sum(weights) - 1) < 1e-4 and len(weights) <= 4, (obj.name, weights)
-        if obj.name == "Vanes":
-            assert len(weights) == 1
+        if obj.name == "Vanes" and len(weights) > 1:
+            # The wing quills remain rigid. Only the fine contour feathers
+            # and interpolated tail controls may share weights.
+            names = [obj.vertex_groups[g.group].name for g in v.groups if g.weight > 0]
+            if names[0].startswith("Tail"):
+                assert set(names) in ({"Tail1", "Tail2"}, {"Tail2", "Tail3"})
+            else:
+                assert all(n.startswith(("Head", "Neck", "Hackle", "UpperBill")) for n in names)
+
+
+def check_tail():
+    # Each rectrix has one mix from root to tip, with twelve distinct
+    # span positions. A rigid group of neighbouring blades fails here.
+    vanes = scene.objects["Vanes"]
+    span = {}
+    for v in vanes.data.vertices:
+        groups = {vanes.vertex_groups[g.group].name: g.weight for g in v.groups if g.weight > 0}
+        if any(k.startswith("Tail") for k in groups):
+            span[v.index] = groups.get("Tail3", 0) - groups.get("Tail1", 0)
+    assert len(set(span.values())) == 12
+    for edge in vanes.data.edges:
+        a, b = edge.vertices
+        if a in span or b in span:
+            assert span[a] == span[b]
+
+
+check_tail()
 
 
 def wing_probe():

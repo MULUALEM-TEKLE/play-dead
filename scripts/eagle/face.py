@@ -34,38 +34,56 @@ def face(rig):
             )
 
         cap(pupil, "Eye", 0.018, 0.0002, 0.318, 4)
-        cap(iris, "Eye", 0.01798, 0.306, 1.84, 12)
+        # Stop behind the canthi, before the cap can show inside the
+        # open gape. Keep the same angular spacing on the exposed rings.
+        iris_step = (1.84 - 0.306) / 11
+        cap(iris, "Eye", 0.01798, 0.306, 0.306 + 8 * iris_step, 9)
         cap(cornea, "Eye", 0.01831, 0.0001, 1.56, 10)
 
         # Rotating about X preserves the distance to the cornea. The bottom
         # lid travels farther than the top, like a bird's quick blink.
         for top, key in [(1, "UpperLid"), (-1, "LowerLid")]:
-            phi = np.linspace(-1.06, 1.06, 27)
+            # Continue past the visible canthi to the equator of the
+            # globe. The lids overlap there even in a grazing view.
+            phi = np.linspace(-1.565, 1.565, 39)
+            u = np.clip(s * phi, -1.13, 1.13)
             lat = np.array([0, 0.026, 0.049, 0.081, 0.115, 0.16, 0.24, 0.37, 0.56, 0.8, 1.11, 1.52])[
                 :, None
             ]
             # The raised upper shelf shadows the pupil. Both margins turn
             # under the feathers at the canthi, enclosing the oblique view.
-            edge = (0.37 if top == 1 else 0.727) - (0.344 if top == 1 else 0.656) * phi**2
-            edge += top * (s * 0.122 * phi + 0.022 * np.cos(6 * phi + s * 0.59))
-            edge += 0.009 * np.sin(phi * 20 + s) + 0.005 * np.cos(phi * 32)
+            edge = (0.36 if top == 1 else 0.727) - (0.344 if top == 1 else 0.656) * u**2
+            edge += top * (0.122 * u + 0.022 * np.cos(6 * u + 0.59))
+            edge += 0.009 * np.sin(u * 20 + 1) + 0.005 * np.cos(u * 32)
+            edge -= 0.093 * np.clip((abs(u) - 0.68) / 0.35, 0, 1) ** 2
+            edge -= 0.13 * np.clip((u - 0.67) / 0.28, 0, 1) ** 2
             a = (lat + edge) * top
             n = np.stack([np.sin(phi) + a * 0, np.sin(a) * np.cos(phi), np.cos(a) * np.cos(phi)], 2)
-            radii = (
-                0.01893
-                + 0.00018 * np.exp(-(((lat - 0.075) / 0.052) ** 2))
-                + (0.0001 if top == 1 else 0)
-            )
+            # A narrow shaded upper lip tucks beneath the brow. On the
+            # lower lid, the ridge broadens and curls up near the temple.
+            taper = np.clip(1 - ((u - 0.09) / 1.04) ** 2, 0, 1)
+            breadth = taper * (0.86 + 0.19 * np.sin(5 * u) + 0.07 * np.sin(19 * u))
+            if top == 1:
+                breadth *= 0.36 + 0.43 * np.clip(u + 0.2, 0, 1)
+            crest = 0.045 + 0.071 * breadth
+            roll = np.exp(-(((lat - crest) / (0.017 + 0.052 * breadth)) ** 2)) * breadth
+            radii = (0.01877 if top == 1 else 0.01896) + 0.00031 * roll
             p = base + (n * radii[:, :, None]).reshape(-1, 3) @ q.T
             # A dark tear line, a roll of yellow skin, then the dull
             # palpebral fold. Let the gold fade into both corners.
-            roll = np.exp(-(((lat - 0.097) / 0.041) ** 2)) * (1 - 0.56 * phi**2)
-            fleck = 1 + 0.14 * np.sin(45 * phi + 47 * lat) + 0.06 * np.cos(22 * phi - 39 * lat)
-            fold = (0.16 + 0.84 * np.clip(lat * 4, 0, 1)) * fleck
-            colors = fold[..., None] * [0.162, 0.086, 0.029]
-            colors += (roll * fleck)[..., None] * [0.89, 0.43, 0.054]
+            fleck = 1 + 0.18 * np.sin(45 * phi + 47 * lat) + 0.12 * np.cos(22 * phi - 39 * lat)
+            # Feather-coloured skin returns at the canthi. Keep the
+            # crease continuous into the covered portion of the lid.
+            outer = np.clip((abs(phi) - 0.79) / 0.57, 0, 1)
+            fold = np.clip((lat - 0.056) * 4.2 + outer**2, 0, 1)
+            colors = [0.016, 0.007, 0.002] + fold[..., None] * [0.38, 0.237, 0.082]
+            colors += roll[..., None] * [1.06, 0.59, 0.043]
             if top == 1:
-                colors *= 0.77
+                colors *= 0.75 + 0.16 * np.clip(u, 0, 1)[:, None]
+            join = np.clip(lat * 2.3 + outer * 1.17 - 0.43, 0, 1)[..., None]
+            scales = 1 + 0.26 * np.sin(67 * lat + 21 * u) * np.cos(35 * u - 2 * np.sin(18 * lat))
+            colors += join * (scales[..., None] * [0.53, 0.36, 0.145] - colors)
+            colors *= fleck[..., None]
             colors = colors.reshape(-1, 3)
             rig.add(lids, p, grid(len(lat), len(phi), top < 0), key + "_" + side, color=colors)
         phi = np.linspace(-1.21, 1.21, 17)

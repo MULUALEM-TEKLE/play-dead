@@ -1,8 +1,36 @@
-"""Broad remiges and smaller coverts. Each vane is locked to one deform bone."""
+"""Rigid wing feathers, overlapping rectrices and contour plumage."""
 
 from geometry import np, vec, Y, Z, unit, grid, rotation
 from anatomy import SIDES, WING, plane, fan
 from mathutils.bvhtree import BVHTree
+
+
+class Mantle:
+    """Bind the fine head feathers to the same triangles as the short down."""
+
+    def __init__(self, points, faces, normals, weights):
+        self.bvh = BVHTree.FromPolygons(points.tolist(), faces.tolist(), all_triangles=True)
+        self.points, self.faces = points, faces
+        self.normals, self.weights = normals, weights
+
+    def comb(self, p, direction, wide):
+        # Project each rib independently. One rigid head joint would pull
+        # the roots clear of the neck when the skull yaws during a stare.
+        hits = [self.bvh.find_nearest(point) for point in p.reshape(-1, 3)]
+        surface = np.array([h[0] for h in hits])
+        tri = self.faces[[h[2] for h in hits]]
+        d = self.points[tri] - surface[:, None]
+        areas = np.linalg.norm(np.cross(np.roll(d, 1, 1), np.roll(d, -1, 1)), axis=2)
+        bary = areas / areas.sum(1, keepdims=True)
+        weights = np.einsum("ij,ijk->ik", bary, self.weights[tri])
+        normal = unit(np.einsum("ij,ijk->ik", bary, self.normals[tri]))
+        # The root is buried, the folded sides sit below the shaft, and
+        # the narrow last row lifts just clear of the underlying mantle.
+        lift = np.array([-0.005, -0.0014, 0.0008, 0.0029]) * (0.46 + 85 * wide)
+        height = lift[:, None] - np.array([0.0007, 0, 0.0007])
+        points = surface + normal * height.reshape(-1, 1)
+        normals = unit(normal + np.tile(np.outer([-0.09, 0, 0.09], direction), (4, 1)))
+        return points, normals, weights
 
 
 def card(
@@ -19,11 +47,16 @@ def card(
     bend=0.006,
     guide=None,
     flight=False,
+    mantle=None,
+    rectrix=False,
 ):
     if short and guide is None:
         # Rounded overlapping rows of coverts are much wider than hackles.
         t = np.array([0, 0.41, 0.68, 0.84, 0.944, 0.985, 0.999])
         w = np.array([0.58, 0.98, 1, 0.91, 0.68, 0.41, 0.062])
+    elif mantle:
+        t = np.array([0, 0.45, 0.76, 0.999])
+        w = np.array([0.48, 1, 0.60, 0.036])
     elif short:
         t = np.array([0, 0.52, 0.84, 0.999])
         w = np.array([0.57, 1, 0.61, 0.025])
@@ -34,6 +67,8 @@ def card(
             # Broad bases seal the fan. The outer fingers narrow abruptly
             # beyond the greater coverts, then sweep back to fine points.
             w *= [1, 1.07, 1.04, 0.83, 0.56, 0.46, 0.39, 0.33, 0.35]
+        if rectrix:
+            w[-4:] = [0.61, 0.35, 0.21, 0.035]
     if flight:
         w[0] = 0.15
     across = unit(across)
@@ -55,13 +90,25 @@ def card(
     # The second half of the atlas carries the dark flight feathers.
     uv[:, 0] = (uv[:, 0] + (color[0] < 0.25)) * 0.5
     normals = None
+    if rectrix:
+        # Darken the buried edges and vary the phase of the fine barbs.
+        uv[:, 1] = 0.995 - (0.995 - uv[:, 1]) * (0.95 + 0.045 * np.sin(root[0] * 825))
+        shade = (0.75 + 0.25 * t[:, None]) * np.array([0.68, 1, 0.81])
+        color = shade.reshape(-1, 1) * color
     if flight:
         # Local occlusion at the overlap persists when the vane is small.
         shade = 0.74 + 0.26 * np.clip(t * 1.75, 0, 1)
         color = np.repeat(shade, 3)[:, None] * color
         # Keep the convex sheen at a sub-millimetre geometric thickness.
         normals = np.tile(unit(n + np.outer(x, across) * 0.24), (len(t), 1))
-    if guide is not None:
+    if mantle:
+        p, normals, bone = mantle.comb(p, across, wide)
+        # Short feathers meeting the dark breast sit in the shadow of
+        # the ruff. Let their edges pick up some of that falloff.
+        collar = np.clip((0.671 - p[:, 1]) / 0.035, 0, 1)
+        shade = 1 - collar * np.tile([0.52, 0.25, 0.43], len(t))
+        color = shade[:, None] * color
+    elif guide is not None:
         normals = unit(n * 0.24 + guide * 0.76 + np.outer(x, across) * 0.12)
         normals = np.tile(normals, (len(t), 1))
     rig.add(
@@ -155,20 +202,24 @@ def wings(rig, mat, rng):
                         )
     for j in range(12):
         k = j - 5.5
-        # The outer pair nests inside the folded primary tips. Drive
-        # the extra span during braking with the three tail controls.
+        # A constant mix along each shaft keeps it straight. Blend the
+        # yaw across neighbours so no pair splits at the control seams.
+        span = k / 5.5
+        tail = {"Tail2": 1 - abs(span), "Tail1" if k < 0 else "Tail3": abs(span)}
         a = vec(k * 0.0055, 0.245 - 0.005 * abs(k), -0.235)
-        q = rotation(-24 + rng.uniform(-1.5, 1.5), k * -1.04)
+        q = rotation(-24 + rng.uniform(-0.43, 0.43), k * -0.96)
+        length = 0.444 - 0.066 * span**2 + 0.006 * np.sin(4.2 * j)
         card(
             rig,
             mat,
-            "Tail" + str(j // 4 + 1),
+            tail,
             a,
-            -q[:, 2] * (0.438 - 0.007 * abs(k)),
+            -q[:, 2] * length,
             q[:, 0],
-            0.044 - 0.0008 * abs(k),
+            0.039 - 0.004 * abs(span),
             vec(1, 0.95, 0.84) * rng.uniform(0.83, 1),
             bend=0.016,
+            rectrix=True,
         )
 
 
@@ -218,12 +269,10 @@ def leading_edge(rig, mat, side, s):
     rig.add(mat, points, grid(len(ribs), steps, s < 0, True), key, uv, colors)
 
 
-def ruff(rig, mat, rng, points, faces):
-    # The crown follows the skull. Short rows below follow the neck
-    # or the radial ruff controls used by the surrounding mantle.
-    bvh = BVHTree.FromPolygons(points.tolist(), faces.tolist(), all_triangles=True)
-    throat(rig, mat, rng, bvh)
-    trousers(rig, mat, rng, bvh)
+def ruff(rig, mat, rng, points, faces, normals, weights):
+    mantle = Mantle(points, faces, normals, weights)
+    throat(rig, mat, rng, mantle)
+    trousers(rig, mat, rng, mantle.bvh)
     for row, (y, n, length, width) in enumerate(
         [
             (0.775, 47, 0.043, 0.012),
@@ -240,7 +289,7 @@ def ruff(rig, mat, rng, points, faces):
             if a[2] > 0.23:
                 continue
             origin = vec(0, h, 0.158 + max(0, h - 0.762) * 0.24)
-            hit, normal, _, _ = bvh.ray_cast(origin, a, 0.165)
+            hit, normal, _, _ = mantle.bvh.ray_cast(origin, a, 0.165)
             if not hit:
                 continue
             pos = np.array(hit)
@@ -249,28 +298,29 @@ def ruff(rig, mat, rng, points, faces):
             side = unit(np.cross(Y, guide))
             d = -Y - Z * (0.28 + max(0, (h - 0.752) * 11)) + side * rng.uniform(-0.3, 0.3)
             d = unit(d - guide * (d @ guide) + guide * rng.uniform(0.03, 0.24))
-            base = vec(0.99, 0.967, 0.92) * rng.uniform(0.72, 1.04)
+            base = vec(1, 0.98, 0.92) * rng.uniform(0.88, 1.02)
             card(
                 rig,
                 mat,
-                "Head",
-                pos - 0.015 * guide,
-                d * length * 0.86 * rng.uniform(0.77, 1.25),
-                side,
-                width * rng.uniform(0.44, 0.8),
+                None,
+                pos,
+                d * length * 0.79 * rng.uniform(0.77, 1.25),
+                np.cross(guide, d),
+                width * rng.uniform(0.24, 0.54),
                 base,
                 short=True,
                 bend=0.002,
                 guide=guide,
+                mantle=mantle,
             )
 
 
-def throat(rig, mat, rng, bvh):
+def throat(rig, mat, rng, mantle):
     # Roots disappear into the white mantle. Stagger the exposed tips
     # between rows and comb the cheek tufts back from the commissure.
     for row, (y, count, length, size) in enumerate(
         [
-            (0.675, 39, 0.055, 0.013),
+            (0.675, 39, 0.043, 0.008),
             (0.701, 42, 0.055, 0.013),
             (0.733, 46, 0.049, 0.012),
             (0.765, 51, 0.038, 0.011),
@@ -282,26 +332,26 @@ def throat(rig, mat, rng, bvh):
             if radial[2] < -0.49 or (row >= 1 and radial[2] > 0.63):
                 continue
             root = vec(0, y + rng.uniform(-0.009, 0.009), 0.15)
-            hit, normal, _, _ = bvh.ray_cast(root, radial, 0.176)
+            hit, normal, _, _ = mantle.bvh.ray_cast(root, radial, 0.176)
             if hit is None:
                 continue
             guide = unit(0.36 * np.array(normal) + 0.64 * radial)
             side = unit(np.cross(Y, guide))
-            comb = -Y + side * (np.sin(a) * (0.21 + 0.09 * row) + rng.uniform(-0.23, 0.23))
+            comb = -Y + side * (np.sin(a) * (0.32 + 0.09 * row) + rng.uniform(-0.31, 0.31))
             d = unit(comb - guide * (comb @ guide) + guide * rng.uniform(0.11, 0.18))
-            bone = f"Hackle{round(a * 4 / np.pi) % 8}" if row < 2 else ["Neck6", "Head"][row - 2]
             card(
                 rig,
                 mat,
-                bone,
-                np.array(hit) - guide * 0.0075,
-                d * length * rng.uniform(0.68, 1.1),
-                side,
-                size * rng.uniform(0.4, 0.82),
-                vec(1, 0.99, 0.95) * rng.uniform(0.93, 1.01),
+                None,
+                np.array(hit),
+                d * length * rng.uniform(0.53, 1.02),
+                np.cross(guide, d),
+                size * rng.uniform(0.22, 0.55),
+                vec(1, 0.95, 0.81) * rng.uniform(0.81, 1.01),
                 short=True,
                 bend=0.001,
                 guide=guide,
+                mantle=mantle,
             )
 
 

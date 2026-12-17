@@ -57,8 +57,11 @@ def body(rig):
         radius = np.hypot(u, (v - s * u * 0.12) * 1.1)
         mask = (1 - smooth(0.010, 0.017, radius)) * smooth(-0.003, 0.005, w)
         p[:] -= np.outer(mask * np.maximum(0, w - 0.008), q[:, 2])
-        shelf = np.exp(-((v - 0.012 - s * 0.19 * u) / 0.006) ** 2 - (u / 0.019) ** 4)
-        p[:] += np.outer(shelf * smooth(0.004, 0.013, w), q @ [0, -0.0024, 0.0031])
+        shelf = np.exp(-((v - 0.011 - s * 0.19 * u) / 0.006) ** 2 - (u / 0.019) ** 4)
+        p[:] += np.outer(shelf * smooth(0.004, 0.013, w), q @ [0, -0.0037, 0.0043])
+        # Bring the feathered skin forward to meet the lid's nasal fold.
+        corner = np.exp(-((s * u + 0.015) / 0.005) ** 2 - ((v - 0.001) / 0.008) ** 2)
+        p[:] += np.outer(corner * smooth(0.003, 0.011, w), q @ [s * 0.0016, -0.0004, 0.0035])
     weights = np.zeros((len(p), len(rig.names)), "f")
     joints = ["Hips", "Spine1", "Spine2", "Spine3"] + [f"Neck{j+1}" for j in range(6)] + ["Head"]
     h = y + 0.17 * np.minimum(0, z + 0.02)
@@ -92,7 +95,7 @@ def body(rig):
     weights[:, rig.index["UpperBill"]] += bill
     jaw = bill * smooth(0.265, 0.302, z) * (1 - smooth(0.326, 0.353, z)) * smooth(0.745, 0.774, y)
     gape(rig, mat, p, ids, f, uv, n, weights, jaw)
-    return p, ids[f]
+    return p, ids[f], n, weights
 
 
 def feet(rig):
@@ -147,13 +150,13 @@ def feet(rig):
 
 def build(folder):
     rig = Eagle(folder, layout())
-    points, faces = body(rig)
+    mantle = body(rig)
     face(rig)
     feet(rig)
     rng = np.random.default_rng(413)
     mat = feathers(rig)
     wings(rig, mat, rng)
-    ruff(rig, mat, rng, points, faces)
+    ruff(rig, mat, rng, *mantle)
     rig.finish()
     print(len(rig.names) - 1, "bones", {k: sum(len(t["f"]) for t in ts) for k, ts in rig.parts.items()})
     return rig

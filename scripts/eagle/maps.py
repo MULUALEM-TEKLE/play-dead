@@ -78,12 +78,18 @@ def maps(folder):
         - 0.21 * (1 - y) ** 2
         + 0.055 * np.sin(y * 6)
     )
-    # The white plumage sits on a white mantle. Keep the shaft subtle
-    # and the barbs pale to the root, including the shadowed half-vane.
-    floss = np.sin(317 * w + 4 * x) + 0.52 * np.sin(541 * w - x)
-    white = 0.952 + 0.032 * fringe + 0.031 * floss + 0.029 * shaft
-    white += 0.041 * s**4 - 0.026 * (x < 0) + grain
-    light = np.stack([white, white * 0.988, white * 0.958, alpha], 2)
+    # Keep a soft shadow beside the pale shaft even when a white feather
+    # spans only 10–20 pixels. Curved bundles open into ragged edge barbs.
+    comb = y - (0.24 - 0.155 * y) * (s + 0.13 * x - 0.35 * s**2)
+    floss = np.sin(159 * comb + 2 * x) + 0.54 * np.cos(271 * comb - x)
+    bundles = np.cos(68 * comb + 0.7 * np.sin(123 * comb + 4 * x))
+    hollow = np.exp(-(((x + 0.13) / 0.16) ** 2))
+    white = 0.89 + 0.029 * fringe + 0.046 * floss + 0.035 * bundles + grain
+    white += 0.1 * shaft + 0.067 * np.exp(-((x / 0.086) ** 2)) - 0.115 * hollow
+    white += 0.06 * s**4 - 0.043 * (x < 0) + 0.046 * y
+    fringe_limit = 0.91 + 0.056 * fringe + 0.06 * bundles + 0.085 * floss
+    tips = alpha & (fray < fringe_limit)
+    light = np.stack([white, white * 0.987, white * 0.958, tips], 2)
     # Retain low-frequency variation after the atlas is mipmapped down to
     # a couple of dozen pixels per feather. The scalloped tawny margin on
     # each covert continues the pattern of the original mantle.
