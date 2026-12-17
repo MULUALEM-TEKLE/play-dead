@@ -192,7 +192,7 @@ export class SoundEngine {
     osc.stop(now + 0.3);
   }
 
-  playCue({ type, gain = 1, dist = 0, pan = 0, len = 0.6 }, now = this.ctx.currentTime) {
+  playCue({ type, gain = 1, dist = 0, pan = 0, len = 0.6, at = 0.3 }, now = this.ctx.currentTime) {
     const level = gain / (1 + Math.max(0, dist - 0.5) * 0.24);
     const air = (delay, dur, attack, from, to, q, volume) =>
       this._air(now + delay, dur, attack, from, to, q, volume * level, pan * 0.76);
@@ -229,12 +229,12 @@ export class SoundEngine {
         air(0, 0.24, 0.03, 2600, 700, 1.2, 0.55);
         break;
       case 'peck':
-        // Caught by the eagle: wing beat, then two pecks on the glass.
+        // Caught by the eagle: wing beat, then two pecks on the glass from peckTime.
         air(0, 0.32, 0.08, 680, 130, 0.78, 0.8);
-        for (const [at, v] of [[0.3, 1], [0.62, 0.6]]) {
-          air(at, 0.05, 0.002, 5200, 2400, 2.5, 0.9 * v);
-          air(at, 0.12, 0.004, 900, 300, 1.4, 0.7 * v);
-          air(at + 0.02, 0.35, 0.01, 7000, 3000, 3, 0.25 * v);
+        for (const [hit, v] of [[at, 1], [at + 0.32, 0.6]]) {
+          air(hit, 0.05, 0.002, 5200, 2400, 2.5, 0.9 * v);
+          air(hit, 0.12, 0.004, 900, 300, 1.4, 0.7 * v);
+          air(hit + 0.02, 0.35, 0.01, 7000, 3000, 3, 0.25 * v);
         }
         break;
       case 'huff':

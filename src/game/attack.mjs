@@ -1,12 +1,13 @@
 // The attack when you are caught: one jolt per caught verdict, then the card.
 // Pure timing. The overlay draws it and the sound engine plays its cues.
 import { ROUND_PHASES as P } from './bear-round.mjs';
+import { peckTime } from './vulture-round.mjs';
 
 export const ATTACK_SEC = 1.6;
 export const BEAR_ATTACK_SEC = 2.0; // the bear's own attack clip, swipe at about 1 s
 export const CALM_BPM = 64;
-// Hit times when nothing in the scene reports one: the drawn paw and the eagle.
-const DRAWN_HIT = { bear: 0.36, eagle: 0.3 };
+// Hit times when the scene reports none: the felt bear and the eagle's peck.
+const FIXED_HIT = { bear: 0.36, eagle: peckTime };
 
 export class AttackDirector {
   constructor() { this.reset(); }
@@ -39,7 +40,7 @@ export class AttackDirector {
       this.swipe = this.kind === 'bear' ? swipe : null;
       const bpm = snap.displayPulse;
       this.bpm = Number.isFinite(bpm) && bpm > 30 && bpm < 220 ? Math.round(bpm) : null;
-      cues.push({ type: this.kind === 'bear' ? 'roar' : 'peck' });
+      cues.push(this.kind === 'bear' ? { type: 'roar' } : { type: 'peck', at: peckTime });
       cues.push({ type: 'heart', gain: 0.8 });
       return cues;
     }
@@ -48,7 +49,7 @@ export class AttackDirector {
     if (this.hitAt === null) {
       const real = this.kind === 'bear' && swipe;
       // ponytail: a paw that never crosses the lens still tears at 1.4 s.
-      if (real ? swipe.hit || this.t >= 1.4 : this.t >= DRAWN_HIT[this.kind]) {
+      if (real ? swipe.hit || this.t >= 1.4 : this.t >= FIXED_HIT[this.kind]) {
         this.hitAt = this.t;
         this.swipe = real ? swipe : null;
         if (this.kind === 'bear') cues.push({ type: 'claw' });
