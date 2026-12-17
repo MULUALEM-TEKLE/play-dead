@@ -5,7 +5,10 @@ dist/
 .DS_Store
 
 # Own local bear model (kept out of git for now)
-assets/own/
+assets/own/*
+# Our own bald eagle (Meshy model we own) is committed; see EAGLE-SOURCES.md.
+!assets/own/eagle*.glb
+!assets/own/EAGLE-SOURCES.md
 
 # Licensed animal assets and keys (never commit or push)
 assets/licensed/
@@ -15,4 +18,4 @@ index.bin
 *.glb
 *.fbx
 *.blend
-
+!assets/own/eagle*.glb
