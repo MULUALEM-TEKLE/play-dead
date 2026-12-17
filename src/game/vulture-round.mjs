@@ -1,3 +1,5 @@
+import birds from '../../scripts/eagle/profile.cjs';
+
 // The only clock for the instructions, the two stares and the visit.
 export const VISIT = Object.freeze({
   REST: 'rest',
@@ -21,7 +23,7 @@ export const VISIT_SECONDS = Object.freeze({
 
 // Seconds into the caught dive when the eagle's beak hits the lens. The
 // screen crack and the peck sound start here; set it from the eagle clip.
-export const peckTime = 0.3;
+export const peckTime = birds.eagle.peckTime;
 
 export function isStare(phase) {
   return phase === VISIT.STARE_1 || phase === VISIT.STARE_2;

@@ -12,7 +12,15 @@ Play Dead: lie still in the snow while a brown bear and then a bald eagle inspec
 
 ## Blocked / waiting
 
-- The eagle worker (branch `pd-eagle`) sets `peckTime` in `src/game/vulture-round.mjs` from its 3D dive clip. Until then the crack starts at 0.30 s.
+- The model files remain local under the asset guard. For a playable distribution, include the owned eagle with the owned bear and spruces. Leave the licensed development model out.
+
+## Bald eagle on `MULUALEM-TEKLE/pd-eagle`
+
+The eagle branch includes `pd-game` through `d2dc4ad`. The host now loads `assets/own/eagle.glb` by the fixed id in `scripts/eagle/profile.cjs`. The visit still owns the two stares, blink allowance, text, snow contact and camera. Its crack cue uses `peckTime` from the attack, frame 18 at 60 Hz. The game branch supplies the overlay in `b5dbd41`.
+
+- Install `_/eagle/eagle-runtime.zip` at the game root. It contains the GLB and `assets/own/EAGLE-SOURCES.md`. This is a separate handoff alongside the source branch. A checkout without the GLB ends after the bear.
+- [Build and review instructions](scripts/eagle/README.md) cover the offline Blender pipeline, the editable scene in `_/eagle/editable.zip`, the 16 actions and the muted simulation. [Source record](scripts/eagle/EAGLE-SOURCES.md) lists the two Meshy tasks, 49 credits, and the CC0 motion study. Keep the approved source and reference in `_/eagle/`.
+- Local evidence and measurements are in `_/shots/2026-12-17-1452-eagle/report.md`. The 40,903-triangle export and live visit pass the 10 mm motion test at 48 and 60 Hz. The standalone shadowed actor ran under 3 ms per frame in warmed 1080p batches on this Mac.
 
 ## Decisions (last 2 weeks)
 
@@ -26,7 +34,6 @@ Play Dead: lie still in the snow while a brown bear and then a bald eagle inspec
 
 ## Next
 
-- Merge the eagle worker's clip and set `peckTime`.
 - Re-run the attack bench on a quiet machine: other work loaded the GPU during every run (worst attack frame 24.5 ms at load 47, 85 ms at load 137).
 - Optional bear clips: a step back and a grumpy turn before the walk-off.
 - Camera test 4: replay the new logs with `node scripts/replay-round.mjs <log>` and check the talk calibration on more players.

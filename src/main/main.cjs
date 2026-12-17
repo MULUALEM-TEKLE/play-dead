@@ -274,14 +274,14 @@ function createWindow() {
   return win;
 }
 
-// One fixed development asset. Never expose a filesystem path or URL
-// to the renderer or include the seller file in the bundle.
+// One owned asset. Keep the renderer's visit request parameter-free.
+const visitor = require('../../scripts/eagle/profile.cjs').eagle;
 ipcMain.handle('playdead:visit', async event => {
-  if (app.isPackaged || SCENE_MODE !== 'bear-round' ||
+  if (SCENE_MODE !== 'bear-round' ||
       event.sender !== mainWindow?.webContents ||
       event.senderFrame?.url !== 'playdead://app/src/renderer/index.html') return null;
   try {
-    const bytes = await fs.promises.readFile(path.join(APP_ROOT, 'assets/licensed/buzzard-stylized.glb'));
+    const bytes = await fs.promises.readFile(path.join(APP_ROOT, visitor.asset));
     return bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength);
   } catch {
     return null;
