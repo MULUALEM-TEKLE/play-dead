@@ -1,6 +1,6 @@
 # Handoff
 
-Updated: 17 Dec 2026 16:15, after the sound commit, worker task_6445f23442b2 (item 656 sound + polish, done).
+Updated: 17 Dec 2026 16:30, after the eagle merge, worker task_d732c33e2d56 (done).
 
 ## Goal
 
@@ -8,7 +8,7 @@ Play Dead: lie still in the snow while a brown bear and then a bald eagle inspec
 
 ## In flight
 
-- `MULUALEM-TEKLE/pd-game`, worker task_d732c33e2d56: merge pd-eagle 2a8806d, eagle sounds on its clip contacts, eagle GLB in git, soft paw snow, eagle-caught film.
+- None. Eagle merge round done; evidence in `_/shots/2026-12-17-1614-eagle-merge/`.
 
 ## Blocked / waiting
 
@@ -24,6 +24,8 @@ Merged into `pd-game` on 17 Dec. The host now loads `assets/own/eagle.glb` by th
 
 ## Decisions (last 2 weeks)
 
+- 17 Dec: our own bald eagle (`assets/own/eagle.glb`, Meshy) is in git; the guard allows only `assets/own/eagle*.glb`. The bear and the WildMesh bird stay out.
+- 17 Dec: eagle sounds fire when the visit clip clock crosses the contacts in `src/scene/eagle-sound-contacts.json`; check with `node scripts/eagle/check-cues.mjs <run.json>`.
 - 17 Dec: sound = ElevenLabs takes through fal only (v3, about $0.64), mastered by `node scripts/sound/master.mjs` from `_/sound-takes/` into `assets/sound/` (+ `SOURCES.md`). HRTF sources from each cue's dist and pan, bags with no repeats, ambience duck under close bear sounds, chain clip at −1 dBFS. Nobody has listened yet.
 - 17 Dec: paw steps keep the contact-frame trigger; the step cue now carries `paw` and `speed`. Check sync with `node scripts/sound/check-run.mjs <dir> won` after a capture (it reads `won-steps.wav`).
 - 17 Dec: claw marks are four curved tears on the paw's arc (drawn live for 0.15 s, then cached). Paw skin snow shows only in the walk-off (`uSnowSkin`).
