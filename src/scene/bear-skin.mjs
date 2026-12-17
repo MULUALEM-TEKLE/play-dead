@@ -80,6 +80,9 @@ const SKIN = /* glsl */ `
   #if defined(BEAR_FACE) || defined(BEAR_PAWS)
     uniform highp sampler3D uPores;
   #endif
+  #ifdef BEAR_PAWS
+    uniform float uSnowSkin;
+  #endif
   #ifdef BEAR_FACE
     uniform mat3 uSkull;
   #endif
@@ -98,6 +101,10 @@ const SKIN = /* glsl */ `
         vec3 grad = (field.rgb - 0.5) + 0.6 * (fine.rgb - 0.5);
         n = normalize(n - grad * 0.9 * paw);
         albedo *= mix(1., 0.62 + 0.42 * field.a + 0.26 * fine.a, paw);
+        // Packed powder: white at the sole, in patches, thinning up the leg.
+        float pack = uSnowSkin * (1. - smoothstep(0.015, 0.13, vBind.y))
+          * smoothstep(0.25, 0.6, field.a + 0.35 * (1. - smoothstep(0., 0.05, vBind.y)));
+        albedo = mix(albedo, vec3(0.80, 0.83, 0.88), pack);
       }
     #endif
     float sun = smoothstep(-0.26, 0.95, dot(n,uSunDir));
@@ -184,7 +191,7 @@ export function enhanceBearBaseMaterial(mesh, analysis, uniforms, options = {}) 
   if (!lid) mat.defines.BEAR_PAWS = 1;
   if (analysis?.hasAuthoredMask) mat.defines.BROWN_COAT = 1;
   mat.onBeforeCompile = (shader) => {
-    for (const key of ['uSunDir','uSunColor','uFillDir','uFillColor','uPores','uSkull']) {
+    for (const key of ['uSunDir','uSunColor','uFillDir','uFillColor','uPores','uSkull','uSnowSkin']) {
       shader.uniforms[key] = uniforms[key];
     }
     shader.vertexShader = shader.vertexShader.replace('#include <common>', `

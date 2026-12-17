@@ -27,7 +27,7 @@ const pcm = execFileSync('ffmpeg', ['-hide_banner', '-loglevel', 'error', '-i', 
 const x = new Float32Array(pcm.buffer, pcm.byteOffset, pcm.byteLength / 4);
 const start = ((run.first ?? 1) - 1) / FPS;
 // 2 ms energy envelope after a first difference (keeps the step's crunch, drops the wind's rumble).
-const W = 96;
+const W = 48;
 const env = new Float32Array(Math.floor(x.length / W));
 for (let i = 0; i < env.length; i++) {
   let s = 0;
@@ -36,10 +36,13 @@ for (let i = 0; i < env.length; i++) {
 }
 const db = v => 10 * Math.log10(v + 1e-14);
 function onset(at) {
-  const i0 = Math.round((at - start - 0.05) * SR / W), i1 = Math.round((at - start + 0.06) * SR / W);
-  if (i0 < 50 || i1 >= env.length) return null;
-  const before = [...env.slice(i0 - 50, i0)].sort((a, b) => a - b)[25];
-  for (let i = i0; i < i1; i++) if (db(env[i]) - db(before) > 9) return start + i * W / SR;
+  // The quietest 1 ms in the 60 ms before the contact is the floor (a tail may still ring);
+  // the onset is the first 1 ms that rises 12 dB over it, from 40 ms before to 60 ms after.
+  const c = Math.round((at - start) * SR / W);
+  const i0 = c - 40, i1 = c + 60;
+  if (c - 60 < 0 || i1 >= env.length) return null;
+  const floor = Math.min(...env.slice(c - 60, c - 40));
+  for (let i = i0; i < i1; i++) if (db(env[i]) - db(floor) > 12 && db(env[i]) > -90) return start + i * W / SR;
   return null;
 }
 const steps = run.events.filter(e => e.cue.type === 'step' && e.cue.who !== 'eagle');

@@ -296,6 +296,7 @@ export class BearCloseScene {
       uSideRimDir: { value: new THREE.Vector3(-0.84, 0.36, -0.40).normalize() },
       uBlinkMask: { value: 1.0 },
       uSnowCling: { value: 0 }, // snow stuck to the paws and lower legs, 0..1
+      uSnowSkin: { value: 0 }, // packed snow on the paw skin in the walk-off, 0..1
     };
 
     this._restBoneQuats = new Map();

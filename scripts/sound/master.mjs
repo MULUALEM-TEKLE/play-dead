@@ -149,7 +149,7 @@ for (const clip of spec.clips) {
     for (const take of [1, 2, 3]) {
       const x = decode(path.join(takes, `${id}-${take}.mp3`));
       report.push({ id, take, ...measure(x), kept: true });
-      for (const hit of slice(x, id === 'eagle-wings-approach' ? { gap: 0.18, max: 0.5, rel: 0.25 } : id === 'bear-sniff-close' ? { gap: 0.12, max: 0.45, rel: 0.2 } : {})) {
+      for (const hit of slice(x, id === 'bear-steps-powder' ? { max: 0.4 } : id === 'eagle-wings-approach' ? { gap: 0.18, max: 0.5, rel: 0.25 } : id === 'bear-sniff-close' ? { gap: 0.12, max: 0.45, rel: 0.2 } : {})) {
         const m = measure(hit);
         if (!m.clipped && hit.length > 0.15 * SR) hits.push({ hit, loud: m.loud });
       }
