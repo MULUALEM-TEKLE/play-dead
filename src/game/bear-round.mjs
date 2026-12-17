@@ -120,7 +120,7 @@ export const DEFAULT_CONFIG = Object.freeze({
   breathePause2Sec: 5.5,
   sniff2HoldSec: 7.0,
   victoryDepartSec: 3.0,
-  failOffendedSec: 2.2,
+  failOffendedSec: 1.6, // = ATTACK_SEC in attack.mjs
 
   // Judging thresholds (breathActivityThreshold is calibrated from player's own calm breath)
   breathActivityThreshold: 0.42,

@@ -4,7 +4,8 @@
  * Context-isolated Electron preload bridge for Play Dead.
  * Exposes ONLY sanitized signal events, camera start/stop controls, and
  * tune-mode numeric logging (active only when started with --tune).
- * Never exposes the Presage API key or raw camera video frames.
+ * Never exposes the Presage API key. Camera pictures reach the page only as
+ * small mirror frames while the player turns "Show me" on; they are drawn, never stored.
  */
 
 const { contextBridge, ipcRenderer } = require('electron');
@@ -26,6 +27,12 @@ contextBridge.exposeInMainWorld('playDeadApi', Object.freeze({
     const handler = (_event, err) => callback(err);
     ipcRenderer.on('playdead:sdkError', handler);
     return () => ipcRenderer.removeListener('playdead:sdkError', handler);
+  },
+  setMirror: (on) => ipcRenderer.send('playdead:setMirror', Boolean(on)),
+  onMirrorFrame: (callback) => {
+    const handler = (_event, frame) => callback(frame);
+    ipcRenderer.on('playdead:mirrorFrame', handler);
+    return () => ipcRenderer.removeListener('playdead:mirrorFrame', handler);
   },
   onCameraState: (callback) => {
     const handler = (_event, state) => callback(state);

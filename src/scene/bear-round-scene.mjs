@@ -30,7 +30,7 @@ export const REAL_BEAR_TIMING = Object.freeze({
   valleySec: 9,
   approachSec: 23,
   victoryDepartSec: 6.3,
-  failOffendedSec: 5.9,
+  failOffendedSec: 1.6, // = ATTACK_SEC: the attack plays, then the card.
 });
 
 const PLAYER_LIDS_VERTEX = /* glsl */ `

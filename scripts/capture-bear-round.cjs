@@ -30,7 +30,7 @@ module.exports = async function capture(win, app) {
   const stamp = new Date(date - date.getTimezoneOffset()*60000).toISOString()
     .slice(0,19).replace(/[-:]/g,'').replace('T','-');
   const preview = process.env.PLAY_DEAD_PREVIEW === '1';
-  const dir = path.join('_','shots',stamp + (preview ? '-preview' : '-game'));
+  const dir = process.env.PLAY_DEAD_SHOT_DIR || path.join('_','shots',stamp + (preview ? '-preview' : '-game'));
   fs.mkdirSync(dir,{recursive:true});
   console.log('Saving to',dir);
   const file = name => path.join(dir,name);
@@ -39,7 +39,7 @@ module.exports = async function capture(win, app) {
     throw new Error('Need a visible muted 1920×1080 window');
   const bird = await js('roundQA.hasVulture');
   console.log('Second visit',bird);
-  const routes = bird ? ['won','bear','bird'] : ['won','bear'];
+  const routes = (process.env.PLAY_DEAD_ROUTES?.split(',') ?? ['won','bear','bird']).filter(r => bird || r !== 'bird');
   if (!preview && process.env.PLAY_DEAD_VIDEO_ONLY !== '1') {
     // Allow the consent screen to paint before clicking Play. Time
     // everything from Start Check through the result, including scene cuts.
@@ -74,6 +74,10 @@ module.exports = async function capture(win, app) {
     ['bear','fail_offended',4.8,'04-bear-sitting'],
     ['won','land',5.7,'05-vulture-standing'],
     ['won','stare_1',1.1,'06-vulture-eye'],
+    ['bear','fail_offended',0.36,'att-1-bear-swipe'],
+    ['bear','fail_offended',1.1,'att-2-claw-marks'],
+    ['bird','flustered',0.8,'att-3-eagle-crack'],
+    ['bear','fail_offended',0.86,'att-4-red-pulse-peak'],
   ];
   const clipsOnly = process.env.PLAY_DEAD_CLIPS_ONLY === '1';
   for (const route of routes) {
@@ -84,7 +88,7 @@ module.exports = async function capture(win, app) {
     const frames = [];
     let state, last, first;
     while ((state?.frame ?? 0)<180*30 && !state?.done) {
-      const skipTo = route==='bear' ? 65 : route==='bird' ? 107 : 0;
+      const skipTo = route==='bear' ? 65 : route==='bird' ? 109 : 0;
       if (!state && !preview && skipTo) {
         // Advance in short batches. Keep the renderer responsive while
         // sampling every cue and both channels before the clip starts.

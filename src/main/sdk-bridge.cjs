@@ -23,7 +23,36 @@ function getSdkPackage() {
   return { core, messages };
 }
 
+// SDK PixelFormat: 0 RGB, 1 BGR, 2 RGBA, 3 BGRA.
+const MIRROR_W = 320, MIRROR_H = 180, MIRROR_MS = 66;
+
 class MainSdkBridge {
+  // cb(frame) receives { width, height, data: RGBA Uint8Array } about 15 times a second.
+  setMirror(cb) { this.mirrorCb = cb || null; }
+
+  _sendMirror(buf, width, height, stride, pixelFormat) {
+    const now = Date.now();
+    if (now - (this._mirrorAt || 0) < MIRROR_MS || !width || !height) return;
+    this._mirrorAt = now;
+    const bpp = pixelFormat >= 2 ? 4 : 3, bgr = pixelFormat === 1 || pixelFormat === 3;
+    const row = stride || width * bpp;
+    const out = new Uint8Array(MIRROR_W * MIRROR_H * 4);
+    // Cover-fit crop to 16:9, nearest sample.
+    const scale = Math.min(width / MIRROR_W, height / MIRROR_H);
+    const ox = (width - MIRROR_W * scale) / 2, oy = (height - MIRROR_H * scale) / 2;
+    for (let y = 0; y < MIRROR_H; y++) {
+      const sy = Math.min(height - 1, Math.floor(oy + y * scale)) * row;
+      for (let x = 0; x < MIRROR_W; x++) {
+        const si = sy + Math.min(width - 1, Math.floor(ox + x * scale)) * bpp, di = (y * MIRROR_W + x) * 4;
+        out[di] = buf[bgr ? si + 2 : si];
+        out[di + 1] = buf[si + 1];
+        out[di + 2] = buf[bgr ? si : si + 2];
+        out[di + 3] = 255;
+      }
+    }
+    this.mirrorCb({ width: MIRROR_W, height: MIRROR_H, data: out });
+  }
+
   constructor(apiKey) {
     // Keep the secret strictly private via getterless WeakMap / closure or non-enumerable private slot.
     let secretKey = typeof apiKey === 'string' && apiKey.trim().length > 0 ? apiKey.trim() : null;
@@ -233,9 +262,11 @@ class MainSdkBridge {
       mapper.onFrameSentThrough(Boolean(sent), tsUs, Date.now());
     });
 
-    // Metadata only: record width/height integers; NEVER read or store pixel buffer!
-    sdk.on('videoOutput', (_buf, width, height) => {
+    // Metadata goes to the mapper. Pixels go only to the on-screen mirror,
+    // downscaled, when the player turns "Show me" on. Never logged or stored.
+    sdk.on('videoOutput', (buf, width, height, stride, pixelFormat) => {
       mapper.onVideoFrameMeta(width, height);
+      if (this.mirrorCb) this._sendMirror(buf, width, height, stride, pixelFormat);
     });
 
     sdk.on('metrics', (buf) => {

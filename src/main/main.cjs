@@ -247,6 +247,11 @@ function createWindow() {
       console.error('[round-capture]', err);
       app.exit(1);
     });
+  } else if (process.env.PLAY_DEAD_START_CHECK_CAPTURE && FORCE_SIMULATED) {
+    require('../../scripts/capture-start-check.cjs')(win, app, process.env.PLAY_DEAD_START_CHECK_CAPTURE).catch(err => {
+      console.error('[start-check]', err);
+      app.exit(1);
+    });
   } else if (process.env.PLAY_DEAD_VERIFY === '1') {
     const runVerifyDriver = require('../../scripts/verify-driver.cjs');
     runVerifyDriver(win, app, { muteAudio: MUTE_AUDIO, tuneMode: TUNE_MODE }).catch((err) => {
@@ -355,6 +360,13 @@ ipcMain.handle('playdead:startLiveCamera', async () => {
       }
     },
   });
+});
+
+// The mirror picture goes only to this window's screen while "Show me" is on.
+ipcMain.on('playdead:setMirror', (_event, on) => {
+  sdkBridge?.setMirror(on ? frame => {
+    if (mainWindow && !mainWindow.isDestroyed()) mainWindow.webContents.send('playdead:mirrorFrame', frame);
+  } : null);
 });
 
 ipcMain.handle('playdead:stopLiveCamera', async () => {

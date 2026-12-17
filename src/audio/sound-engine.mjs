@@ -106,7 +106,30 @@ export class SoundEngine {
     }
   }
 
-  _playHeartbeat(now) {
+  _growl(now, length) {
+    const osc = this.ctx.createOscillator();
+    const lfo = this.ctx.createOscillator();
+    const depth = this.ctx.createGain();
+    const filter = this.ctx.createBiquadFilter();
+    const gain = this.ctx.createGain();
+    osc.type = 'sawtooth';
+    osc.frequency.setValueAtTime(118, now);
+    osc.frequency.exponentialRampToValueAtTime(74, now + length);
+    lfo.frequency.value = 23;
+    depth.gain.value = 16;
+    lfo.connect(depth).connect(osc.frequency);
+    filter.type = 'lowpass';
+    filter.frequency.setValueAtTime(900, now);
+    filter.frequency.exponentialRampToValueAtTime(260, now + length);
+    gain.gain.setValueAtTime(0.001, now);
+    gain.gain.linearRampToValueAtTime(0.34, now + 0.06);
+    gain.gain.exponentialRampToValueAtTime(0.001, now + length);
+    osc.connect(filter).connect(gain).connect(this.masterGain);
+    osc.start(now); lfo.start(now);
+    osc.stop(now + length + 0.02); lfo.stop(now + length + 0.02);
+  }
+
+  _playHeartbeat(now, level = 1) {
 
     const playThump = (offsetSec, freqStart, peakGain) => {
       const osc = this.ctx.createOscillator();
@@ -126,8 +149,8 @@ export class SoundEngine {
     };
 
     // Classic muffled "lub-dub"
-    playThump(0, 74, 0.42);
-    playThump(0.18, 62, 0.28);
+    playThump(0, 74, 0.42 * level);
+    playThump(0.18, 62, 0.28 * level);
   }
 
   // Filtered air, with a fresh offset and pitch for each paw or intake.
@@ -194,12 +217,33 @@ export class SoundEngine {
         break;
       case 'fur': air(0, len, len * 0.28, 640, 300, 0.64, 0.37); break;
       case 'exhale': air(0, 0.64, 0.12, 570, 235, 0.8, 0.52); break;
-      case 'heart': this._playHeartbeat(now); break;
+      case 'heart': this._playHeartbeat(now, gain); break;
+      case 'roar':
+        // Caught by the bear: growl into the lens, a thud and the swipe.
+        this._growl(now, 1.05);
+        air(0, 0.9, 0.06, 420, 140, 0.7, 0.9);
+        air(0.22, 0.2, 0.01, 160, 60, 0.9, 1.1);
+        air(0.26, 0.24, 0.03, 2600, 700, 1.2, 0.55);
+        break;
+      case 'peck':
+        // Caught by the eagle: wing beat, then two pecks on the glass.
+        air(0, 0.32, 0.08, 680, 130, 0.78, 0.8);
+        for (const [at, v] of [[0.3, 1], [0.62, 0.6]]) {
+          air(at, 0.05, 0.002, 5200, 2400, 2.5, 0.9 * v);
+          air(at, 0.12, 0.004, 900, 300, 1.4, 0.7 * v);
+          air(at + 0.02, 0.35, 0.01, 7000, 3000, 3, 0.25 * v);
+        }
+        break;
       case 'huff':
         this._playOffendedHuff(now);
         air(0, 0.52, 0.054, 810, 320, 0.78, 0.72);
         break;
     }
+  }
+
+  play(cues) {
+    if (this.muted || !this.initialized) return;
+    for (const cue of cues) this.playCue(cue);
   }
 
   update(dtSec, snapshot, cues) {

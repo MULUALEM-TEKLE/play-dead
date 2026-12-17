@@ -8,6 +8,9 @@
  */
 
 import { BearRoundEngine, isPulseReadingValid, ROUND_PHASES, TUNE_WARMUP_STEPS } from '../game/bear-round.mjs';
+import { AttackDirector } from '../game/attack.mjs';
+import { AttackOverlay } from './attack-overlay.mjs';
+import { Mirror } from './mirror.mjs';
 import { SimulatedSignalSource } from '../signal/simulated-source.mjs';
 import { createEmptySignalFrame } from '../signal/signal-types.mjs';
 import { TheatreStage } from '../scene/theatre-stage.mjs';
@@ -70,7 +73,6 @@ const els = {
   chkBaseline: $('chk-baseline'),
   chkBaselineDesc: $('chk-baseline-desc'),
   checkHintBar: $('check-hint-bar'),
-  baselineProgressFill: $('baseline-progress-fill'),
   baselinePulseVal: $('baseline-pulse-val'),
   baselineBreathVal: $('baseline-breath-val'),
   baselineQualityVal: $('baseline-quality-val'),
@@ -129,6 +131,38 @@ let fallbackLine = '';
 const engine = new BearRoundEngine();
 const simSource = new SimulatedSignalSource();
 const sound = new SoundEngine({ muted: false });
+const attack = new AttackDirector();
+const attackOverlay = new AttackOverlay($('attack-canvas'), els.canvas, $('attack-heart'));
+const mirror = new Mirror([$('mirror-canvas'), $('corner-mirror-canvas')]);
+let showMeInCheck = true, showMeInPlay = false, mirrorWanted = false;
+api?.onMirrorFrame?.(frame => { if (mirrorWanted) mirror.frame(frame); });
+$('toggle-show-me').addEventListener('change', e => { showMeInCheck = e.target.checked; });
+function toggleShowMeInPlay() {
+  showMeInPlay = !showMeInPlay;
+  $('btn-show-me').setAttribute('aria-pressed', String(showMeInPlay));
+}
+$('btn-show-me').addEventListener('click', toggleShowMeInPlay);
+
+// Start Check: mirror on by default. Play: off by default, a small corner
+// mirror when on, and always while the game pauses for "move back".
+function syncMirror(snap, isCheck, isPlay) {
+  const moveBack = isPlay && snap.pausedWeakSignal && /move back/i.test(snap.weakSignalHint || '');
+  const corner = isPlay && (showMeInPlay || moveBack);
+  const inCheck = isCheck && showMeInCheck;
+  $('mirror-canvas').classList.toggle('hidden', !inCheck);
+  $('corner-mirror').classList.toggle('hidden', !corner);
+  if (corner) {
+    setCheckClass($('corner-outline'), !moveBack);
+    setTextIfChanged($('corner-mirror-line'), moveBack ? 'Move back a little' : '');
+  }
+  const want = (inCheck || corner) && Boolean(snap.signal?.cameraActive);
+  if (want !== mirrorWanted) {
+    mirrorWanted = want;
+    api?.setMirror?.(want);
+    if (!want) mirror.stop();
+  }
+  if (inCheck || corner) mirror.placeholder(performance.now() / 1000);
+}
 
 let activeSourceKind = 'simulated'; // 'sdk' | 'simulated'
 let latestSdkFrame = createEmptySignalFrame('sdk', Date.now());
@@ -448,6 +482,8 @@ function jumpToPractice(partNumber) {
 function retryBearRound() {
   sound.unlockFromGesture();
   engine.retryRound();
+  attack.reset();
+  attackOverlay.clear();
 }
 
 function setTextIfChanged(el, text) {
@@ -504,6 +540,7 @@ function syncScreens(snap) {
   els.screenStartCheck.classList.toggle('hidden', !isCheck);
   els.screenTuneWarmup.classList.toggle('hidden', !isWarmup);
   els.screenResult.classList.toggle('hidden', !isResult);
+  if (enteringResult) els.screenResult.classList.toggle('card-in', attack.active);
 
   els.topHud.classList.toggle('hidden', isConsent);
   els.bottomHud.classList.toggle('hidden', isConsent);
@@ -516,31 +553,28 @@ function syncScreens(snap) {
   if (isCheck) {
     const b = snap.baseline;
     const sig = snap.signal;
+    const framed = b.distanceOk && b.chestOk;
+    const pulseOk = b.pulseBpm !== null || b.breathOnlyMode;
     setCheckClass(els.chkLight, b.lightOk);
-    setCheckClass(els.chkDistance, b.distanceOk);
+    setCheckClass(els.chkDistance, framed);
     setCheckClass(els.chkStillness, b.stillnessOk);
-    setCheckClass(els.chkBaseline, b.ready ? true : b.pulseTimedOut ? false : null);
+    setCheckClass(els.chkBaseline, pulseOk ? true : b.pulseTimedOut ? false : null);
+    els.chkBaseline.classList.toggle('wait', !pulseOk && !b.pulseTimedOut);
+    setTextIfChanged(els.chkBaselineDesc, b.pulseTimedOut ? 'No pulse yet: add front light' : 'Finding your pulse... keep still');
 
-    // Update simple head & chest outline colors (no camera image).
-    setCheckClass(els.svgHeadGroup, b.faceOk && b.lightOk && b.stillnessOk);
+    // The outline turns green when head and upper chest sit inside it.
+    setCheckClass(els.svgHeadGroup, b.faceOk && b.distanceOk);
     setCheckClass(els.svgChestGroup, b.chestOk);
 
-    setTextIfChanged(
-      els.chkBaselineDesc,
-      b.ready
-        ? b.breathOnlyMode && b.pulseBpm === null
-          ? 'Breath-only ready (no pulse read).'
-          : `Calm pulse locked (${b.pulseBpm} bpm).`
-        : b.pulseBpm === null
-          ? `Waiting for real pulse (${Math.floor(b.pulseWaitSec)} s / ${Math.round(b.pulseFallbackSec)} s)...`
-          : `Pulse ${b.pulseBpm} bpm read. Hold steady...`,
-    );
+    const firstFix = !b.lightOk ? 'Too dark: face a lamp or window'
+      : !framed ? 'Move back a little'
+      : !b.stillnessOk ? 'Hold still a moment'
+      : 'Finding your pulse... keep still';
+    setTextIfChanged(els.checkHintBar, b.ready
+      ? b.pulseBpm !== null ? `Got you. Your calm heart: ${b.pulseBpm} bpm.` : 'Got you. Breath only today.'
+      : firstFix);
 
-    setTextIfChanged(els.checkHintBar, b.guidanceLine || sig?.validation?.hint || 'Checking signal...');
-    const pulsePct = b.pulseBpm !== null ? 0.5 : Math.min(0.45, (b.pulseWaitSec / 15) * 0.45);
-    const progPct = Math.round((b.ready ? 1 : pulsePct + b.steadyProgress * 0.5) * 100);
-    els.baselineProgressFill.style.width = `${progPct}%`;
-
+    // Numbers live behind "details".
     const shownPulse = b.livePulseBpm ?? b.pulseBpm;
     setTextIfChanged(els.baselinePulseVal, shownPulse !== null
       ? `${shownPulse} bpm${snap.reading ? ' · reading' : ''}`
@@ -551,12 +585,12 @@ function syncScreens(snap) {
     setTextIfChanged(els.baselineQualityVal, `${b.breathThreshold.toFixed(2)} / ${sig?.overallQuality ?? 0}%`);
 
     els.breathOnlyOffer.classList.toggle('hidden', !b.canOfferBreathOnly);
-
-    setTextIfChanged(els.btnBeginRound, bootConfig.tuneMode
-      ? 'Start Tune Warm-Up + 30 s Pulse Check (Enter)'
-      : 'Lie Down in the Snow (Enter)');
+    setTextIfChanged($('sc-ready-note'), bootConfig.tuneMode
+      ? 'First, 30 calm seconds so we know your normal'
+      : 'Then lie still in the snow. The bear takes its time.');
     els.btnBeginRound.disabled = !b.ready;
   }
+  syncMirror(snap, isCheck, isPlay);
 
   if (isWarmup) {
     const w = snap.warmup;
@@ -774,6 +808,7 @@ window.addEventListener('keydown', (event) => {
     }
   }
 
+  if (event.code === 'KeyV' && !event.repeat) toggleShowMeInPlay();
   if (event.code === 'KeyR' && !event.repeat) {
     if (engine.phase === ROUND_PHASES.RESULT || engine.isActivePlayPhase() ||
         engine.phase === ROUND_PHASES.FAIL_OFFENDED || engine.phase === ROUND_PHASES.VICTORY_DEPART) {
@@ -1014,8 +1049,16 @@ function advance(dtSec, draw = true) {
   stage.update(dtSec, lastSnapshot, draw);
   const cues = stage.drainCues?.();
   sound.update(dtSec, lastSnapshot, cues);
-  if (draw) syncScreens(lastSnapshot);
-  return cues;
+  // The caught attack: once per verdict, cleared by anything that leaves the card.
+  const caughtOrCard = [ROUND_PHASES.FAIL_OFFENDED, ROUND_PHASES.FLUSTERED, ROUND_PHASES.RESULT];
+  if (attack.active && !caughtOrCard.includes(lastSnapshot.phase)) attack.reset();
+  const attackCues = attack.update(dtSec, lastSnapshot);
+  sound.play(attackCues);
+  if (draw) {
+    attackOverlay.draw(attack, lastSnapshot.phase === ROUND_PHASES.RESULT);
+    syncScreens(lastSnapshot);
+  }
+  return [...(cues ?? []), ...attackCues];
 }
 
 function showFallbackLine(line) {
@@ -1125,6 +1168,7 @@ async function boot() {
   }
 
   if (!stage) stage = new TheatreStage(els.canvas);
+  attackOverlay.warm(bootConfig.captureSize?.width || innerWidth, bootConfig.captureSize?.height || innerHeight);
 
   els.tuneConsentNotice.classList.toggle('hidden', !bootConfig.tuneMode);
 

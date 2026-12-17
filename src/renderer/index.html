@@ -18,6 +18,15 @@
 
   <!-- Subtle heartbeat vignette glow during chest listen -->
   <div id="heartbeat-vignette" class="heartbeat-vignette" aria-hidden="true"></div>
+  <canvas id="attack-canvas" class="attack-canvas" aria-hidden="true"></canvas>
+  <div id="corner-mirror" class="corner-mirror hidden" aria-hidden="true">
+    <canvas id="corner-mirror-canvas" class="mirror-canvas" width="320" height="180"></canvas>
+    <svg class="sc-outline" viewBox="0 0 320 180" preserveAspectRatio="xMidYMid meet">
+      <g id="corner-outline" class="svg-part"><ellipse cx="160" cy="62" rx="30" ry="38" class="svg-stroke" /><path d="M 70 180 C 74 132, 104 112, 160 112 C 216 112, 246 132, 250 180" class="svg-stroke" /></g>
+    </svg>
+    <span id="corner-mirror-line" class="corner-mirror-line"></span>
+  </div>
+  <div id="attack-heart" class="attack-heart" aria-live="polite"></div>
 
   <!-- Top HUD bar (visible during Start Check, Warm-Up, Round, and Result) -->
   <header id="top-hud" class="top-hud hidden">
@@ -43,6 +52,7 @@
 
     <div class="hud-right">
       <span id="timer-pill" class="pill pill-neutral">0 seconds</span>
+      <button id="btn-show-me" class="btn btn-ghost btn-sm" type="button" aria-pressed="false">Show me (V)</button>
       <button id="btn-mute" class="btn btn-ghost btn-sm" type="button" aria-pressed="false">
         Sound: On
       </button>
@@ -163,119 +173,75 @@
     </section>
   </main>
 
-  <!-- SCREEN 2: Start Check (Light, Distance, Stillness, Calm Baseline) -->
+  <!-- SCREEN 2: Start Check: a mirror, four checks, one button -->
   <section id="screen-start-check" class="overlay-screen hidden" aria-labelledby="title-start-check">
-    <div class="paper-card check-card">
+    <div class="paper-card check-card sc-card">
       <div class="check-header">
-        <div>
-          <h2 id="title-start-check">Start Check</h2>
-          <p class="muted-copy">
-            Sit in even light and breathe calmly. We read your own calm pulse and breath before the bear arrives.
-          </p>
-        </div>
+        <h2 id="title-start-check">Get comfy in front of the camera</h2>
         <span id="check-mode-pill" class="pill pill-sim">SIMULATED</span>
       </div>
 
-      <div class="check-body">
-        <div class="framing-panel">
-          <svg
-            id="framing-guide-svg"
-            class="framing-svg"
-            role="img"
-            aria-labelledby="framing-svg-title"
-            viewBox="0 0 180 156"
-          >
-            <title id="framing-svg-title">Sitting guide: head and upper chest centered inside the frame</title>
-            <rect class="svg-frame" x="10" y="8" width="160" height="140" rx="12" />
+      <div class="sc-body">
+        <div class="sc-mirror" id="sc-mirror">
+          <canvas id="mirror-canvas" class="mirror-canvas" width="320" height="180" aria-hidden="true"></canvas>
+          <svg id="framing-guide-svg" class="framing-svg sc-outline" role="img" aria-labelledby="framing-svg-title" viewBox="0 0 320 180" preserveAspectRatio="xMidYMid meet">
+            <title id="framing-svg-title">Put your head and upper chest inside the outline</title>
             <g id="svg-head-group" class="svg-part">
-              <ellipse cx="90" cy="48" rx="24" ry="29" class="svg-stroke" />
-              <circle cx="81" cy="44" r="2.2" class="svg-eye" />
-              <circle cx="99" cy="44" r="2.2" class="svg-eye" />
-              <text x="90" y="100" text-anchor="middle" class="svg-label-head hidden">Head</text>
+              <ellipse cx="160" cy="62" rx="30" ry="38" class="svg-stroke" />
             </g>
             <g id="svg-chest-group" class="svg-part">
-              <path d="M 36 144 C 38 106, 58 92, 90 92 C 122 92, 142 106, 144 144" class="svg-stroke" />
-              <line x1="60" y1="118" x2="120" y2="118" class="svg-chest-band" />
-              <text x="90" y="136" text-anchor="middle" class="svg-label">Upper chest</text>
+              <path d="M 70 180 C 74 132, 104 112, 160 112 C 216 112, 246 132, 250 180" class="svg-stroke" />
             </g>
           </svg>
-          <div class="framing-caption">Head &amp; chest in frame (no video shown)</div>
+          <label class="sc-toggle"><input id="toggle-show-me" type="checkbox" checked /> Show me</label>
         </div>
 
-        <div class="check-grid">
-          <div id="chk-light" class="check-item">
-            <span class="check-dot"></span>
-            <div>
-              <strong>Light</strong>
-              <div class="check-desc">Even front light on your face</div>
-            </div>
-          </div>
-          <div id="chk-distance" class="check-item">
-            <span class="check-dot"></span>
-            <div>
-              <strong>Face &amp; Chest</strong>
-              <div class="check-desc">Head and upper chest in view</div>
-            </div>
-          </div>
-          <div id="chk-stillness" class="check-item">
-            <span class="check-dot"></span>
-            <div>
-              <strong>Stillness</strong>
-              <div class="check-desc">Hold still; steady laptop</div>
-            </div>
-          </div>
-          <div id="chk-baseline" class="check-item">
-            <span class="check-dot"></span>
-            <div>
-              <strong>Real Pulse &amp; Breath</strong>
-              <div id="chk-baseline-desc" class="check-desc">Waiting for a real pulse reading...</div>
-            </div>
-          </div>
-        </div>
+        <ul class="sc-checks">
+          <li id="chk-light" class="sc-check">
+            <svg class="sc-icon" viewBox="0 0 48 48" aria-hidden="true"><circle cx="24" cy="24" r="8"/><path d="M24 6v6M24 36v6M6 24h6M36 24h6M11 11l4 4M33 33l4 4M37 11l-4 4M15 33l-4 4"/></svg>
+            <span class="sc-name">Light</span>
+            <span class="sc-fix">Too dark: face a lamp or window</span>
+          </li>
+          <li id="chk-distance" class="sc-check">
+            <svg class="sc-icon" viewBox="0 0 48 48" aria-hidden="true"><circle cx="24" cy="17" r="7"/><path d="M10 42c1-10 7-15 14-15s13 5 14 15"/><path d="M4 12V4h8M44 12V4h-8M4 36v8h8M44 36v8h-8"/></svg>
+            <span class="sc-name">In frame</span>
+            <span class="sc-fix">Move back a little</span>
+          </li>
+          <li id="chk-stillness" class="sc-check">
+            <svg class="sc-icon" viewBox="0 0 48 48" aria-hidden="true"><path d="M12 30V16a3 3 0 0 1 6 0v10M18 24V12a3 3 0 0 1 6 0v12M24 24V14a3 3 0 0 1 6 0v12M30 26v-6a3 3 0 0 1 6 0v10c0 8-5 13-12 13s-10-3-13-9l-4-8a3 3 0 0 1 5-3l4 5"/></svg>
+            <span class="sc-name">Still</span>
+            <span class="sc-fix">Hold still a moment</span>
+          </li>
+          <li id="chk-baseline" class="sc-check">
+            <svg class="sc-icon" viewBox="0 0 48 48" aria-hidden="true"><path d="M24 40S7 30 7 18a8.5 8.5 0 0 1 17-3 8.5 8.5 0 0 1 17 3c0 12-17 22-17 22z"/><path d="M11 24h8l3-5 4 10 3-5h8"/></svg>
+            <span class="sc-name">Pulse found</span>
+            <span id="chk-baseline-desc" class="sc-fix">Finding your pulse... keep still</span>
+          </li>
+        </ul>
       </div>
 
-      <div id="check-hint-bar" class="hint-bar" role="status" aria-live="polite">Checking signal...</div>
-
-      <div class="baseline-progress-wrap">
-        <div id="baseline-progress-fill" class="baseline-progress-fill"></div>
-      </div>
-
-      <div class="baseline-readouts">
-        <div class="readout-box">
-          <span class="readout-label">Live Pulse (12 s avg)</span>
-          <strong id="baseline-pulse-val">-- (waiting)</strong>
-        </div>
-        <div class="readout-box">
-          <span class="readout-label">Your Calm Breath</span>
-          <strong id="baseline-breath-val">--</strong>
-        </div>
-        <div class="readout-box">
-          <span class="readout-label">Breath Cutoff / Signal</span>
-          <strong id="baseline-quality-val">--</strong>
-        </div>
-      </div>
+      <p id="check-hint-bar" class="sc-result" role="status" aria-live="polite">Checking…</p>
 
       <div id="breath-only-offer" class="breath-only-box hidden" role="status" aria-live="polite">
-        <div class="breath-only-text">
-          <strong>No pulse reading after 45 seconds.</strong> Keep sitting still in brighter front light to wait for pulse, or play with breath only (no pulse number will be invented).
+        <div class="breath-only-text">No pulse yet. Wait in brighter front light, or play with breath only.</div>
+        <button id="btn-play-breath-only" class="btn btn-secondary btn-sm" type="button">Play with Breath Only</button>
+      </div>
+
+      <div class="action-row sc-actions">
+        <button id="btn-begin-round" class="btn btn-primary sc-ready" type="button" disabled>I’m ready (Enter)</button>
+        <button id="btn-back-consent" class="btn btn-ghost" type="button">Back</button>
+      </div>
+      <p id="sc-ready-note" class="sc-note">First, 30 calm seconds so we know your normal</p>
+      <p class="sc-consent">Your camera picture stays on this Mac. Only your pulse and breath numbers are used.</p>
+
+      <details class="sc-details">
+        <summary>details</summary>
+        <div class="baseline-readouts">
+          <div class="readout-box"><span class="readout-label">Pulse (12 s average)</span><strong id="baseline-pulse-val">--</strong></div>
+          <div class="readout-box"><span class="readout-label">Calm breath</span><strong id="baseline-breath-val">--</strong></div>
+          <div class="readout-box"><span class="readout-label">Breath cutoff / signal</span><strong id="baseline-quality-val">--</strong></div>
         </div>
-        <button id="btn-play-breath-only" class="btn btn-secondary btn-sm" type="button">
-          Play with Breath Only
-        </button>
-      </div>
-
-      <p class="pulse-delay-note">
-        A still head helps the pulse reading. After 45 seconds without one, you can choose breath-only play.
-      </p>
-
-      <div class="action-row">
-        <button id="btn-begin-round" class="btn btn-primary" type="button" disabled>
-          Lie Down in the Snow (Enter)
-        </button>
-        <button id="btn-back-consent" class="btn btn-ghost" type="button">
-          Back
-        </button>
-      </div>
+      </details>
     </div>
   </section>
 

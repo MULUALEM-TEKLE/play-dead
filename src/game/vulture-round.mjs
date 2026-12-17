@@ -16,7 +16,7 @@ export const VISIT_SECONDS = Object.freeze({
   [VISIT.BLINK_BREAK]: 10,
   [VISIT.STARE_2]: 6,
   [VISIT.FLY]: 9,
-  [VISIT.FLUSTERED]: 3.8,
+  [VISIT.FLUSTERED]: 1.6, // = ATTACK_SEC in attack.mjs
 });
 
 export function isStare(phase) {
