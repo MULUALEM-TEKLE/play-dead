@@ -72,15 +72,23 @@ for(const phase of ['stare_2','stare_1']){
     throw Error('Hook and crack are out of register');
 }
 const joints=actor.mesh.skeleton.bones;
+const wrists=['Wrist_L','Wrist_R'].map(name=>joints.indexOf(actor.motion.bones[name]));
 const run=[['land',13],['stare_1',4],['blink_break',10],['stare_2',6],['fly',9]];
 for(const hz of [48,60]){
   let prev,prior;
   const worst={};
+  const balance={landing:[],hop:[],departure:[]};
   for(const [phase,duration] of run) for(let j=0;j<hz*duration;j++){
     const phaseElapsed=j/hz;
     stage.time+=1/hz;
     const state=visit.step(1/hz,{phase,phaseElapsed});
     const pos=joints.map(b=>v().setFromMatrixPosition(b.matrixWorld));
+    // A balance correction changes which wrist is higher, even on level
+    // ground. Use the visit clock because the director stretches the hop.
+    const offset=1000*(pos[wrists[0]].y-pos[wrists[1]].y);
+    if(state.clip>=1 && state.clip<2) balance.landing.push(offset);
+    if(state.clip>=3 && state.clip<4.2) balance.hop.push(offset);
+    if(state.clip>=10.15) balance.departure.push(offset);
     if(prior) for(const [i,p] of pos.entries()){
       const spike=p.clone().addScaledVector(prev[i],-2).add(prior[i]).length()*1000;
       if(!worst[phase]||spike>worst[phase].spike) worst[phase]={
@@ -90,6 +98,11 @@ for(const hz of [48,60]){
   }
   console.log(hz,worst);
   if(Object.values(worst).some(p=>p.spike>=10)) throw Error('Visit discontinuity');
+  for(const [part,values] of Object.entries(balance)){
+    const lo=Math.min(...values), hi=Math.max(...values);
+    console.log(hz,part,'left minus right wrist height in mm',lo.toFixed(2),hi.toFixed(2));
+    if(!(lo < -10 && hi > 10)) throw Error('Missing wing correction on '+part);
+  }
   for(const phase of ['stare_1','stare_2']){
     const poses=[];
     for(let i=0;i<Math.floor(hz*1.6);i++){

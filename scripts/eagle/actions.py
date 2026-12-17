@@ -8,7 +8,7 @@ The slower eagle exaggerates the arc, with its own wing and neck controls.
 
 from math import sin, cos, pi
 import numpy as np
-from anatomy import SIDES, WING, HEAD, PIVOT, FEET, fan, frame
+from anatomy import SIDES, WING, STATIONS, HEAD, PIVOT, FEET, fan, frame, plane
 from geometry import vec, rotation as R, quaternion, align, I
 
 
@@ -27,10 +27,70 @@ def keys(t, *points):
     return points[-1][1]
 
 
+def stroke(name, t):
+    """Span, elevation, pitch and extra spread on the outer primaries."""
+    if name == "hop":
+        spread = 0.36 * pulse(t, 0.12, 0.54, 0.99)
+        return spread, 18 * spread, 0, 0
+    if name == "glide-in":
+        return 1, 7 * sin(t * pi / 2) ** 2, 0, 0
+    if name == "slow-fly":
+        return 1, 36 * sin(t * 2 * pi), 10 * cos(t * 2 * pi), -4 * cos(t * 2 * pi)
+    # Elevation keys include the wrist's change in depth under pitch.
+    # Average L/R wrist maxima stay on the original sound cue ticks.
+    if name in ("slow-to-land", "flare-and-land"):
+        spread = 1 - ease(t, 1.15, 2.12)
+        beat = keys(t, (0, 0), (0.684, 39), (1.19, 16), (1.46, 3), (2.05, 0))
+        return spread, beat, -52 * pulse(t, 0.19, 0.91, 1.59), 4 * pulse(t, 0.38, 0.96, 1.46)
+    if name == "take-off":
+        spread = ease(t, 0, 0.74)
+        beat = keys(t, (0, 0), (0.663, 42), (1.23, -34), (1.77, 34), (2.3, -29), (2.76, 0))
+        return spread, beat, 8 * spread * sin(t * 2 * pi), -4 * spread * sin((t - 0.08) * pi * 1.8)
+    if name == "attack":
+        spread = ease(t, 0, 0.473) - ease(t, 0.63, 1.48)
+        return spread, 24 * pulse(t, 0, 0.46, 1.11), -11 * spread, 0
+    if name == "wing-ruffle":
+        puff = pulse(t, 0, 0.52, 1.71)
+        return 0.29 * puff, 12 * sin(2 * pi * t * 2) * puff, 7 * puff, 0
+    return 0, 0, 0, 0
+
+
+def wing_pose(name, t, s, pitch, bank, flare):
+    # The left wing leads the brake. The bird checks its roll on contact,
+    # then yields to the right as it pushes off. Keep the two foot tracks
+    # and the nominal wingbeat clock independent of these adjustments.
+    correction = 0
+    if name in ("slow-to-land", "flare-and-land"):
+        correction = 3.4 * pulse(t, 0.81, 1.14, 1.39) - 2.6 * pulse(t, 1.26, 1.5, 1.96)
+    elif name == "hop":
+        correction = -4.4 * pulse(t, 0.18, 0.48, 0.73) + 3.2 * pulse(t, 0.63, 0.8, 1.01)
+    lead = {"hop": -0.024, "take-off": -0.016, "attack": 0.011}.get(name, 0.018)
+    # Ease time offsets to zero at non-looping clip seams.
+    envelope = 1
+    if name not in ("slow-fly", "glide-in"):
+        envelope = ease(t, 0, 0.22) * (1 - ease(t, CLIPS[name] - 0.21, CLIPS[name]))
+    time = t + s * lead * envelope
+    spread, beat, twist, _ = stroke(name, time)
+    beat = beat * (1 + s * 0.042) + s * correction
+    gain = 1 - 0.068 * s if name in ("hop", "wing-ruffle") else 1
+    spread *= gain
+    wing = R(pitch * (1 - spread) + twist, -s * flare * 12, s * beat + bank)
+    return time, spread, gain, wing
+
+
+def feather_sweep(name, time, s, key, gain):
+    # The bases follow the arm. Air loads the trailing edge a little later
+    # at each successive primary, especially on the recovery stroke.
+    tip = int(key[-1]) / 5 if key.startswith("Primary") else 0
+    delay = 0.018 + 0.036 * tip
+    past, _, _, splay = stroke(name, time - delay)
+    return gain * past + tip * splay * (1 - 0.05 * s) / 90
+
+
 def pose(rig, name, t):
     turn = nod = roll = puff = lid = third = beak = breathe = 0
     lean = bow = crouch = strike = air = flare = tuck = rise = tail = 0
-    spread = beat = twist = bank = 0
+    bank = 0
     slide = reach = stretch = 0
     walk = 0
     if name == "idle-breathe":
@@ -69,8 +129,6 @@ def pose(rig, name, t):
         crouch = pulse(t, 0, 0.22, 0.52) + 0.71 * pulse(t, 0.57, 0.84, 1.15)
         rise = 0.112 * pulse(t, 0.285, 0.535, 0.8)
         tuck = 0.3 * pulse(t, 0.32, 0.55, 0.75)
-        spread = 0.36 * pulse(t, 0.15, 0.54, 0.99)
-        beat = 18 * spread
         bow = 0.41 * crouch
     if name == "walk":
         walk = t * 2 * pi / 1.5
@@ -78,23 +136,16 @@ def pose(rig, name, t):
         breathe = -0.82 * sin(2 * walk)
         nod = sin(2 * walk) * 1.8
     if name in ("glide-in", "slow-fly"):
-        air = tuck = spread = 1
+        air = tuck = 1
         tail = 0.47
-        if name == "slow-fly":
-            beat = 36 * sin(t * 2 * pi)
-            twist = 10 * cos(t * 2 * pi)
-        else:
+        if name == "glide-in":
             bank = -9 * sin(t * pi / 2) ** 2
-            beat = 7 * sin(t * pi / 2) ** 2
     if name in ("slow-to-land", "flare-and-land"):
         air = 1 - ease(t, 0.27, 1.11)
         tuck = 1 - ease(t, 0.24, 0.89)
         flare = pulse(t, 0.19, 0.91, 1.59)
         crouch = 0.92 * pulse(t, 0.93, 1.27, 1.78)
-        spread = 1 - ease(t, 1.15, 2.14)
         tail = 0.47 * air + 0.78 * flare
-        beat = keys(t, (0, 0), (0.63, 39), (1.19, 16), (1.46, 3), (2.05, 0))
-        twist = -52 * flare
         reach = pulse(t, 0.25, 0.79, 1.22)
         stretch = pulse(t, 0.19, 0.86, 1.24)
         puff = 0.52 * pulse(t, 1.14, 1.52, 2.18)
@@ -102,17 +153,11 @@ def pose(rig, name, t):
         air = ease(t, 0.57, 1.47)
         tuck = ease(t, 0.66, 1.32)
         crouch = pulse(t, 0, 0.49, 0.84)
-        spread = ease(t, 0, 0.74)
-        beat = keys(t, (0, 0), (0.65, 42), (1.23, -34), (1.77, 34), (2.3, -29), (2.76, 0))
-        tail = 0.62 * spread
-        twist = 8 * spread * sin(t * pi * 2)
+        tail = 0.62 * ease(t, 0, 0.74)
     if name == "attack":
         strike = pulse(t, 0, 0.30, 0.78)
         lean = 1 - 0.77 * ease(t, 0.38, 1.22)
-        spread = ease(t, 0, 0.473) - ease(t, 0.63, 1.55)
-        beat = 24 * pulse(t, 0, 0.46, 1.11)
-        twist = -11 * spread
-        tail = 0.62 * spread
+        tail = 0.62 * (ease(t, 0, 0.473) - ease(t, 0.63, 1.55))
         beak = 2.3 * pulse(t, 0, 0.14, 0.3)
         puff = pulse(t, 0.36, 0.78, 1.49)
         nod = -11.65 * strike
@@ -120,9 +165,6 @@ def pose(rig, name, t):
         turn = 32 * pulse(t, 0.55, 0.99, 1.56)
     if name == "wing-ruffle":
         puff = pulse(t, 0, 0.52, 1.74)
-        spread = 0.29 * puff
-        beat = 12 * sin(2 * pi * t * 2) * puff
-        twist = 7 * puff
         bow = 0.52 * puff
     if name == "bow":
         bow = pulse(t, 0, 0.54, 1.14)
@@ -135,9 +177,7 @@ def solve(rig, controls):
     lean, air, flare, crouch, puff, strike = [
         c[k] for k in ("lean", "air", "flare", "crouch", "puff", "strike")
     ]
-    bow, twist, spread, turn, roll, breathe = [
-        c[k] for k in ("bow", "twist", "spread", "turn", "roll", "breathe")
-    ]
+    bow, turn, roll, breathe = [c[k] for k in ("bow", "turn", "roll", "breathe")]
     b = rig.pts
     positions, rotations = {"Eagle": b["Eagle"]}, {"Eagle": I}
 
@@ -177,16 +217,14 @@ def solve(rig, controls):
     set_joint("Head", top, skull)
     child("LowerBill", R(c["beak"]))
     child("UpperBill", R(-0.12 * c["beak"]))
-    # The upper hackles slide under the gorget as the bird looks back.
-    rear = ease(abs(turn), 55, 155)
-    child("Ruff", R(-6 * puff, 0.32 * turn * rear))
+    child("Ruff", R(-2 * puff))
     for j in range(8):
         angle = j * pi / 4
         d = vec(sin(angle), 0, cos(angle))
         child(
             f"Hackle{j}",
-            R(0, angle * 180 / pi) @ R(-25 * puff) @ R(0, -angle * 180 / pi),
-            d * (0.019 * puff - 0.050 * rear),
+            R(0, angle * 180 / pi) @ R(-6 * puff) @ R(0, -angle * 180 / pi),
+            d * (0.009 * puff),
         )
     for j in range(3):
         key = f"Tail{j+1}"
@@ -235,25 +273,16 @@ def solve(rig, controls):
         # Retarget the arm chain and the rigid vane frames in shoulder space.
         shoulder = b["Shoulder" + suffix]
         anchor = pivot + trunk @ (shoulder - PIVOT)
-        wing = R(pitch * (1 - spread) + twist, -s * flare * 12, s * c["beat"] + c["bank"])
-        for j, k in enumerate(WING):
-            key = k + suffix
-            p0 = b[key]
-            point = p0 + (np.array(WING[k]) * [s, 1, 1] - p0) * spread
-            if j < 3:
-                end = list(WING)[j + 1]
-                rest = b[end + suffix] - p0
-                direction = rest * (1 - spread) + (np.array(WING[end]) - WING[k]) * [s, 1, 1] * spread
-                q = align(rest, direction)
-            else:
-                q = I
-            set_joint(key, anchor + wing @ (point - shoulder), wing @ q)
-        for group, count in [("Primary", 5), ("Secondary", 3), ("Tertial", 1), ("Alula", 1)]:
-            for j in range(count):
-                key = group + str(j + 1) + suffix
-                _, rest = fan(s, group, j, 0)
-                point, q = fan(s, group, j, spread)
-                set_joint(key, anchor + wing @ (point - shoulder), wing @ q @ rest.T)
+        time, spread, gain, wing = wing_pose(c["name"], c["t"], s, pitch, c["bank"], flare)
+        basis = wing @ plane(s, spread)[1] @ plane(s, 0)[1].T
+        for key, station in WING.items():
+            point = fan(s, station, spread)[0] if station else shoulder
+            set_joint(key + suffix, anchor + wing @ (point - shoulder), basis)
+        for key in STATIONS:
+            sweep = feather_sweep(c["name"], time, s, key, gain)
+            point, q = fan(s, key, spread, sweep)
+            rest = fan(s, key, 0)[1]
+            set_joint(key + suffix, anchor + wing @ (point - shoulder), wing @ q @ rest.T)
     pts = np.array([positions[k] for k in rig.names])
     rot = np.array([rotations[k] for k in rig.names])
     inv = rot[rig.parents].transpose(0, 2, 1)

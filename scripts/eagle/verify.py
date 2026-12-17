@@ -7,6 +7,7 @@ import struct
 import numpy as np
 from pathlib import Path
 from mathutils import Matrix
+from mathutils.bvhtree import BVHTree
 
 path = Path(sys.argv[-1]).resolve()
 data = path.read_bytes()
@@ -34,6 +35,45 @@ for obj in scene.objects:
         assert abs(sum(weights) - 1) < 1e-4 and len(weights) <= 4, (obj.name, weights)
         if obj.name == "Vanes":
             assert len(weights) == 1
+
+
+def wing_probe():
+    """Probe the actual post-skinning surfaces, including between baked keys."""
+    graph = bpy.context.evaluated_depsgraph_get()
+    vanes = scene.objects["Vanes"]
+    body, leading = scene.objects["Mantle"], scene.objects["Coverts"]
+    assert vanes.matrix_world == body.matrix_world == leading.matrix_world
+    xyz = np.empty((len(vanes.data.vertices), 3), "f")
+    flight, other = [], []
+    for face in vanes.data.polygons:
+        vertex = vanes.data.vertices[face.vertices[0]]
+        group = next(g.group for g in vertex.groups if g.weight > 0)
+        bone = vanes.vertex_groups[group].name
+        wing = bone.startswith(("Primary", "Secondary", "Tertial", "Alula"))
+        (flight if wing else other).append(face.vertices[:])
+    assert flight and other
+    print("Wing triangles", len(flight), "other vanes", len(other))
+
+    def probe():
+        # The sleeve contains the quill roots. Its own skin must not fold
+        # through itself. Test the flight cards against all other plumage.
+        vanes.evaluated_get(graph).data.vertices.foreach_get("co", xyz.ravel())
+        vertices = xyz.tolist()
+        fan = BVHTree.FromPolygons(vertices, flight, all_triangles=True)
+        rest = BVHTree.FromPolygons(vertices, other, all_triangles=True)
+        sleeve = BVHTree.FromObject(leading, graph)
+        return [
+            len(fan.overlap(fan)) // 2,
+            len(fan.overlap(BVHTree.FromObject(body, graph))),
+            len(fan.overlap(rest)),
+            len(sleeve.overlap(sleeve)) // 2,
+        ]
+
+    return probe
+
+
+probe = wing_probe() if "--wings" in sys.argv else None
+intersections = 0
 loops = ["walk", "glide-in", "slow-fly", "idle-breathe"]
 peaks = []
 for action in bpy.data.actions:
@@ -44,11 +84,27 @@ for action in bpy.data.actions:
     arm.animation_data.action_slot = action.slots[0]
     duration = round(action.frame_range[1]) / 60
     for hz in [48, 60]:
-        samples = []
+        samples, crossings = [], []
         for i in range(round(duration * hz) + 1):
             t = min(i * 60 / hz, duration * 60)
             scene.frame_set(int(t), subframe=t % 1)
             samples.append([tuple(b.matrix.translation) for b in arm.pose.bones])
+            if probe:
+                crossings.append(probe())
+        if probe:
+            worst = np.argmax(np.sum(crossings, axis=1))
+            intersections += np.sum(crossings)
+            print(
+                "Wing check",
+                action.name,
+                hz,
+                len(crossings),
+                "frames, worst sample",
+                worst,
+                "fan/body/other/sleeve",
+                crossings[worst],
+                flush=True,
+            )
         if action.name in loops:
             assert np.max(np.abs(np.array(samples[-1]) - samples[0])) < 0.00005
             samples.append(samples[1])
@@ -58,6 +114,7 @@ for action in bpy.data.actions:
         print(action.name, hz, len(samples), f"{jerk.max():.4f}", name, f"{(i+1)/hz:.3f}")
         peaks.append(jerk.max())
 assert max(peaks) < 10, max(peaks)
+assert intersections == 0, intersections
 if "--save" in sys.argv:
     arm.animation_data.action = None
     for b in arm.pose.bones:

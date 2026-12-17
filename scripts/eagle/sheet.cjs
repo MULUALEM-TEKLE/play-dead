@@ -22,7 +22,7 @@ app.whenReady().then(async () => {
   wc.session.webRequest.onBeforeRequest((d,finish)=>finish({cancel:! /^(file|blob|data):/.test(d.url)}));
   wc.on('console-message', ({message,level})=> console.log(level, message));
   await win.loadFile(html);
-  const bytes = fs.readFileSync('assets/own/eagle.glb').toString('base64');
+  const bytes = fs.readFileSync(process.env.EAGLE_ASSET || 'assets/own/eagle.glb').toString('base64');
   const js = code=>wc.executeJavaScript(code);
   const views = await js('setup("'+bytes+'")');
   if(timing) {
