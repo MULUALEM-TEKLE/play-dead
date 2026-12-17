@@ -46,7 +46,7 @@ const ref = { bear: 1.4, eagle: 1.2, near: 0.35, world: 6 };
 export const CUES = {
   step: { keys: ['bear-step'], db: -3, place: 'bear' },
   crunch: { keys: ['bear-snow-weight'], db: -10, place: 'bear' },
-  sniff: { keys: ['bear-sniff-close'], db: -4, place: 'near', duck: true },
+  sniff: { keys: ['bear-sniff'], db: -4, place: 'near', duck: true },
   exhale: { keys: ['bear-breath'], db: -2, place: 'near', duck: true },
   growl: { keys: ['bear-growl-low', 'bear-growl-throat', 'bear-growl-snarl'], db: -2, place: 'bear', duck: true },
   rumble: { keys: ['bear-chest-rumble'], db: 4, place: 'near', duck: true },

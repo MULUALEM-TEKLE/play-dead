@@ -130,8 +130,10 @@ const pick = id => {
 const TARGET = { bear: -14, eagle: -16, world: -18 };
 const family = id => id.split('-')[0];
 
-const KEEP = { 'bear-steps-powder': 12, 'eagle-talon-steps': 8, 'eagle-wings-approach': 8 };
-const SLICED = { 'bear-steps-powder': 'bear-step', 'eagle-talon-steps': 'eagle-step', 'eagle-wings-approach': 'eagle-wing' };
+const KEEP = { 'bear-sniff-close': 8, 'bear-steps-powder': 12, 'eagle-talon-steps': 8, 'eagle-wings-approach': 8 };
+// Cues that repeat within seconds keep every clean take for their bag.
+const MULTI = new Set(['world-heartbeat', 'bear-breath', 'bear-chest-rumble', 'bear-snort', 'bear-huff']);
+const SLICED = { 'bear-sniff-close': 'bear-sniff', 'bear-steps-powder': 'bear-step', 'eagle-talon-steps': 'eagle-step', 'eagle-wings-approach': 'eagle-wing' };
 for (const clip of spec.clips) {
   const { id } = clip;
   if (clip.loop) {
@@ -147,7 +149,7 @@ for (const clip of spec.clips) {
     for (const take of [1, 2, 3]) {
       const x = decode(path.join(takes, `${id}-${take}.mp3`));
       report.push({ id, take, ...measure(x), kept: true });
-      for (const hit of slice(x, id === 'eagle-wings-approach' ? { gap: 0.18, max: 0.5, rel: 0.25 } : {})) {
+      for (const hit of slice(x, id === 'eagle-wings-approach' ? { gap: 0.18, max: 0.5, rel: 0.25 } : id === 'bear-sniff-close' ? { gap: 0.12, max: 0.45, rel: 0.2 } : {})) {
         const m = measure(hit);
         if (!m.clipped && hit.length > 0.15 * SR) hits.push({ hit, loud: m.loud });
       }
@@ -162,8 +164,13 @@ for (const clip of spec.clips) {
     continue;
   }
   const take = pick(id);
-  encode(id, level(trim(decode(path.join(takes, `${id}-${take}.mp3`))), TARGET[family(id)]));
-  sounds[id] = { files: [id], take };
+  const kept = MULTI.has(id) ? report.filter(r => r.id === id && !r.clipped).map(r => r.take) : [take];
+  const files = kept.map((k, i) => {
+    const name = i ? `${id}-${i + 1}` : id;
+    encode(name, level(trim(decode(path.join(takes, `${id}-${k}.mp3`))), TARGET[family(id)]));
+    return name;
+  });
+  sounds[id] = { files, take: kept.join(', ') };
 }
 
 fs.writeFileSync(path.join(out, 'sounds.json'), JSON.stringify(sounds, null, 1) + '\n');
