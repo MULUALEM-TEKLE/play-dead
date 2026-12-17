@@ -79,6 +79,8 @@ module.exports = async function capture(win, app) {
     ['won','rest',2.0,'walk-3-follow-the-bear'],
     ['won','rest',5.0,'walk-4-view-lifts'],
     ['won','land',1.2,'walk-5-eagle-lands'],
+    ['won','land',0.55,'walk-6-eagle-downstroke'],
+    ['won','fly',6.975,'walk-7-eagle-takeoff-downstroke'],
     ['bear','hit',0,'att-0-bear-hit-frame'],
     ['bear','fail_offended',0.8,'att-1-bear-swipe'],
     ['bear','fail_offended',1.5,'att-2-claw-marks'],
