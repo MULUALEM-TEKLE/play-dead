@@ -17,11 +17,17 @@ import * as THREE from 'three';
 import { BearCloseScene } from './bear-close-scene.mjs';
 import { ROUND_PHASES as P, isPulseReadingValid } from '../game/bear-round.mjs';
 
+import { buildCoat } from './winter-coat.mjs';
+import { riverPlace } from './river-place.mjs';
+import { createVulture } from './vulture-scene.mjs';
+import { VisitDirector } from './vulture-visit.mjs';
+
 const WALK_START_SEC = 2.6;
 const EYE = new THREE.Vector3(-0.135, 0.223, 1.206);
 const IDLE_GAZE = new THREE.Vector3(1.7, 2.9, -2.35);
 
 export const REAL_BEAR_TIMING = Object.freeze({
+  valleySec: 9,
   approachSec: 23,
   victoryDepartSec: 6.3,
   failOffendedSec: 5.9,
@@ -74,13 +80,38 @@ export class BearRoundScene extends BearCloseScene {
   }
 
   async load(options = {}) {
-    const res = await super.load(options);
+    const res = await super.load({ ...options, environment: (...args) => riverPlace(this,EYE,...args) });
     if (!res.ok) return res;
     const clips = ['walk', 'look', 'leanIn', 'sniff', 'earToChest', 'offended', 'leave', 'breathe'];
     if (!this.rig.profile.paws || clips.some(key => !this.rig.clips[key])) {
       return { ok: false, reason: 'The game rig or one of its clips is missing.' };
     }
+    if (options.visit) {
+      try {
+        const actor = await createVulture(options.visit,this.sharedUniforms);
+        this.scene.add(actor.root);
+        this.visit = new VisitDirector(actor,this);
+      } catch {
+        console.warn('Skipping unreadable local vulture.');
+      }
+    }
     this._initRound();
+    // Warm both skeletons, the sun depth pass, effects and the river
+    // before enabling the start check. No asset I/O during the visit.
+    this.bearRigRoot.visible = true;
+    this.bearRigRoot.position.set(0,0,0);
+    if (this.visit) {
+      this.visit.actor.set(3.1);
+      this.visit.actor.root.visible = true;
+    }
+    this.camera.lookAt(0,0.58,0);
+    this.env.emitNostrilPuff(new THREE.Vector3(0,0.5,0), new THREE.Vector3(0,1,0), 0.5);
+    this.env.update(0.06,0,this.camera,1,1080);
+    this.env.draw(0,null,false);
+    this.camera.lookAt(0,0.06,0.66);
+    this.env.draw(0,null,true);
+    this._resetBearFar(false);
+    this.env.draw(0,0,false);
     return res;
   }
 
@@ -142,62 +173,7 @@ export class BearRoundScene extends BearCloseScene {
   }
 
   _buildPlayer() {
-    // A quilted winter coat, with a raised seam down the centre of the chest.
-    const jacket = new THREE.Group();
-    jacket.rotation.y = -0.73;
-    jacket.position.set(0.13, 0, 0.875);
-    this.scene.add(jacket);
-    const fabric = new THREE.MeshStandardMaterial({ color: '#32445b', roughness: 0.87 });
-    const scarf = new THREE.MeshStandardMaterial({ color: '#993e23', roughness: 0.95 });
-    // Pairs of slanting stitches, with light and dark yarn. A mipmapped
-    // swatch keeps the weave still when the gaze moves along the collar.
-    const swatch = document.createElement('canvas');
-    swatch.width = swatch.height = 128;
-    const ctx = swatch.getContext('2d');
-    ctx.fillStyle = '#888';
-    ctx.fillRect(0, 0, 128, 128);
-    const rng = seeded(413);
-    for (let j = -1; j <= 16; j++) {
-      for (let i = -1; i <= 8; i++) {
-        for (const side of [-1, 1]) {
-          ctx.beginPath();
-          ctx.ellipse(i * 16 + side * 3, j * 8, 2.7, 5, side * 0.48, 0, 2 * Math.PI);
-          const yarn = 178 + Math.floor(rng() * 76);
-          ctx.fillStyle = 'rgb(' + [yarn, yarn, yarn].join(',') + ')';
-          ctx.fill();
-        }
-      }
-    }
-    const knit = new THREE.CanvasTexture(swatch);
-    knit.wrapS = knit.wrapT = THREE.RepeatWrapping;
-    knit.repeat.set(36, 12);
-    knit.anisotropy = 4;
-    scarf.map = knit;
-    scarf.bumpMap = knit;
-    scarf.bumpScale = 0.0009;
-    this.disposables.push(fabric, scarf, knit);
-    const add = (geometry, material, x, y, z) => {
-      const part = new THREE.Mesh(geometry, material);
-      part.position.set(x, y, z);
-      part.castShadow = true;
-      part.receiveShadow = true;
-      jacket.add(part);
-      this.disposables.push(geometry);
-      return part;
-    };
-    for (let row = 0; row < 6; row++) {
-      const panel = add(new THREE.SphereGeometry(1, 48, 24), fabric, 0, 0.025 - row * 0.012, -row * 0.105);
-      panel.scale.set(0.242, 0.164, 0.132);
-    }
-    for (let i = 0; i < 2; i++) {
-      const collar = add(new THREE.SphereGeometry(1, 88, 56), scarf, -0.015, 0.091, 0.083 + i * 0.052);
-      collar.scale.set(0.21, 0.102 - 0.009 * i, 0.065);
-      collar.rotation.set(0, 0.12 - 0.14 * i, 0.052 + 0.045 * i);
-    }
-    for (const side of [-1, 1]) {
-      const sleeve = add(new THREE.CapsuleGeometry(0.096, 0.48, 10, 24), fabric, side * 0.25, 0.032, -0.28);
-      sleeve.rotation.x = Math.PI / 2;
-    }
+    this.jacket = buildCoat(this.scene,this.disposables);
 
     this.lidUniforms = { uClose: { value: 0 }, uAspect: { value: this.camera.aspect } };
     const lidMat = new THREE.ShaderMaterial({
@@ -218,6 +194,7 @@ export class BearRoundScene extends BearCloseScene {
 
   resize(width, height, pixelRatio) {
     super.resize(width, height, pixelRatio);
+    this.env?.valley?.resize(width,height);
     if (this.lidUniforms) this.lidUniforms.uAspect.value = width / height;
   }
 
@@ -251,8 +228,13 @@ export class BearRoundScene extends BearCloseScene {
   }
 
   _resetBearFar(visible) {
+    this.visit?.reset();
+    this.env.trail.reset();
+    this.camera.fov = 58;
+    this.camera.updateProjectionMatrix();
     this.bearRigRoot.visible = visible;
     this.bearRigRoot.position.set(0, 0, -this.walkDistance);
+    this._setCoatDensity(this.walkDistance);
     this.poseSampler.play('walk', 0);
     this.poseSampler.sample(0);
     this.env.resetSteam();
@@ -277,13 +259,19 @@ export class BearRoundScene extends BearCloseScene {
     s.stareTarget = 0;
     s.lookAway = false;
     s.aimTarget = 0;
-    if ([P.CONSENT, P.START_CHECK, P.TUNE_WARMUP, P.APPROACH].includes(phase)) {
+    if ([P.CONSENT, P.START_CHECK, P.TUNE_WARMUP, P.VALLEY, P.APPROACH].includes(phase)) {
       this._resetBearFar(phase === P.APPROACH);
+      return;
+    }
+    if (this._snap.visiting) {
+      this.bearRigRoot.visible = false;
+      for (const p of this.env.pawContacts) p.y = 5;
+      if (phase === P.REST) this.env.resetSteam();
       return;
     }
     this.bearRigRoot.visible = true;
     this.bearRigRoot.position.z = 0;
-    s.gazeW = 1;
+    s.gazeW = phase === P.RESULT && this.baseKey === 'leave' ? 0 : 1;
     if (phase === P.SNIFF_1 || phase === P.SNIFF_2) {
       s.sniffTime = 0;
       s.sniffWasOpen = false;
@@ -295,6 +283,10 @@ export class BearRoundScene extends BearCloseScene {
     // A practice jump has no walk or previous lean to blend from.
     this._practiceStart = this._snap.practicePart && this._snap.roundElapsed < 0.2;
     if (this._practiceStart) {
+      this.visit?.reset();
+      this.env.trail.reset();
+      this.camera.fov = 58;
+      this.camera.updateProjectionMatrix();
       this.env.resetSteam();
       this.poseSampler.play('leanIn', 0);
       this.poseSampler.sample(0);
@@ -364,6 +356,11 @@ export class BearRoundScene extends BearCloseScene {
         break;
       case P.CHEST_LISTEN:
         this._sample('earToChest', t + (this._snap.practicePart === 2 ? 0 : 1.4), t);
+        s.lookAway = this._snap.waitingForPulse;
+        if (s.lookAway) {
+          this._once('listening', true, () => { s.oneEar = 0; s.browKick = 1; });
+          s.aimTarget = 0.62;
+        }
         break;
       case P.BREATHE_PAUSE_2:
         // Pretend to leave. One last suspicious look, then back to the nose.
@@ -380,6 +377,7 @@ export class BearRoundScene extends BearCloseScene {
       case P.FAIL_OFFENDED: {
         // Stand up before the authored steps begin. Leave bakes its own travel.
         const failed = phase === P.FAIL_OFFENDED;
+        if (!failed) s.gazeW = 1 - THREE.MathUtils.smootherstep(t,4.4,6.1);
         const ct = Math.max(0, t - 0.9);
         this._sample(failed ? 'offended' : 'leave', ct, t, 0.9);
         if (failed) {
@@ -474,7 +472,23 @@ export class BearRoundScene extends BearCloseScene {
       this._phase = phase;
     }
     this._elapsed = snap?.roundElapsed;
+    if ([P.CONSENT,P.START_CHECK,P.TUNE_WARMUP,P.VALLEY].includes(phase)) {
+      const progress = phase === P.VALLEY ? snap.phaseElapsed/REAL_BEAR_TIMING.valleySec : 0;
+      if (renderAfter) this.env.draw(t,progress,false);
+      this.lastMetrics = { phase, progress };
+      return;
+    }
+    if (snap.visiting) {
+      this._updatePlayer(dt,t,snap.signal,false);
+      const visit = this.visit.step(dt,snap);
+      this.env.update(dt,t,this.camera,this.poseState.focusDist,this.canvas.height);
+      if (renderAfter) this.env.draw(t,null,true);
+      this.lastMetrics = { phase, ...visit, prints:this.env.trail.count };
+      return;
+    }
+    this.bearRigRoot.position.y = 0;
     this._runPhase(phase, snap?.phaseElapsed ?? 0);
+    this._groundPose();
 
     const sig = snap?.signal;
     const playerExhaling = this.bearRigRoot.visible && Boolean(sig?.breathJudgingReady && sig?.breath?.exhaling);
@@ -501,6 +515,7 @@ export class BearRoundScene extends BearCloseScene {
     for (const sm of this.rig.skinnedMeshes) sm.skeleton?.update();
     if (this.rig.bones.head) this.sharedUniforms.uSkull.value.setFromMatrix4(this.rig.bones.head.matrixWorld);
     this._updateHeadBasis();
+    this._setCoatDensity(this._noseTip.distanceTo(EYE));
 
     // 3. Footsteps from the paws.
     this._detectSteps();
@@ -544,7 +559,8 @@ export class BearRoundScene extends BearCloseScene {
       playerLid: Math.round(s.playerLid * 100) / 100,
     };
 
-    if (renderAfter) this.renderer.render(this.scene, this.camera);
+    this.lastMetrics.prints = this.env.trail.count;
+    if (renderAfter) this.env.draw(t,null,false);
   }
 
   _layerBreath(dt, t) {
@@ -687,6 +703,53 @@ export class BearRoundScene extends BearCloseScene {
     this._noseTip = (this._noseTip || new THREE.Vector3()).copy(noseTip);
   }
 
+  _setCoatDensity(distance) {
+    // At range many strands project to the same pixel. Match the lost
+    // coverage by thickening the remaining hairs.
+    const density = 1 - 0.88 * THREE.MathUtils.smoothstep(distance,1.25,4.5);
+    for (const coat of this.coats) {
+      coat.geometry.instanceCount = Math.ceil(coat.stats.strands * density);
+      coat.material.uniforms.uDensity.value = density;
+    }
+  }
+
+  _groundPose() {
+    const { heightHere } = this.env.trail;
+    const root = this.bearRigRoot;
+    const sit = this.baseKey === 'offended'
+      ? THREE.MathUtils.smootherstep(this.poseSampler.time,1.66,2.52) : 0;
+    const pelvis = this.rig.bones.pelvis.getWorldPosition(this._tmpI);
+    const y = heightHere(pelvis.x,pelvis.z);
+    root.position.y = y;
+    if (sit) {
+      // As the shoulders come up, tuck the chin into the ruff. Both
+      // offsets come fresh from the sampled pose on every frame.
+      for (const joint of this.rig.bones.neck) joint.position.multiplyScalar(1 - 0.26 * sit);
+    }
+    for (const p of this._paws) {
+      const foot = p.bone;
+      const upper = foot.parent.parent;
+      if (sit && !p.hind) {
+        // Swing back from the shoulders and fold the wrists down into
+        // the belly fur. Leave a slight asymmetry as the bear settles.
+        const side = p.left ? 1 : -1;
+        upper.rotateX((0.234+side*0.022)*sit);
+        upper.rotateZ(0.53*side*sit);
+        foot.parent.rotateX(0.233*sit);
+        foot.parent.rotateZ((-0.81*side+0.085)*sit);
+        foot.rotateX(-0.16*sit);
+        foot.rotateZ(0.47*side*sit);
+      }
+      const at = foot.getWorldPosition(this._tmpI);
+      const lift = at.y - y - p.restY;
+      p.liftNow = lift;
+      const floor = heightHere(at.x,at.z);
+      const parent = upper.parent.getWorldQuaternion(this._plantParent).invert();
+      const shift = this._tmpA.set(0, floor-y-0.005, 0).applyQuaternion(parent);
+      upper.position.addScaledVector(shift, p.hind ? 1 : 1-sit);
+    }
+  }
+
   _detectSteps() {
     if (!this.bearRigRoot.visible) return;
     const v = this._tmpI;
@@ -695,11 +758,15 @@ export class BearRoundScene extends BearCloseScene {
     this.sunLight.target.position.set(centre.x, 0.4, centre.z + 0.18);
     this.sunLight.position.copy(this.sunLight.target.position).add(this.sunOffset);
     for (const [index, p] of this._paws.entries()) {
-      const y = p.bone.getWorldPosition(v).y - p.restY;
-      this.env.pawContacts?.[index]?.copy(v);
+      const y = p.liftNow;
+      p.bone.getWorldPosition(v);
+      this.env.pawContacts[index].set(v.x,y,v.z);
       if (p.down && y > 0.035) p.down = false;
       else if (!p.down && y < 0.012) {
         p.down = true;
+        const toe = p.bone.children[0]?.getWorldPosition(this._tmpJ);
+        const yaw = toe ? Math.atan2(toe.x-v.x, toe.z-v.z) : 0;
+        this.env.trail.stamp(v.x,v.z,yaw);
         const dist = v.distanceTo(this.camera.position);
         const right = this._tmpJ.set(1, 0, 0).applyQuaternion(this.camera.quaternion);
         const pan = THREE.MathUtils.clamp(v.sub(this.camera.position).normalize().dot(right), -1, 1);
@@ -717,6 +784,7 @@ export class BearRoundScene extends BearCloseScene {
     const breathReady = Boolean(sig?.breathJudgingReady);
     const trace = breathReady && Number.isFinite(sig?.breath?.traceValue) ? sig.breath.traceValue : 0;
     s.bob = approach(s.bob || 0, THREE.MathUtils.clamp(trace, -1, 1), 6, dt);
+    this.jacket.position.y = s.bob * 0.006;
     cam.position.copy(EYE);
     cam.position.y += s.bob * 0.004;
     cam.position.z += s.bob * 0.0015;
@@ -732,7 +800,10 @@ export class BearRoundScene extends BearCloseScene {
         goal.y -= 0.10;
       }
       if (this.baseKey === 'offended') {
-        goal.y -= 0.34 * THREE.MathUtils.smoothstep(this.poseSampler.time, 0.8, 2.3);
+        const seat = THREE.MathUtils.smoothstep(this.poseSampler.time, 0.8, 2.3);
+        goal.y -= 0.43 * seat;
+        cam.fov = 58+10*seat;
+        cam.updateProjectionMatrix();
       }
       if (this.baseKey === 'earToChest') {
         goal.lerp(this.rig.bones.earLeft[0].getWorldPosition(this._tmpK), 0.36);
@@ -746,8 +817,10 @@ export class BearRoundScene extends BearCloseScene {
     goal.y += Math.sin(t * 0.23 + 1) * 0.01;
     const w = near ? 7.5 : 3.3;
     const acc = this._tmpB.copy(goal).sub(s.gaze).multiplyScalar(w * w).addScaledVector(s.gazeVel, -2 * w);
-    s.gazeVel.addScaledVector(acc, dt);
-    s.gaze.addScaledVector(s.gazeVel, dt);
+    if (!this._snap.visiting || this._snap.phase === P.REST) {
+      s.gazeVel.addScaledVector(acc, dt);
+      s.gaze.addScaledVector(s.gazeVel, dt);
+    } else s.gazeVel.set(0,0,0);
     cam.up.set(0, 1, 0);
     cam.lookAt(s.gaze);
     cam.updateMatrixWorld(true);
@@ -807,6 +880,12 @@ export class BearRoundScene extends BearCloseScene {
         s.playerSteamCd = 1 / 20;
       }
     }
+  }
+
+  dispose() {
+    this.visit?.actor.dispose();
+    this.sunLight?.shadow.dispose();
+    super.dispose();
   }
 
   getDebugInfo() {

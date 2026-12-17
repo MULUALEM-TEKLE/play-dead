@@ -74,7 +74,9 @@ test('breath at the wrong time (during SNIFF_1) fails with offended bear', () =>
   }
   assert.equal(engine.phase, ROUND_PHASES.SNIFF_1);
 
-  // Exhale onto the bear's nose during SNIFF_1 -> must fail!
+  // A sustained exhale past the grace period still fails.
+  stepSeconds(engine, 2.2, 0.05, makeSignal({ breath: { activity: 0.9, exhaling: true } }));
+  assert.equal(engine.breathViolationSec, 0);
   stepSeconds(
     engine,
     0.8,

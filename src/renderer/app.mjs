@@ -457,9 +457,8 @@ function setTextIfChanged(el, text) {
 }
 
 function setCheckClass(el, state) {
-  el.classList.remove('ok', 'bad');
-  if (state === true) el.classList.add('ok');
-  else if (state === false) el.classList.add('bad');
+  el.classList.toggle('ok', state === true);
+  el.classList.toggle('bad', state === false);
 }
 
 // Let the bear deliver the joke with a look before the next instruction.
@@ -497,6 +496,7 @@ function syncScreens(snap) {
   const isCheck = phase === ROUND_PHASES.START_CHECK;
   const isWarmup = phase === ROUND_PHASES.TUNE_WARMUP;
   const isResult = phase === ROUND_PHASES.RESULT;
+  const enteringResult = isResult && els.screenResult.classList.contains('hidden');
   const isPlay = !isConsent && !isCheck && !isWarmup && !isResult;
   document.body.classList.toggle('playing', isPlay);
 
@@ -507,9 +507,9 @@ function syncScreens(snap) {
 
   els.topHud.classList.toggle('hidden', isConsent);
   els.bottomHud.classList.toggle('hidden', isConsent);
-  els.promptBanner.classList.toggle('hidden', !isPlay);
+  els.promptBanner.classList.toggle('hidden', !isPlay || phase === ROUND_PHASES.VALLEY);
   els.btnRetryHud.classList.toggle('hidden', !isPlay);
-  els.practiceLegend.classList.toggle('hidden', !isPlay);
+  els.practiceLegend.classList.toggle('hidden', !isPlay || !bootConfig.tuneMode || snap.visiting);
 
   updateModeBadges(Boolean(snap.signal?.cameraActive));
 
@@ -542,25 +542,19 @@ function syncScreens(snap) {
     els.baselineProgressFill.style.width = `${progPct}%`;
 
     const shownPulse = b.livePulseBpm ?? b.pulseBpm;
-    els.baselinePulseVal.textContent =
-      shownPulse !== null
-        ? `${shownPulse} bpm`
-        : b.pulseTimedOut
-          ? '-- (not read)'
-          : '-- (waiting)';
-    els.baselineBreathVal.textContent =
-      b.breathRateBpm !== null
-        ? `${b.breathRateBpm} /min`
-        : sig?.breath?.stable
-          ? 'Trace ready'
-          : '--';
-    els.baselineQualityVal.textContent = `${b.breathThreshold.toFixed(2)} / ${sig?.overallQuality ?? 0}%`;
+    setTextIfChanged(els.baselinePulseVal, shownPulse !== null
+      ? `${shownPulse} bpm${snap.reading ? ' · reading' : ''}`
+      : b.pulseTimedOut ? '-- (not read)' : '-- (waiting)');
+    setTextIfChanged(els.baselineBreathVal, b.breathRateBpm !== null
+      ? `${b.breathRateBpm} /min`
+      : sig?.breath?.stable ? 'Trace ready' : '--');
+    setTextIfChanged(els.baselineQualityVal, `${b.breathThreshold.toFixed(2)} / ${sig?.overallQuality ?? 0}%`);
 
     els.breathOnlyOffer.classList.toggle('hidden', !b.canOfferBreathOnly);
 
-    els.btnBeginRound.textContent = bootConfig.tuneMode
+    setTextIfChanged(els.btnBeginRound, bootConfig.tuneMode
       ? 'Start Tune Warm-Up + 30 s Pulse Check (Enter)'
-      : 'Lie Down in the Snow (Enter)';
+      : 'Lie Down in the Snow (Enter)');
     els.btnBeginRound.disabled = !b.ready;
   }
 
@@ -614,9 +608,9 @@ function syncScreens(snap) {
 
     els.warmupActivityVal.textContent = (sig?.breath?.activity ?? 0).toFixed(2);
     els.warmupPulseVal.textContent =
-      sig?.pulse?.bpm != null
-        ? `${sig.pulse.bpm} bpm (${sig.pulse.quality}%)`
-        : `-- (conf ${sig?.pulse?.rawConfidence ?? 0}%)`;
+      snap.displayPulse != null
+        ? `${snap.displayPulse} bpm${snap.reading ? ' · reading' : ''}`
+        : 'Reading…';
     els.warmupTraceVal.textContent =
       sig?.breath?.traceValue != null ? sig.breath.traceValue.toFixed(3) : '--';
     els.warmupThreshVal.textContent = snap.baseline.breathThreshold.toFixed(2);
@@ -635,7 +629,7 @@ function syncScreens(snap) {
     els.warmupPracticeRow.classList.toggle('hidden', !w.done);
   }
 
-  if (isPlay) {
+  if (isPlay && phase !== ROUND_PHASES.VALLEY) {
     const p = roundPrompt(snap);
     const tone = `prompt-banner tone-${p.tone}`;
     if (els.promptBanner.className !== tone) els.promptBanner.className = tone;
@@ -657,18 +651,19 @@ function syncScreens(snap) {
     }
   }
 
-  if (isResult) {
+  if (enteringResult) {
     const passed = snap.outcome === 'passed';
-    els.resultKicker.textContent = passed ? 'Survived the Bear' : 'Caught Alive';
+    els.resultKicker.textContent = passed ? snap.visiting ? 'Fooled them both' : 'Survived the bear' : 'Caught alive';
     els.resultTitle.textContent = `Dead for ${snap.deadDurationText}.`;
     els.resultCause.textContent = passed
-      ? 'The bear bought it and wandered away.'
+      ? snap.visiting ? 'A perfectly ordinary snowdrift. They never suspected a thing.' : 'The bear bought it and wandered away.'
       : `Cause of life: ${snap.causeOfLife}`;
     els.resultCause.className = `result-cause ${passed ? 'passed' : ''}`;
     els.resBaselinePulse.textContent =
       snap.baseline.pulseBpm !== null ? `${snap.baseline.pulseBpm} bpm` : 'Unavailable';
     els.resHolds.textContent = `${snap.holdsSurvived} / 2`;
-    els.resMaxHold.textContent = `${snap.maxObservedHoldSec.toFixed(1)} s`;
+    $('last-stat').textContent = snap.visiting ? 'Stares Survived' : 'Longest Hold';
+    els.resMaxHold.textContent = snap.visiting ? `${snap.staresSurvived} / 2` : `${snap.maxObservedHoldSec.toFixed(1)} s`;
 
     if (bootConfig.tuneMode && tuneFilePath) {
       els.resultTunePath.classList.remove('hidden');
@@ -692,8 +687,8 @@ function syncScreens(snap) {
           ? 'Exhaling'
           : 'Breathing');
     setTextIfChanged(els.vitalPulse,
-      (isPlay ? isPulseReadingValid(snap) : sig.pulse.bpm !== null)
-        ? `${sig.pulse.bpm} bpm`
+      snap.displayPulse != null
+        ? `${snap.displayPulse} bpm${snap.reading ? ' · reading' : ''}`
         : snap.baseline.breathOnlyMode
           ? 'Breath only'
           : '--');
@@ -1101,16 +1096,21 @@ async function boot() {
     const cap = bootConfig.captureSize;
     const result = await candidate.load({
       width: cap?.width, height: cap?.height,
+      visit: await api?.visit(),
       pixelRatio: cap ? 1 : Math.min(window.devicePixelRatio || 1, 1.5),
     });
     if (result.ok) {
       stage = candidate;
       activeBearKind = 'own-brown-round';
-      Object.assign(engine.config, REAL_BEAR_TIMING);
+      Object.assign(engine.config, REAL_BEAR_TIMING, { hasVulture:Boolean(stage.visit) });
+      if (stage.visit) {
+        $('visitors').textContent = 'The bear & the vulture';
+        $('tagline').textContent = 'Hold your breath when the bear sniffs. Keep your eyes open when the vulture stares.';
+      }
       document.body.classList.add('winter-round');
       if (__ROUND_CAPTURE__ && bootConfig.roundCapture) {
         const { installRoundCapture } = await import('../../scripts/round-capture.mjs');
-        installRoundCapture({ advance, engine, simSource, stage, startSimulated,
+        installRoundCapture({ advance, engine, simSource, stage, startSimulated, stopCameraAndReturnToConsent,
           stepMode: enabled => { roundStepped = enabled; } });
       }
     } else {
@@ -1130,11 +1130,12 @@ async function boot() {
     els.btnStartCamera.disabled = false;
   } else {
     els.keyStatusRow.textContent = bootConfig.forceSimulated
-      ? 'Started in Simulated mode (Keychain skipped). You can play the full bear round with keys.'
+      ? 'Started in Simulated mode (Keychain skipped). Play with the keyboard.'
       : 'No Presage API key found in macOS Keychain (presage-api-key). Starting in Simulated mode — add your key to Keychain to enable Live Camera.';
     els.btnStartCamera.disabled = true;
   }
 
+  els.btnStartSimulated.disabled = false;
   syncScreens(engine.getSnapshot(latestSdkFrame));
   lastNow = performance.now();
   requestAnimationFrame(tick);

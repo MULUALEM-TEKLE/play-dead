@@ -21,8 +21,8 @@ export async function createVulture(bytes, light) {
   mesh.castShadow = mesh.receiveShadow = true;
   return {
     root: gltf.scene, mesh, motion, stats: surface.stats,
-    set(t, blinkAt = Infinity) {
-      const state = motion.set(t, blinkAt);
+    set(t, blinkAt = Infinity, visit) {
+      const state = motion.set(t, blinkAt, visit);
       surface.set(t, state);
       gltf.scene.updateMatrixWorld(true);
       return state;

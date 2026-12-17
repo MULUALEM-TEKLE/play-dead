@@ -2,14 +2,27 @@
 import { SoundEngine } from '../src/audio/sound-engine.mjs';
 import { ROUND_PHASES as P } from '../src/game/bear-round.mjs';
 
-export function installRoundCapture({ advance, engine, simSource, stage, startSimulated, stepMode }) {
+export function installRoundCapture({ advance, engine, simSource, stage, startSimulated, stopCameraAndReturnToConsent, stepMode }) {
   let frame, lose, events, phases, previous, finished;
   const fps = 30;
+  // A visible QA window may receive focus during its long recording.
+  // Only the driver should press game keys. Keep system shortcuts available.
+  for (const type of ['keydown', 'keyup', 'click']) {
+    window.addEventListener(type, event => {
+      if (!event.metaKey) event.preventDefault();
+      event.stopImmediatePropagation();
+    }, true);
+  }
   function keys() {
-    simSource.setKeyState('Space', engine.isHoldPhase());
-    simSource.setKeyState('KeyS', lose && engine.phase === P.SNIFF_2 && engine.phaseElapsed >= 5.84);
+    const t = engine.phaseElapsed;
+    simSource.setKeyState('Space', engine.isHoldPhase() && !(lose === 'bear' && engine.phase === P.SNIFF_2 && t > 4.65));
+    const blink = (engine.phase === P.STARE_1 || engine.phase === P.STARE_2) &&
+      ((t > 1.65 && t < 1.75) || (lose === 'bird' && engine.phase === P.STARE_2 && t > 3 && t < 3.10));
+    simSource.setKeyState('KeyB', blink);
   }
   window.roundQA = {
+    hasVulture: Boolean(stage.visit),
+    returnToConsent: stopCameraAndReturnToConsent,
     async measure(fail) {
       lose = fail;
       stepMode(false);
@@ -17,18 +30,23 @@ export function installRoundCapture({ advance, engine, simSource, stage, startSi
       const frames = [], changes = [], visibility = new Set();
       let prev, phase;
       const next = () => new Promise(resolve => requestAnimationFrame(resolve));
-      while (!engine.baseline.ready) await next();
+      const programs = stage.renderer.info.programs.length;
       prev = await next();
-      engine.startRound();
-      while (engine.phase !== P.RESULT) {
+      while (engine.phase !== P.RESULT || changes.at(-1)?.phase !== P.RESULT ||
+          frames.length - changes.at(-1).frame < 180) {
+        if (engine.phase === P.START_CHECK && engine.baseline.ready && engine.baseline.totalCheckSec >= 3.5)
+          engine.startRound();
         keys();
         const now = await next();
+        if (engine.pausedWeakSignal || engine.phase === P.CONSENT || now - prev > 5000 ||
+            frames.length > 180 * 240) throw new Error('Interrupted QA run in '+engine.phase);
         visibility.add(document.visibilityState);
         frames.push(now - prev);
         prev = now;
         if (phase !== engine.phase) {
           phase = engine.phase;
-          changes.push({ phase, frame: frames.length });
+          const {calls,triangles} = stage.renderer.info.render;
+          changes.push({ phase, frame: frames.length, calls, triangles, programs:stage.renderer.info.programs.length });
         }
       }
       const sorted = [...frames].sort((a, b) => a - b);
@@ -37,7 +55,7 @@ export function installRoundCapture({ advance, engine, simSource, stage, startSi
         outcome: engine.outcome, visibility: [...visibility],
         window: [innerWidth, innerHeight], drawingBuffer: [stage.canvas.width, stage.canvas.height],
         fur: stage.getDebugInfo().furStats.coats.map(c => [c.coatName, c.strands]),
-        count: frames.length, seconds: ms / 1000, fps: frames.length * 1000 / ms,
+        programs, count: frames.length, seconds: ms / 1000, fps: frames.length * 1000 / ms,
         p99: sorted[Math.floor(sorted.length * 0.99)], worst: sorted.at(-1),
         over33: frames.filter(t => t > 33).length, changes,
         framesMs: frames.map(ms => +ms.toFixed(2)),
@@ -46,9 +64,7 @@ export function installRoundCapture({ advance, engine, simSource, stage, startSi
     async prepare(fail) {
       stepMode(true);
       await startSimulated();
-      for (let n = 0; n < 210; n++) advance(1 / 60, false);
-      if (!engine.baseline.ready) throw new Error('No simulated baseline');
-      engine.startRound();
+      if (engine.phase !== P.START_CHECK) throw new Error('Expected fresh start check');
       lose = fail;
       frame = 0;
       finished = 0;
@@ -58,6 +74,11 @@ export function installRoundCapture({ advance, engine, simSource, stage, startSi
     },
     async take(count = 1) {
       for (let i = 0; i < count * 2; i++) {
+        if (!frame && !i && engine.phase !== P.START_CHECK) throw new Error('Start interrupted by '+engine.phase);
+        if (engine.phase === P.START_CHECK && engine.baseline.totalCheckSec >= 3.5) {
+          if (!engine.baseline.ready) throw new Error('No simulated baseline');
+          engine.startRound();
+        }
         keys();
         const cues = advance(1 / 60, i === count * 2 - 1);
         const at = (frame + i / 2) / fps;
@@ -67,12 +88,16 @@ export function installRoundCapture({ advance, engine, simSource, stage, startSi
           phases.push({ at, phase: previous });
         }
         if (engine.phase === P.RESULT) finished++;
+        if (engine.phase === P.CHEST_LISTEN && engine.phaseElapsed > 14)
+          throw new Error('Unexpected simulated pulse wait '+JSON.stringify({ phases,
+            ready:engine.baseline.ready, calibrated:engine.baseline.pulseBpm!=null, reading:engine.reading }));
       }
       frame += count;
       await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
-      return { frame, done: finished >= 120, phase: engine.phase, metrics: stage.lastMetrics };
+      return { frame, done: finished >= 150, phase: engine.phase, metrics: stage.lastMetrics,
+        elapsed:engine.phaseElapsed, outcome:engine.outcome, cause:engine.causeOfLife, holds:engine.holdsSurvived, stares:engine.staresSurvived };
     },
-    async finish() {
+    async finish(exportPcm = true) {
       const audio = await SoundEngine.renderOffline(events, frame / fps);
       const samples = new Int16Array(audio.length * 2);
       let peak = 0;
@@ -83,6 +108,7 @@ export function installRoundCapture({ advance, engine, simSource, stage, startSi
           samples[i * 2 + c] = Math.round(32767 * Math.max(-1, Math.min(1, values[i])));
         }
       }
+      if (!exportPcm) return { peak };
       const bytes = new Uint8Array(samples.buffer);
       let pcm = '';
       for (let i = 0; i < bytes.length; i += 24576) {

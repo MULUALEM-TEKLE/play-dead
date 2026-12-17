@@ -148,13 +148,14 @@ export class ValleyScene {
     this._tmpLook = new THREE.Vector3();
   }
 
-  async load({ width, height, pixelRatio } = {}) {
+  async load({ width, height, pixelRatio, renderer } = {}) {
     if (this.disposed) return { ok: false, reason: 'Scene disposed.' };
 
     const w = width || window.innerWidth || 1280;
     const h = height || window.innerHeight || 800;
 
-    this.renderer = new THREE.WebGLRenderer({
+    this.ownsRenderer = !renderer;
+    this.renderer = renderer || new THREE.WebGLRenderer({
       canvas: this.canvas,
       antialias: false, // The linear scene target has four MSAA samples.
       powerPreference: 'high-performance',
@@ -270,7 +271,7 @@ export class ValleyScene {
     this.renderer.render(this.scene, this.camera);
     this.renderer.setRenderTarget(null);
     this.terrain.bake(this.renderer, this.sunLight.shadow);
-    this._render(0);
+    this._render();
 
     return {
       ok: true,
@@ -312,7 +313,7 @@ export class ValleyScene {
     }
 
     if (this.loaded && opts.renderNow !== false) {
-      this._render(0);
+      this._render();
     }
   }
 
@@ -346,7 +347,7 @@ export class ValleyScene {
       this.flyElapsedSec = Math.min(this.flyDurationSec, this.flyElapsedSec + dt);
       this._applyFlyCamera(this.flyElapsedSec / this.flyDurationSec);
     }
-    this._render(dt);
+    this._render();
   }
 
   stepFixed(dtSec) {
@@ -357,7 +358,7 @@ export class ValleyScene {
       this.flyElapsedSec = Math.min(this.flyDurationSec, this.flyElapsedSec + dt);
       this._applyFlyCamera(this.flyElapsedSec / this.flyDurationSec);
     }
-    this._render(dt);
+    this._render();
   }
 
   _render() {
@@ -438,7 +439,7 @@ export class ValleyScene {
     this.sky?.dispose?.();
     for (const d of this.disposables) d?.dispose?.();
     this.disposables.length = 0;
-    this.renderer?.dispose?.();
+    if (this.ownsRenderer) this.renderer?.dispose?.();
     this.renderer = null;
   }
 }

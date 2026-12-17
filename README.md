@@ -2,19 +2,17 @@
 
 **A bear thinks you are dead. Keep it that way. You win by doing nothing.**
 
-Play Dead is a macOS desktop game built with Electron, Three.js, and the Presage SmartSpectra Node.js SDK (`@smartspectra/node-sdk`). You lie in the snow and look up. A bear walks over, sniffs your face and puts an ear to your chest. A full round takes about a minute.
+Play Dead is a macOS game built with Electron, Three.js and the Presage SmartSpectra SDK. In the full game, you look down a snowy river valley, then lie still as a bear and a vulture inspect you. A win takes about two minutes after the start check.
 
-## What this first playable includes
+## How to play
 
-- **Signal layer:** One interface with two sources: the real SmartSpectra SDK (`3.5.0`) and a keyboard simulated source. The game logic does not change between sources. The screen always shows `SIMULATED` when the simulated source runs. Weak readings pause the judging.
-- **Consent screen and truthful start check:** Camera is off by default. Before the round starts, a simple drawn head-and-chest outline (no camera image) and one plain instruction line at a time help you sit in frame. The bear waits until a real live pulse number is read (never invented). After 45 seconds without a pulse, the screen says so and offers to play with breath only.
-- **Tune mode (`pnpm run tune`):** Runs a 40-second guided calibration (`breathe 10 s`, `hold 5 s`, `breathe 10 s`, `hold 5 s`, `smile 5 s`, `talk 5 s`) followed by a **30-second stillness check for the pulse** with a countdown, and writes numbers & SDK stream diagnostics only to `_/tune/<run>.jsonl` (outside git). Normal `pnpm start` writes nothing.
-- **The Bear round & practice keys:** Full round from approach to result card, with instant retry (`R` or `Enter`) and direct keyboard practice shortcuts (`1` first sniff, `2` heartbeat check, `3` second sniff) so one lost round does not end a camera test sitting.
-  - Breath holds last at most **8 seconds**, with clear pauses to breathe between holds.
-  - Short validation glitches under 1 second do not pause the game. When only the chest is lost (`CHEST_NOT_VISIBLE`), face signals still judge and the heartbeat check does not pause.
-  - Pulse readings average the last **12 seconds**. During the chest listen, you may breathe softly, and the game compares your pulse only to your own calm baseline. Slower pulse makes the bear lose interest faster.
-  - If you give yourself away, the bear sits down, stares at you and huffs once.
-  - Plain-English error recovery: if camera permission, internet, key validation, or quota fails, the screen says what to do and offers a direct switch to Simulated mode.
+- Choose the keyboard simulator or opt into the camera. The camera starts off. Press Esc to stop and return to the first screen. The start check shows an outline and simple instructions. No camera image appears.
+- Stay still and breathe normally. If the camera finds no calm pulse after 45 seconds, you can start without the pulse test.
+- Wait for **Hold breath** at each sniff. The holds last 5.5 and 7 seconds, with a breathing break between them. The game ignores the first 2.2 seconds of breath activity in each hold so old movement can clear. A smile or a word can still give you away.
+- Breathe freely and keep your head still while the bear listens. Your calm baseline is the median of stable readings with at least 60% confidence. “Reading” marks the last good value. The bear waits for a new one. After five seconds without a good reading the pulse check pauses.
+- **Blink now** means you can relax. When the bird turns one eye on you, keep breathing and try not to blink for 4 seconds, then 6 seconds after a break. One blink per stare is forgiven. A second one makes the bird blush.
+- Press R to retry with the same baseline. Keys 1, 2 and 3 jump to the first sniff, the heartbeat check and the last sniff.
+- In the keyboard simulator, hold Space during each sniff and release it when prompted to breathe. Tap B to try a blink. The simulator always shows a yellow badge.
 
 ## Requirements
 
@@ -26,6 +24,8 @@ Play Dead is a macOS desktop game built with Electron, Three.js, and the Presage
 Without the Keychain key, the app starts in Simulated mode.
 
 The brown bear rig lives in `assets/own/bear.glb` on the development Mac. It stays out of git. `pnpm start` uses it automatically. A clean checkout shows a notice and plays with the procedural felt bear.
+
+The local development build looks for the optional bird in `assets/licensed/buzzard-stylized.glb`. Without it the game ends after the bear. Keep the model and textures in that ignored directory and every render under `_/`. Keep them off external services. The spruce files also stay in `assets/own/`. See the valley preview below to generate them.
 
 ## Install and start
 
@@ -59,7 +59,7 @@ pnpm run tune
 1. Read the tune notice on the consent screen. Tune mode saves numbers and stream diagnostics only on this Mac in `_/tune/tune-<timestamp>-<source>.jsonl` (outside git). It never saves pictures, video frames, face points, or your API key. Normal `pnpm start` writes nothing.
 2. Complete the truthful Start Check (sit so head and upper chest fit the drawn outline; wait for a live pulse number, or use the 45-second breath-only option if no pulse arrives).
 3. Follow the 70-second tune sequence: 40 s breath/hold/smile/talk calibration (`breathe 10 s`, `hold 5 s`, `breathe 10 s`, `hold 5 s`, `smile 5 s`, `talk 5 s`) followed by the **30 s pulse still check** with a countdown.
-4. Play the bear round, and use `1` (first sniff), `2` (heartbeat check), or `3` (second sniff) at any time after calibration to practise individual parts in the same tune run.
+4. Play the game, and use `1` (first sniff), `2` (heartbeat check), or `3` (second sniff) at any time after calibration to practise individual parts in the same tune run.
 5. Summarize the run file (add `--replay` to compare before/after breath gating on recorded data):
 
 ```sh
@@ -88,7 +88,7 @@ pnpm start
 4. On the consent screen, confirm that the status line says the key was found in macOS Keychain.
 5. Sit in even front light so your face and upper chest are visible to the camera.
 6. Click **Consent & Start with Camera**. Allow macOS camera permission if prompted.
-7. Wait for Light, Distance, Stillness, and Your Calm Baseline to turn green (the first pulse baseline needs about 12 seconds).
+7. Wait for Light, Distance, Stillness and Your Calm Baseline to turn green. The first stable pulse can take several seconds.
 8. Press `Enter` or click **Lie Down in the Snow**.
 9. Press `Esc` or click **Stop Camera** at any time to stop the camera immediately.
 
@@ -114,7 +114,7 @@ Click **Play Simulated (No Camera)** on the consent screen. The screen always sh
 
 - **Camera off by default:** The camera never opens at app start. The camera indicator light turns on only after you click **Consent & Start with Camera**.
 - **One press to stop:** Press `Esc`, click **Stop Camera**, or close the window to stop and release the camera at once.
-- **No camera image on screen:** The game shows only the snowy clearing. Nothing is saved. Nothing is shared.
+- **No camera image on screen:** The game shows the valley and the animals. It never saves camera pictures.
 - **SDK telemetry is off:** Play Dead passes `enableTelemetry: false` to `@smartspectra/node-sdk`. The SDK starts no telemetry session and sends no diagnostic or readiness reports.
 - **What the SDK still sends:** When a live camera session starts, SmartSpectra contacts Presage servers over TLS to validate the API key and subscription. All vital-sign computation runs on your Mac. No raw video and no measured vitals leave your Mac.
 - **Not a medical device:** Play Dead is for entertainment and general wellness only. It makes no medical claims. Do not play if holding your breath is not safe for you. Stop whenever you want.
@@ -122,9 +122,9 @@ Click **Play Simulated (No Camera)** on the consent screen. The screen always sh
 ## Repository layout
 
 - `src/signal/` — Unified `SignalFrame` contract, SmartSpectra protobuf mapper, and keyboard simulated source
-- `src/game/` — Pure Bear round and start-check state machine (`bear-round.mjs`)
+- `src/game/` — Start check, bear and vulture rules
 - `src/main/` — Electron main process, macOS Keychain reader, SmartSpectra SDK bridge, and preload bridge
-- `src/scene/` — Bear rig, clip sampler, fur, winter clearing, first-person round and felt fallback
+- `src/scene/` — River valley, bear and bird rigs, footprints, winter clothes and felt fallback
 - `src/audio/` — Procedural Web Audio sound engine (can be muted)
 - `src/renderer/` — Electron window HTML, CSS, and main loop
 - `licenses/` — Third-party license texts and attribution notices

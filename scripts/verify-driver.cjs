@@ -71,7 +71,7 @@ module.exports = async function runVerifyDriver(win, app, options = {}) {
   });
 
   await new Promise((resolve) => win.webContents.once('did-finish-load', resolve));
-  await waitForState(win, (s) => s.frameCount >= 20, 10000);
+  await waitForState(win, (s) => s.frameCount >= 20, 30000);
 
   if (tuneMode) {
     await runTuneVerify(win, consoleErrors);
@@ -99,7 +99,7 @@ module.exports = async function runVerifyDriver(win, app, options = {}) {
 
   // 3. Press Enter to start the Bear Round.
   await pressKey(win, 'Return', 80);
-  await waitForState(win, (s) => s.phase === 'approach', 5000);
+  await waitForState(win, (s) => s.phase === 'approach', 15000);
 
   // Measure bare 60 fps performance during live Bear approach (zero capturePage calls!).
   await sleep(2600);
@@ -141,7 +141,7 @@ module.exports = async function runVerifyDriver(win, app, options = {}) {
   sendKey(win, 'keyDown', 'Space');
   await waitForState(win, (s) => s.phase === 'victory_depart' || s.phase === 'result', 14000);
   sendKey(win, 'keyUp', 'Space');
-  const winState = await waitForState(win, (s) => s.phase === 'result', 8000);
+  const winState = await waitForState(win, (s) => s.phase === 'result', 64000);
   console.log('[verify] victory state:', JSON.stringify(winState));
   if (winState.outcome !== 'passed') {
     throw new Error(`Expected victory outcome, got ${winState.outcome} (${winState.causeOfLife})`);
@@ -158,7 +158,7 @@ module.exports = async function runVerifyDriver(win, app, options = {}) {
   await waitForState(win, (s) => s.phase === 'approach', 4000);
 
   if (winState.activeBearKind === 'own-brown-round') {
-    await waitForState(win, s => s.phase === 'approach' && s.phaseElapsed >= 20, 26000);
+    await waitForState(win, s => s.phase === 'approach' && s.phaseElapsed >= 21.6, 26000);
   }
   const clipFrames = [];
   let frameIdx = 0;

@@ -8,6 +8,7 @@ import {
   VALLEY_BOUNDS, bankDistance, clamp, generateAnimalTracks, groundHeight,
   makeRng, noise2D, smoothstep,
 } from './valley-geo.mjs';
+import { makeGroundSampler, buildTrail, TRAIL_SHADE, TRAIL_UNIFORMS } from './valley-trail.mjs';
 import { buildShoreIce } from './valley-ice.mjs';
 
 // One centred impression per pad. RG stores the slope of the pressed snow,
@@ -132,7 +133,7 @@ function relief(rocks, forest) {
   geo.setAttribute('aShade', new THREE.BufferAttribute(shade,3));
   geo.setIndex(indices);
   geo.computeVertexNormals();
-  return geo;
+  return { geo, heightAt: makeGroundSampler(xs,zs,positions) };
 }
 
 // Filter the forest shadow once, in the snow surface's own coordinates.
@@ -199,10 +200,11 @@ function groundShadow(geo) {
   return { target, projection, bake };
 }
 
-function snowMaterial(sunDir, textures, tracks, shadow) {
+function snowMaterial(sunDir, textures, tracks, shadow, trail) {
   const mat = new THREE.MeshLambertMaterial();
+  mat.customProgramCacheKey = () => trail ? 'trail' : 'bank';
   mat.onBeforeCompile = shader => {
-    Object.assign(shader.uniforms, {
+    Object.assign(shader.uniforms, trail?.uniforms, {
       uSun: { value: shadow.target.texture }, uProjection: { value: shadow.projection },
       uSunDir: { value: sunDir }, uTracks: { value: tracks },
       uPebbles: { value: textures.pebbles }, uPebblesN: { value: textures.pebblesN },
@@ -216,6 +218,7 @@ function snowMaterial(sunDir, textures, tracks, shadow) {
       vShade = aShade;
     `);
     shader.fragmentShader = varyings + `
+      ${trail ? TRAIL_UNIFORMS : ''}
       uniform vec3 uSunDir;
       uniform vec4 uProjection;
       uniform sampler2D uSun;
@@ -227,7 +230,7 @@ function snowMaterial(sunDir, textures, tracks, shadow) {
       }
     ` + shader.fragmentShader.replace('#include <opaque_fragment>', `
       vec2 xz = vGround.xz;
-      vec3 V = normalize(cameraPosition - vGround);
+      vec3 V = normalize(cameraPosition ${trail ? '+ uOrigin' : ''} - vGround);
       vec2 shadeUv = xz * uProjection.xy + uProjection.zw;
       float fade = smoothstep(0.43,0.5,max(abs(shadeUv.x-0.5),abs(shadeUv.y-0.5)));
       float sun = mix(texture2D(uSun,shadeUv).r,0.48,fade);
@@ -250,6 +253,7 @@ function snowMaterial(sunDir, textures, tracks, shadow) {
       vec3 powder = vec3(0.);
       if(cover > 0.) {
         vec3 track = texture2D(uTracks, (xz + vec2(0.,7.))/12.).rgb;
+        ${trail ? TRAIL_SHADE : 'float contact = 1.;'}
         vec2 slope = (track.rg - 128./255.) * 3.64;
         vec2 gust = mat2(0.84,-0.54,0.54,0.84)*xz;
         vec2 relief = texture2D(uPebblesN,gust * vec2(0.11,0.047)).xy - 0.5;
@@ -259,7 +263,7 @@ function snowMaterial(sunDir, textures, tracks, shadow) {
           + 0.17*vec3(drift.x,0.,drift.y)));
         float sky = smoothstep(0.28,1.,N.y);
         float hollow = clamp(0.29 - 0.31*vShade.z + (1.-sky)*0.53 + 0.79*track.b,0.,1.);
-        float ao = vShade.y * (1. - 0.46 * track.b);
+        float ao = contact * vShade.y * (1. - 0.46 * track.b);
         vec3 indirect = mix(vec3(0.205,0.375,0.63),vec3(0.075,0.17,0.34),hollow);
         indirect *= clamp(0.93 + 0.52*N.x - 0.52*N.z,0.47,1.26);
         vec3 direct = vec3(3.18,1.82,0.74) * sun * max(dot(N,uSunDir),0.) * (1. - 0.76*track.b);
@@ -286,7 +290,8 @@ export function buildValleyTerrain(scene, sunDir, textures, rocks, forest) {
   group.name = 'ValleyTerrainRoot';
   const prints = generateAnimalTracks();
   const tracks = bakeTracks(prints);
-  const geo = relief(rocks,forest);
+  const { geo, heightAt } = relief(rocks,forest);
+  const trail = buildTrail(heightAt);
   const shadow = groundShadow(geo);
   const terrainMesh = new THREE.Mesh(geo, snowMaterial(sunDir,textures,tracks,shadow));
   terrainMesh.name = 'ValleySnowTerrain';
@@ -295,12 +300,14 @@ export function buildValleyTerrain(scene, sunDir, textures, rocks, forest) {
   group.add(terrainMesh,ice);
   scene.add(group);
   return {
-    group, terrainMesh, shoreIceGroup: ice, trackCount: prints.length, bake: shadow.bake,
+    trailMaterial: () => snowMaterial(sunDir,textures,tracks,shadow,trail),
+    group, terrainMesh, trail, shoreIceGroup: ice, trackCount: prints.length, bake: shadow.bake,
     dispose() {
       group.removeFromParent();
       terrainMesh.geometry.dispose();
       terrainMesh.material.dispose();
       tracks.dispose();
+      trail.dispose();
       shadow.target.dispose();
       ice.geometry.dispose();
       ice.material.dispose();

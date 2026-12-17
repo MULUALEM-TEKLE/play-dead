@@ -155,6 +155,7 @@ function registerAppProtocol() {
     if (
       normalized.startsWith('..') ||
       normalized.startsWith('.git') ||
+      normalized.startsWith('_') ||
       normalized.startsWith(`assets${path.sep}licensed`)
     ) {
       return new Response('Forbidden', { status: 403 });
@@ -267,6 +268,20 @@ function createWindow() {
   }
   return win;
 }
+
+// One fixed development asset. Never expose a filesystem path or URL
+// to the renderer or include the seller file in the bundle.
+ipcMain.handle('playdead:visit', async event => {
+  if (app.isPackaged || SCENE_MODE !== 'bear-round' ||
+      event.sender !== mainWindow?.webContents ||
+      event.senderFrame?.url !== 'playdead://app/src/renderer/index.html') return null;
+  try {
+    const bytes = await fs.promises.readFile(path.join(APP_ROOT, 'assets/licensed/buzzard-stylized.glb'));
+    return bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength);
+  } catch {
+    return null;
+  }
+});
 
 ipcMain.handle('playdead:getBootConfig', () => {
   return {

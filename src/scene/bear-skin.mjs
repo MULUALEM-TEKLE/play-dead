@@ -53,7 +53,24 @@ export function noseTexture() {
   return tex;
 }
 
+// The two atlas islands meet across the throat. Blend to a shared
+// undercoat in rest space so the color boundary cannot move with the jaw.
+export const NECK = /* glsl */ `
+  vec3 neckCoat(vec3 p, vec3 pigment) {
+    float z = p.z + 0.014*sin(p.x*52. + p.y*31.);
+    float collar = smoothstep(.065,.265,z)*(1.-smoothstep(.35,.52,z))
+                 * smoothstep(.42,.55,p.y);
+    // Compress the dark throat and pale cheek values without
+    // flattening the texture inside a lock.
+    float strand = pow(max(.01,dot(pigment,vec3(6.,12.,2.))),.31);
+    float warmth = smoothstep(.09,.49,z);
+    vec3 base = mix(vec3(.061,.028,.011),vec3(.121,.059,.025),warmth);
+    return mix(pigment, base*strand, .81*collar);
+  }
+`;
+
 const SKIN = /* glsl */ `
+  ${NECK}
   uniform vec3 uSunDir;
   uniform vec3 uSunColor;
   uniform vec3 uFillDir;
@@ -66,6 +83,9 @@ const SKIN = /* glsl */ `
   #endif
 
   vec3 skinLight(vec3 albedo, vec3 n, vec3 viewDir) {
+    #ifdef BROWN_COAT
+      albedo = neckCoat(vBind, albedo);
+    #endif
     float sun = smoothstep(-0.26, 0.95, dot(n,uSunDir));
     float fill = smoothstep(-0.9, 0.85, dot(n,uFillDir));
     vec3 ambient = mix(vec3(0.45,0.41,0.40), vec3(0.64,0.74,0.91), n.y*0.5+0.5);
@@ -147,6 +167,7 @@ export function enhanceBearBaseMaterial(mesh, analysis, uniforms, options = {}) 
   mat.normalScale?.setScalar(lid ? 0.30 : 0.48);
   if (lid) mat.defines.BEAR_LIDS = 1;
   if (face) mat.defines.BEAR_FACE = 1;
+  if (analysis?.hasAuthoredMask) mat.defines.BROWN_COAT = 1;
   mat.onBeforeCompile = (shader) => {
     for (const key of ['uSunDir','uSunColor','uFillDir','uFillColor','uPores','uSkull']) {
       shader.uniforms[key] = uniforms[key];

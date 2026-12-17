@@ -632,7 +632,13 @@ export function buildValleyWater(scene, renderer, sunDir, sunLight, rocks, froth
   scene.add(mesh);
   disposables.push(geo, mat);
 
+  // While the player reads the start check the camera does not move.
+  // Cache its bed and mirror. Surface waves and wakes still run at full rate.
+  const lastView = new THREE.Matrix4();
+  const lastProjection = new THREE.Matrix4();
+  let haveView = false;
   function resize(w, h) {
+    haveView = false;
     const rw = Math.max(256, Math.round(w * 0.35));
     const rh = Math.max(144, Math.round(h * 0.35));
     if (reflectionRT.width !== rw || reflectionRT.height !== rh) {
@@ -651,7 +657,7 @@ export function buildValleyWater(scene, renderer, sunDir, sunLight, rocks, froth
    * into the sky (`lying` view) for extra frame-time headroom!
    */
   const _camDir = new THREE.Vector3();
-  function renderFrame(camera, time, target, hideDuringWaterPasses = [], hideDuringRefractionOnly = []) {
+  function renderFrame(camera, time, target, hideDuringWaterPasses = [], hideDuringRefractionOnly = [], face = 0) {
     uniforms.uTime.value = time;
     uniforms.uClipPlanes.value.set(camera.near, camera.far);
 
@@ -666,7 +672,13 @@ export function buildValleyWater(scene, renderer, sunDir, sunLight, rocks, froth
     camera.getWorldDirection(_camDir);
     const waterVisible = camera.position.y > 0.05 && _camDir.y < 0.42;
 
-    if (waterVisible) {
+    const reusable = haveView && lastView.equals(camera.matrixWorld)
+      && lastProjection.equals(camera.projectionMatrix);
+    mesh.visible = waterVisible;
+    if (waterVisible && !reusable) {
+      lastView.copy(camera.matrixWorld);
+      lastProjection.copy(camera.projectionMatrix);
+      haveView = true;
       mesh.visible = false;
       const prevVis = hideDuringWaterPasses.map((o) => {
         const v = o.visible;
@@ -706,12 +718,10 @@ export function buildValleyWater(scene, renderer, sunDir, sunLight, rocks, froth
         hideDuringWaterPasses[i].visible = prevVis[i];
       }
       mesh.visible = true;
-    } else {
-      mesh.visible = false;
     }
 
     // 3. Full-resolution linear light for the atmospheric resolve.
-    renderer.setRenderTarget(target);
+    renderer.setRenderTarget(target,face);
     renderer.render(scene, camera);
     mesh.visible = true;
   }

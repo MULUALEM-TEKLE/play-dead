@@ -9,6 +9,8 @@
 
 import {
   BREATH_RATE_WINDOW_SECONDS,
+  BREATH_WINDOW_MS,
+  PULSE_CONFIDENCE,
   NO_FACE_GRACE_MS,
   PULSE_WINDOW_SECONDS,
   SHORT_FAULT_GRACE_MS,
@@ -20,7 +22,6 @@ import {
 } from './signal-types.mjs';
 
 const EXPRESSION_TYPE_HAPPY = 5;
-const TRACE_WINDOW_MS = 1600;
 const VELOCITY_LAG_MS = 180;
 const TRACE_FRESHNESS_MS = 2000;
 
@@ -60,6 +61,9 @@ export class SmartSpectraSignalMapper {
 
     // Pulse state (12 s rolling average window) + raw diagnostic fields
     this.lastPulseBpm = null;
+    this.lastPulseAt = null;
+    this.blinkCount = 0;
+    this.lastBlinkAt = null;
     this.rawPulseValue = null;
     this.rawPulseConf = 0;
     this.rawPulseStable = false;
@@ -172,7 +176,7 @@ export class SmartSpectraSignalMapper {
       stable: Boolean(stable),
       tsMs: sampleTsMs,
     });
-    const cutoff = sampleTsMs - TRACE_WINDOW_MS;
+    const cutoff = sampleTsMs - BREATH_WINDOW_MS;
     while (this.traceSamples.length > 2 && this.traceSamples[0].tsMs < cutoff) {
       this.traceSamples.shift();
     }
@@ -245,11 +249,10 @@ export class SmartSpectraSignalMapper {
         this.rawPulseConf = conf;
         this.rawPulseStable = Boolean(latest.stable);
         this.lastPulseConf = conf;
-        this.lastPulseStable = Boolean(latest.stable);
-        // Never invent a pulse before confidence > 0.
-        if (conf > 0 && Number.isFinite(latest.value) && latest.value >= 30 && latest.value <= 200) {
-          this.lastPulseBpm = Number(latest.value);
-        }
+        this.lastPulseAt = nowMs;
+        this.lastPulseStable = latest.stable === true && conf >= PULSE_CONFIDENCE &&
+          Number.isFinite(latest.value) && latest.value >= 30 && latest.value <= 200;
+        this.lastPulseBpm = this.lastPulseStable ? latest.value : null;
       }
 
       const apArr = cardio.arterialPressureTrace;
@@ -276,9 +279,14 @@ export class SmartSpectraSignalMapper {
     if (face) {
       if (Array.isArray(face.blinking) && face.blinking.length > 0) {
         this.groupCounts.faceBlink += face.blinking.length;
-        const latest = face.blinking[face.blinking.length - 1];
-        this.blinkDetected = Boolean(latest.detected);
-        this.blinkStable = Boolean(latest.stable);
+        // A whole blink can fit between two renderer messages.
+        for (const sample of face.blinking) {
+          this.blinkStable = sample.stable === true;
+          if (!this.blinkDetected && sample.detected && this.blinkStable &&
+              ['OK', 'CHEST_NOT_VISIBLE'].includes(this.currentValidationKey)) this.blinkCount++;
+          this.blinkDetected = Boolean(sample.detected);
+        }
+        this.lastBlinkAt = nowMs;
       }
 
       if (Array.isArray(face.talking) && face.talking.length > 0) {
@@ -444,6 +452,8 @@ export class SmartSpectraSignalMapper {
 
     // Pulse (12 s average — never invent a value before SDK produces one).
     const pulseQuality = Math.round(this.lastPulseConf);
+    // One missed 1 Hz update must not turn a single spike into a loss.
+    const pulseFresh = this.lastPulseAt !== null && nowMs - this.lastPulseAt < 2000;
     frame.pulse = {
       bpm: this.lastPulseBpm !== null ? Math.round(this.lastPulseBpm) : null,
       rawValue: this.rawPulseValue !== null ? Math.round(this.rawPulseValue * 10) / 10 : null,
@@ -451,7 +461,7 @@ export class SmartSpectraSignalMapper {
       rawStable: this.rawPulseStable,
       traceValue: this.lastPulseTrace,
       quality: !faceFaultActive ? pulseQuality : Math.min(pulseQuality, 25),
-      stable: !faceFaultActive && this.lastPulseStable && pulseQuality >= 40,
+      stable: !faceFaultActive && pulseFresh && this.lastPulseStable,
       delaySeconds: PULSE_WINDOW_SECONDS,
       warmupProgress: clamp(elapsedSec / PULSE_WINDOW_SECONDS, 0, 1),
     };
@@ -466,7 +476,8 @@ export class SmartSpectraSignalMapper {
     frame.face = {
       blink: {
         detected: this.blinkDetected,
-        quality: !faceFaultActive && this.blinkStable ? 88 : faceBaseQuality,
+        count: this.blinkCount,
+        quality: !faceFaultActive && this.blinkStable && nowMs - this.lastBlinkAt < 500 ? 88 : 0,
         stable: !faceFaultActive && this.blinkStable,
       },
       smile: {

@@ -164,7 +164,7 @@ export function planValleyForest() {
     { x: riverCenter(-28) - riverHalfWidth(-28) - 3.8, z: -28.0, s: 1.16, b: 0 },
 
     // Right-bank foreground & upstream hero spruces framing `wide`
-    { x: riverCenter(-9) + riverHalfWidth(-9) + 2.4, z: -9.0, s: 0.88, b: 0 },
+    { x: riverCenter(-9) + riverHalfWidth(-9) + 5.7, z: -9.0, s: 0.88, b: 0 },
     { x: riverCenter(-22) + riverHalfWidth(-22) + 8.8, z: -22.0, s: 0.84, b: 1 },
     { x: riverCenter(-34) + riverHalfWidth(-34) + 5.2, z: -34.0, s: 1.20, b: 0 },
     { x: riverCenter(-46) + riverHalfWidth(-46) + 5.4, z: -46.0, s: 1.18, b: 1 },
@@ -412,7 +412,7 @@ export async function buildValleyForest(scene, sharedUniforms, plan) {
       proto = winterSpruce(null, sharedUniforms, seed);
     }
     if (id === 'mid') {
-      addInstancedPrototype(group, proto, instances, disposables);
+      cullers.push(addInstancedPrototype(group, proto, instances, disposables));
       addInstancedPrototype(group, proto, [...plan.heroA, ...plan.heroB], disposables, true);
     } else {
       cullers.push(addInstancedPrototype(heroes, proto, instances, disposables));

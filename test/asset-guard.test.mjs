@@ -64,6 +64,8 @@ test('classifyForbiddenPath catches every banned extension, packed file, key, an
   const bad = [
     'bear.glb',
     'nested/bear.GLB',
+    '_/shots/preview.jpg',
+    '_/tune/metrics.jsonl',
     'mesh.fbx',
     'rig.blend',
     'a1.bin',
@@ -116,6 +118,13 @@ test('asset guard refuses fake forbidden files in the working tree and staged in
     fs.writeFileSync(path.join(dir, 'assets', 'licensed', 'animals', 'a1.bin'), 'enc');
     fs.writeFileSync(path.join(dir, 'local.key'), '0'.repeat(64));
     assert.equal(checkLicensedAssets({ cwd: dir }).ok, true);
+
+    const bird = 'assets/licensed/buzzard-stylized.glb';
+    fs.writeFileSync(path.join(dir, bird), 'fake local file');
+    assert.equal(checkLicensedAssets({ cwd: dir }).ok, true);
+    git(dir, ['add', '-f', bird]);
+    assert.ok(checkLicensedAssets({ cwd: dir }).violations.some(v => v.path === bird));
+    git(dir, ['rm', '--cached', bird]);
 
     // ...but force-staging any of them is immediately refused!
     git(dir, ['add', '-f', 'assets/licensed/animals/a1.bin', 'local.key']);

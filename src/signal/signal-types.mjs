@@ -7,6 +7,16 @@
  */
 
 export const PULSE_WINDOW_SECONDS = 12;
+export const PULSE_CONFIDENCE = 60;
+export const PULSE_PAUSE_SEC = 5;
+export const BREATH_WINDOW_MS = 1600;
+export const HOLD_GRACE_SEC = 0.6 + BREATH_WINDOW_MS / 1000;
+
+export function reliablePulse(pulse) {
+  return Number.isFinite(pulse?.bpm) && pulse.bpm > 0 && pulse.stable === true &&
+    pulse.quality >= PULSE_CONFIDENCE && pulse.rawStable !== false &&
+    (pulse.rawConfidence ?? pulse.quality) >= PULSE_CONFIDENCE;
+}
 export const BREATH_RATE_WINDOW_SECONDS = 30;
 
 /**
@@ -203,7 +213,7 @@ export function evaluateJudgingReadiness(frame, options = {}) {
 
   const breathJudgingReady = !breathFaultActive && breathQ >= MIN_BREATH_QUALITY_FOR_JUDGING;
   const faceJudgingReady = !faceFaultActive && faceQ >= MIN_FACE_QUALITY_FOR_JUDGING;
-  const pulseJudgingReady = !faceFaultActive && pulseQ >= 40 && frame.pulse?.bpm != null;
+  const pulseJudgingReady = faceJudgingReady && reliablePulse(frame.pulse);
 
   // Overall judgingReady is true when breath (primary) is ready; phase-specific
   // logic in BearRoundEngine checks breathJudgingReady vs faceJudgingReady directly.

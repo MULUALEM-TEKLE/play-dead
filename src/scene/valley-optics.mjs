@@ -32,8 +32,8 @@ const AIR = /* glsl */ `
     vec3 path = mat3(uShadow) * dir * len;
     float jitter = fract(52.982 * fract(dot(gl_FragCoord.xy,vec2(0.06711056,0.00583715))));
     float shafts = 0.;
-    for (int i=0;i<28;i++) {
-      float t = (float(i) + jitter) / 28.;
+    for (int i=0;i<16;i++) {
+      float t = (float(i) + jitter) / 16.;
       vec3 q = origin + path*t;
       float depth = unpackRGBAToDepth(texture2D(uOccluders, q.xy));
       float hit = smoothstep(-0.0004,0.0004,depth-q.z);
@@ -45,7 +45,7 @@ const AIR = /* glsl */ `
     vec2 b = uPixel * 0.91;
     vec3 col = texture2D(uColor,vUv+b).rgb + texture2D(uColor,vUv-b).rgb
              + texture2D(uColor,vUv+vec2(b.x,-b.y)).rgb + texture2D(uColor,vUv+vec2(-b.x,b.y)).rgb;
-    gl_FragColor = vec4(col*0.25, shafts*len/(28.*32.));
+    gl_FragColor = vec4(col*0.25, shafts*len/(16.*32.));
   }
 `;
 
@@ -64,8 +64,8 @@ const RESOLVE = /* glsl */ `
     vec2 v = vec2(cos(jitter*6.283),sin(jitter*6.283));
     vec2 scale = 0.5 / (z * vec2(length(uRayMatrix[0].xyz),length(uRayMatrix[1].xyz)));
     float sum = 0.;
-    for (int i=0;i<9;i++) {
-      float span = 0.025 + float(i*i)*0.004;
+    for (int i=0;i<5;i++) {
+      float span = 0.025 + float(i*i)*0.016;
       vec2 r = v * span * scale;
       vec2 dz = z + vec2(perspectiveDepthToViewZ(texture2D(uDepth,vUv+r).r,uRange.x,uRange.y),
                          perspectiveDepthToViewZ(texture2D(uDepth,vUv-r).r,uRange.x,uRange.y));
@@ -76,7 +76,7 @@ const RESOLVE = /* glsl */ `
       sum += max(horizon.x+horizon.y-0.09,0.) * weight;
       v = mat2(0.362,0.932,-0.932,0.362) * v;
     }
-    return min(0.61,sum*0.091);
+    return min(0.61,sum*0.164);
   }
 
   void main() {
@@ -87,10 +87,8 @@ const RESOLVE = /* glsl */ `
     float sun = clamp(dot(normalize(ray),uSunDir),0.,1.);
     float glare = pow(sun,9.);
     vec2 r = uPixel * (uLying ? 3.75 : 3.6);
-    vec4 cloud = texture2D(uAir,vUv)*0.24;
-    cloud += 0.12 * (texture2D(uAir,vUv+vec2(r.x,0.)) + texture2D(uAir,vUv-vec2(r.x,0.))
-                   + texture2D(uAir,vUv+vec2(0.,r.y)) + texture2D(uAir,vUv-vec2(0.,r.y)));
-    cloud += 0.07 * (texture2D(uAir,vUv+r) + texture2D(uAir,vUv-r)
+    vec4 cloud = texture2D(uAir,vUv)*0.32;
+    cloud += 0.17 * (texture2D(uAir,vUv+r) + texture2D(uAir,vUv-r)
                    + texture2D(uAir,vUv+vec2(r.x,-r.y)) + texture2D(uAir,vUv+vec2(-r.x,r.y)));
     vec3 color = uLying ? cloud.rgb : texture2D(uColor,vUv).rgb;
     if (!uLying && z < 36.) {

@@ -6,11 +6,16 @@
  */
 
 import {
+  HOLD_GRACE_SEC,
+  PULSE_PAUSE_SEC,
+  reliablePulse,
   MIN_BREATH_QUALITY_FOR_JUDGING,
   MIN_FACE_QUALITY_FOR_JUDGING,
   PULSE_WINDOW_SECONDS,
   clamp,
 } from '../signal/signal-types.mjs';
+
+import { VISIT, VISIT_SECONDS, isStare, visitPrompt } from './vulture-round.mjs';
 
 export const MAX_HOLD_SECONDS = 8.0;
 
@@ -18,6 +23,8 @@ export const ROUND_PHASES = Object.freeze({
   CONSENT: 'consent',
   START_CHECK: 'start_check',
   TUNE_WARMUP: 'tune_warmup',
+  VALLEY: 'valley',
+  ...VISIT,
   APPROACH: 'approach',
   SNIFF_1_WARN: 'sniff_1_warn',
   SNIFF_1: 'sniff_1',
@@ -102,6 +109,8 @@ export const DEFAULT_CONFIG = Object.freeze({
   startCheckPulseFallbackSec: 45.0,
 
   // Phase durations (every hold strictly <= MAX_HOLD_SECONDS = 8.0)
+  valleySec: 0,
+  hasVulture: false,
   approachSec: 4.5,
   sniffWarnSec: 1.3,
   sniff1HoldSec: 5.5,
@@ -140,10 +149,7 @@ export function getChannelReadiness(signal) {
             (code === 'CHEST_NOT_VISIBLE' &&
               (signal?.face?.stillness?.quality ?? 0) >= MIN_FACE_QUALITY_FOR_JUDGING),
         );
-  const pulseReady =
-    signal?.pulseJudgingReady !== undefined
-      ? Boolean(signal.pulseJudgingReady)
-      : Boolean(faceReady && signal?.pulse?.bpm != null && (signal?.pulse?.quality ?? 0) >= 40);
+  const pulseReady = faceReady && signal?.pulseJudgingReady !== false && reliablePulse(signal?.pulse);
   return { breathReady, faceReady, pulseReady };
 }
 
@@ -239,7 +245,31 @@ export class BearRoundEngine {
     };
 
     this._resetWarmupState();
+    this._resetPulse();
     this._resetRoundCounters();
+  }
+
+  _resetPulse() {
+    this.pulseAge = Infinity;
+    this.lastPacket = null;
+    this.heldPulse = null;
+    this.reading = true;
+  }
+
+  _observePulse(dt, signal) {
+    // Rendering a 1 Hz packet at 120 Hz must not change its weight
+    // in the calm median, or keep it alive.
+    const packet = signal.diagnostics?.groupCounts?.cardioPulseRate;
+    const good = getChannelReadiness(signal).pulseReady;
+    this.pulseAge += dt;
+    this.newPulse = good && (packet == null || packet !== this.lastPacket);
+    if (this.newPulse) {
+      this.lastPacket = packet;
+      this.pulseAge = 0;
+      this.heldPulse = signal.pulse.bpm;
+    }
+    this.reading = !good || this.pulseAge >= 2;
+    if (this.reading) this.lastPulseDelta = null;
   }
 
   _resetWarmupState() {
@@ -292,6 +322,12 @@ export class BearRoundEngine {
     this.outcome = null; // 'passed' | 'failed' | null
     this.causeOfLife = '';
     this.holdsSurvived = 0;
+    this.staresSurvived = 0;
+    this.blinks = 0;
+    this.blinkDown = false;
+    this.lastBlinkCount = null;
+    this.visiting = false;
+    this.failedStare = null;
     this.peakPulseDelta = 0;
     this.lastPulseDelta = null;
   }
@@ -317,12 +353,10 @@ export class BearRoundEngine {
 
   beginStartCheck() {
     this.phase = ROUND_PHASES.START_CHECK;
-    this.phaseElapsed = 0;
-    this.pausedWeakSignal = false;
-    this.weakSignalHint = '';
-    this.chestHint = '';
+    this._resetRoundCounters();
     this.practicePart = null;
     this._resetWarmupState();
+    this._resetPulse();
     this.baseline = {
       ready: false,
       steadyElapsedSec: 0,
@@ -406,7 +440,7 @@ export class BearRoundEngine {
     }
     this.practicePart = null;
     this._resetRoundCounters();
-    this.phase = ROUND_PHASES.APPROACH;
+    this.phase = this.config.valleySec ? ROUND_PHASES.VALLEY : ROUND_PHASES.APPROACH;
     this._recordEvent({ type: 'phase_change', phase: this.phase, reason: 'round_start' });
   }
 
@@ -458,12 +492,13 @@ export class BearRoundEngine {
     return (
       phase === ROUND_PHASES.SNIFF_1 ||
       phase === ROUND_PHASES.SNIFF_2 ||
-      phase === ROUND_PHASES.CHEST_LISTEN
+      phase === ROUND_PHASES.CHEST_LISTEN || isStare(phase)
     );
   }
 
   isActivePlayPhase(phase = this.phase) {
     return (
+      phase in VISIT_SECONDS || phase === ROUND_PHASES.VALLEY ||
       phase === ROUND_PHASES.APPROACH ||
       phase === ROUND_PHASES.SNIFF_1_WARN ||
       phase === ROUND_PHASES.SNIFF_1 ||
@@ -487,7 +522,12 @@ export class BearRoundEngine {
       metricValue: detail.metricValue ?? null,
       threshold: detail.threshold ?? null,
     });
-    this.phase = ROUND_PHASES.FAIL_OFFENDED;
+    if (isStare(this.phase)) {
+      this.failedStare = { phase: this.phase, elapsed: this.phaseElapsed };
+      this.phase = VISIT.FLUSTERED;
+    } else {
+      this.phase = ROUND_PHASES.FAIL_OFFENDED;
+    }
     this.phaseElapsed = 0;
     this.pausedWeakSignal = false;
   }
@@ -515,6 +555,7 @@ export class BearRoundEngine {
         threshold: this.config.pulseHighDeltaBpm,
       });
     }
+    if (isStare(nextPhase)) this.blinks = 0;
     this.phase = nextPhase;
     this.phaseElapsed = 0;
     this.breathViolationSec = 0;
@@ -570,6 +611,11 @@ export class BearRoundEngine {
       return this.getSnapshot(signal);
     }
 
+    this._observePulse(dt, signal);
+    if (this.reading && signal.pulseJudgingReady !== false) {
+      signal = { ...signal, pulseJudgingReady: false };
+    }
+
     if (this.phase === ROUND_PHASES.START_CHECK) {
       this._stepStartCheck(dt, signal);
       return this.getSnapshot(signal);
@@ -577,6 +623,16 @@ export class BearRoundEngine {
 
     if (this.phase === ROUND_PHASES.TUNE_WARMUP) {
       this._stepTuneWarmup(dt, signal);
+      return this.getSnapshot(signal);
+    }
+
+    if (this.phase === ROUND_PHASES.VALLEY) {
+      this.phaseElapsed += dt;
+      if (this.phaseElapsed >= this.config.valleySec) this._enterPhase(ROUND_PHASES.APPROACH);
+      return this.getSnapshot(signal);
+    }
+    if (this.phase in VISIT_SECONDS) {
+      this._stepVisit(dt, signal);
       return this.getSnapshot(signal);
     }
 
@@ -591,8 +647,16 @@ export class BearRoundEngine {
     }
 
     if (this.phase === ROUND_PHASES.VICTORY_DEPART) {
+      this.pausedWeakSignal = false;
+      this.weakSignalHint = '';
       this.phaseElapsed += dt;
+      this.roundElapsed += dt;
       if (this.phaseElapsed >= this.config.victoryDepartSec) {
+        if (this.config.hasVulture) {
+          this.visiting = true;
+          this._enterPhase(VISIT.REST);
+          return this.getSnapshot(signal);
+        }
         this.outcome = 'passed';
         this.causeOfLife = '';
         this.phase = ROUND_PHASES.RESULT;
@@ -625,6 +689,13 @@ export class BearRoundEngine {
       this.talkViolationSec = 0;
       this.pulseViolationSec = 0;
       this._releaseHoldSafelyOnPause();
+      return this.getSnapshot(signal);
+    }
+
+    if (this.phase === ROUND_PHASES.CHEST_LISTEN && this.reading && !this.baseline.breathOnlyMode &&
+        this.pulseAge >= PULSE_PAUSE_SEC - 1e-8) {
+      this.pulseViolationSec = 0;
+      this._enterWeakPause({ ...signal, validation: {} }, 'Keep your head still. The bear is waiting for a pulse.', 60);
       return this.getSnapshot(signal);
     }
 
@@ -725,6 +796,48 @@ export class BearRoundEngine {
     return this.getSnapshot(signal);
   }
 
+  _stepVisit(dt, signal) {
+    const blink = signal.face?.blink;
+    const stare = isStare(this.phase);
+    // Always consume edges, even during a rest or a weak reading.
+    const count = blink?.count;
+    const edges = count == null ? Number(Boolean(blink?.detected && !this.blinkDown))
+      : Math.max(0, count - (this.lastBlinkCount ?? count));
+    this.lastBlinkCount = count;
+    this.blinkDown = Boolean(blink?.detected);
+    if (stare && (!getChannelReadiness(signal).faceReady || !blink?.stable || !(blink.quality >= 60))) {
+      this._enterWeakPause({ ...signal, validation: {} }, 'Blink freely. Look straight at the camera.', 60);
+      return;
+    }
+    this.pausedWeakSignal = false;
+    this.weakSignalHint = '';
+    this.chestHint = '';
+    this.phaseElapsed += dt;
+    if (this.phase !== VISIT.FLUSTERED) this.roundElapsed += dt;
+    if (stare && edges) {
+      this.blinks += edges;
+      if (this.blinks > 1) {
+        this._triggerFail('blinked twice at the vulture.', { metricValue: this.blinks, threshold: 1 });
+        return;
+      }
+      this._recordEvent({ type: 'judgement', outcome: 'forgiven', reason: 'Third eyelid.' });
+    }
+    if (this.phaseElapsed + 1e-8 < VISIT_SECONDS[this.phase]) return;
+    if (stare) {
+      this.staresSurvived++;
+      this._recordEvent({ type: 'judgement', outcome: 'pass', reason: 'Survived the stare.' });
+    }
+    switch (this.phase) {
+      case VISIT.REST: return this._enterPhase(VISIT.LAND);
+      case VISIT.LAND: return this._enterPhase(VISIT.STARE_1);
+      case VISIT.STARE_1: return this._enterPhase(VISIT.BLINK_BREAK);
+      case VISIT.BLINK_BREAK: return this._enterPhase(VISIT.STARE_2);
+      case VISIT.STARE_2: return this._enterPhase(VISIT.FLY);
+      case VISIT.FLY: this.outcome = 'passed'; break;
+    }
+    this._enterPhase(ROUND_PHASES.RESULT);
+  }
+
   _stepStartCheck(dt, signal) {
     const val = signal.validation || {};
     const { breathReady, faceReady } = getChannelReadiness(signal);
@@ -736,17 +849,9 @@ export class BearRoundEngine {
     this.baseline.faceOk = Boolean(val.faceOk);
     this.baseline.totalCheckSec += dt;
 
-    // Live pulse number (only real SDK readings with confidence > 0 — NEVER invented).
-    if (signal.pulse?.bpm != null && (signal.pulse?.quality ?? 0) > 0) {
-      this.baseline.livePulseBpm = Math.round(signal.pulse.bpm);
-    } else {
-      this.baseline.livePulseBpm = null;
-    }
-
-    // Collect calm pulse baseline whenever face is readable and pulse meets SDK stability gate (>= 40).
-    if (faceReady && signal.pulse?.bpm != null && (signal.pulse?.quality ?? 0) >= 40) {
+    this.baseline.livePulseBpm = this.heldPulse;
+    if (this.newPulse && val.stillnessOk !== false && !signal.face?.talk?.detected) {
       this.baseline.pulseSamples.push(signal.pulse.bpm);
-      if (this.baseline.pulseSamples.length > 180) this.baseline.pulseSamples.shift();
       this.baseline.pulseBpm = median(this.baseline.pulseSamples);
       this.baseline.pulseTimedOut = false;
     }
@@ -860,8 +965,8 @@ export class BearRoundEngine {
     this.warmup.totalElapsedSec += dt;
     this.phaseElapsed = this.warmup.stepElapsedSec;
 
-    // Skip the first 1.0 s of each breathe/hold step when sampling so transition lag does not skew medians.
-    const settledInStep = this.warmup.stepElapsedSec >= 1.0;
+    const settledInStep = this.warmup.stepElapsedSec >= (step.kind === 'hold' ? HOLD_GRACE_SEC : 1);
+    const calmPulse = this.newPulse && signal.validation?.stillnessOk !== false && !signal.face?.talk?.detected;
     if (step.kind === 'breathe' && settledInStep && Number.isFinite(signal.breath?.activity)) {
       this.warmup.breatheSamples.push(signal.breath.activity);
     } else if (step.kind === 'hold' && settledInStep && Number.isFinite(signal.breath?.activity)) {
@@ -876,7 +981,7 @@ export class BearRoundEngine {
       if (signal.validation?.ok) {
         this.warmup.pulseStillCleanOkSec += dt;
       }
-      if (signal.pulse?.bpm != null && (signal.pulse?.quality ?? 0) >= 40) {
+      if (calmPulse) {
         this.warmup.pulseStillSamples.push(signal.pulse.bpm);
         if (this.warmup.pulseStillFirstSec === null) {
           this.warmup.pulseStillFirstSec = Math.round(this.warmup.stepElapsedSec * 10) / 10;
@@ -889,8 +994,7 @@ export class BearRoundEngine {
     // Refine calm pulse baseline during calm breathing & the 30 s pulse-still step.
     if (
       (step.kind === 'breathe' || step.kind === 'pulse_still') &&
-      signal.pulse?.bpm != null &&
-      (signal.pulse?.quality ?? 0) >= 40
+      calmPulse
     ) {
       this.baseline.pulseSamples.push(signal.pulse.bpm);
       if (this.baseline.pulseSamples.length > 360) this.baseline.pulseSamples.shift();
@@ -957,7 +1061,7 @@ export class BearRoundEngine {
     }
 
     // Hard safety cap: never ask for > 8.0 s hold.
-    if (this.currentHoldWindowSec >= MAX_HOLD_SECONDS || this.phaseElapsed >= safeCap) {
+    if (this.currentHoldWindowSec >= MAX_HOLD_SECONDS || this.phaseElapsed + 1e-8 >= safeCap) {
       this._enterPhase(nextPhase);
       return;
     }
@@ -966,8 +1070,10 @@ export class BearRoundEngine {
     const activity = signal.breath?.activity ?? 0;
     const breathing = Boolean(signal.breath?.exhaling) || activity >= threshold;
 
+    // Do not integrate any part of the window that predates the hold.
+    const observed = Math.min(dt, Math.max(0, this.phaseElapsed - HOLD_GRACE_SEC));
     if (breathing) {
-      this.breathViolationSec += dt;
+      this.breathViolationSec += observed;
       if (this.breathViolationSec >= this.config.breathFailSustainSec) {
         this._triggerFail('breathed on the bear.', {
           metricValue: Math.round(activity * 1000) / 1000,
@@ -1009,6 +1115,10 @@ export class BearRoundEngine {
           return;
         }
       }
+    } else if (!this.baseline.breathOnlyMode) {
+      // Wait for new evidence. No interest drain or accumulated penalty.
+      this.pulseViolationSec = 0;
+      return;
     } else {
       drainRate *= 0.95;
       this.pulseViolationSec = 0;
@@ -1057,6 +1167,7 @@ export class BearRoundEngine {
 
   getAskedFor() {
     if (this.pausedWeakSignal) return 'paused_weak_signal';
+    if (this.phase in VISIT_SECONDS) return isStare(this.phase) ? 'do_not_blink' : 'blink_now';
     if (this.phase === ROUND_PHASES.TUNE_WARMUP) {
       if (this.warmup.done) return 'warmup_complete';
       const step = TUNE_WARMUP_STEPS[this.warmup.stepIndex];
@@ -1103,6 +1214,7 @@ export class BearRoundEngine {
       };
     }
 
+    if (this.phase in VISIT_SECONDS) return visitPrompt(this.phase, this.phaseElapsed, this.blinks > 0);
     const chestSuffix = this.chestHint ? ` (${this.chestHint})` : '';
     const breathOnly = this.baseline.breathOnlyMode && this.baseline.pulseBpm === null;
 
@@ -1170,7 +1282,7 @@ export class BearRoundEngine {
             : 'EAR ON YOUR CHEST — STAY CALM',
           subline: breathOnly
             ? 'No pulse baseline active. Stay still and do not smile or talk.'
-            : 'You may breathe softly. Pulse uses a 12 s average.',
+            : 'Keep your head still. Breathe softly.',
           holdRemainingSec: null,
           holdMaxSec: null,
         };
@@ -1182,7 +1294,7 @@ export class BearRoundEngine {
             : 'HEARTBEAT CHECK — STAY CALM',
           subline: breathOnly
             ? 'No pulse baseline active. Breathe softly and keep a straight face.'
-            : 'Slower than your calm pulse makes the bear lose interest faster (12 s avg).',
+            : 'Keep your head still. A calmer pulse makes it leave sooner.',
           holdRemainingSec: null,
           holdMaxSec: null,
         };
@@ -1215,11 +1327,11 @@ export class BearRoundEngine {
 
   getSnapshot(signal) {
     const prompt = this.getPromptInfo();
-    if (!this.pausedWeakSignal &&
-        (this.phase === ROUND_PHASES.CHEST_LISTEN_WARN || this.phase === ROUND_PHASES.CHEST_LISTEN) &&
-        !isPulseReadingValid({ signal, baseline: this.baseline })) {
-      prompt.headline = 'No pulse reading';
-      prompt.subline = 'Pulse check skipped. Breathe softly and keep a straight face.';
+    const waitingForPulse = !this.baseline.breathOnlyMode && this.reading &&
+      (this.phase === ROUND_PHASES.CHEST_LISTEN_WARN || this.phase === ROUND_PHASES.CHEST_LISTEN);
+    if (waitingForPulse && getChannelReadiness(signal).faceReady) {
+      prompt.headline = this.heldPulse == null ? 'No pulse reading' : this.pausedWeakSignal ? 'Reading paused' : 'Reading…';
+      prompt.subline = 'Keep your head still. Breathe freely. The bear will wait.';
     }
     const currentWarmupStep =
       this.phase === ROUND_PHASES.TUNE_WARMUP && !this.warmup.done
@@ -1293,6 +1405,13 @@ export class BearRoundEngine {
       currentHoldWindowSec: this.currentHoldWindowSec,
       maxObservedHoldSec: this.maxObservedHoldSec,
       holdsSurvived: this.holdsSurvived,
+      visiting: this.visiting,
+      blinks: this.blinks,
+      failedStare: this.failedStare,
+      staresSurvived: this.staresSurvived,
+      waitingForPulse,
+      reading: this.reading,
+      displayPulse: this.baseline.breathOnlyMode ? null : this.heldPulse,
       outcome: this.outcome,
       causeOfLife: this.causeOfLife,
       lastPulseDelta: this.lastPulseDelta,

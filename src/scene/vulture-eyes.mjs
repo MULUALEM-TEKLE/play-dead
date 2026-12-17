@@ -71,12 +71,17 @@ const optical = /* glsl */`
     float sky = smoothstep(-0.11,0.35,R.y);
     vec3 clearing = textureCube(winter,R,0.3).rgb;
     float sparkle = smoothstep(0.976,0.999,dot(R,normalize(V+vec3(0.48,0.5,0.07))));
+    // Open sky above the bank reflected high on the fixed cornea. Leave
+    // this attached to the socket when the iris glances underneath.
+    vec2 skyGap = n.xy + 0.045*V.xy - vec2(-0.15*side,0.145);
+    float windowLight = exp(-dot(skyGap,skyGap)*61.);
+    float glint = 1.-smoothstep(.043,.070,length(skyGap*vec2(.86,1.27)));
     float pin = smoothstep(0.998,1.,dot(R,normalize(V+vec3(0.25,0.40,0.06))));
     float edge = pow(1.-max(dot(N,V),0.),3.);
     float weight = 0.09 + 0.23*sky + 0.26*edge;
     vec3 color = clearing*(0.15+0.35*sky);
-    color += (sparkle+pin)*vec3(2.6,2.4,2.);
-    weight = max(weight,0.86*max(sparkle,pin));
+    color += windowLight*vec3(.31,.43,.64) + (glint+sparkle+pin)*vec3(2.6,2.4,2.);
+    weight = max(weight,0.22*windowLight+0.74*max(glint,max(sparkle,pin)));
     color = mix(color,vec3(0.65,0.74,0.78),film);
     weight = mix(weight,0.82,film);
     color = mix(color,rim,aperture);

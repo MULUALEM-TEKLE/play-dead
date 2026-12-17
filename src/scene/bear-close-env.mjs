@@ -396,7 +396,7 @@ export function buildWinterForestEnvironment(scene, renderer, sharedUniforms) {
   envGroup.add(river);
   disposables.push(riverGeo, riverMat);
 
-  const rng = makeSeededRng(7719);
+
   // Bake the snowy clearing into a single cubemap
   //    for the cornea, whiskers and snow.
   const pmrem = new THREE.PMREMGenerator(renderer);
@@ -415,6 +415,13 @@ export function buildWinterForestEnvironment(scene, renderer, sharedUniforms) {
   pmrem.dispose();
   disposables.push(envPMREM);
 
+  return buildColdAir(scene, sharedUniforms, cubeRT.texture, envGroup, disposables, prints);
+}
+
+export function buildColdAir(scene, sharedUniforms, reflection, envGroup = new THREE.Group(),
+    disposables = [], prints = []) {
+  if (!envGroup.parent) scene.add(envGroup);
+  const rng = makeSeededRng(7719);
   // Falling snow with focus-dependent blur.
   const snowCount = 1450;
   const snowPos = new Float32Array(snowCount * 3);
@@ -595,8 +602,8 @@ export function buildWinterForestEnvironment(scene, renderer, sharedUniforms) {
 
   return {
     envGroup,
-    envTexture: envPMREM.texture,
-    reflection: cubeRT.texture,
+    envTexture: scene.environment,
+    reflection,
     emitNostrilPuff,
     pawContacts: prints,
     resetSteam,

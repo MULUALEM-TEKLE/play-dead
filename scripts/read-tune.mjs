@@ -557,10 +557,12 @@ export function replayTuneRecords(records) {
         : Number(r.breath.quality ?? 0);
       mapper.lastBreathStable = Boolean(r.breath.stable);
     }
-    if (r.pulse?.bpm != null) {
-      mapper.lastPulseBpm = r.pulse.bpm;
-      mapper.lastPulseConf = Number(r.pulse.quality ?? 0);
-      mapper.lastPulseStable = Boolean(r.pulse.stable);
+    if (r.pulse) {
+      mapper.onMetrics({ cardio: { pulseRate: [{
+        value: r.pulse.rawValue ?? r.pulse.bpm,
+        confidence: r.pulse.rawConfidence ?? r.pulse.quality,
+        stable: r.pulse.rawStable ?? r.pulse.stable,
+      }] } }, r.tMs);
     }
     const f = mapper.getFrame(r.tMs);
     return {

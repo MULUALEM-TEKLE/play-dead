@@ -25,6 +25,7 @@ const LICENSED_DIR_RE = /(?:^|\/)assets\/licensed(?:\/|$)/i;
 export function classifyForbiddenPath(relPath) {
   const normalized = String(relPath).replace(/\\/g, '/').replace(/^\.\//, '');
   if (!normalized) return null;
+  if (normalized.startsWith('_/')) return 'private captures and diagnostics';
   if (RAW_MODEL_EXT_RE.test(normalized)) return 'raw 3D model (.glb/.fbx/.blend)';
   if (KEY_EXT_RE.test(normalized)) return 'key file (*.key)';
   if (PACKED_FILE_RE.test(normalized)) return 'packed animal file (a*.bin/index.bin)';
@@ -96,11 +97,11 @@ export function checkLicensedAssets({ cwd = process.cwd(), prePushStdin = '' } =
   }
 
   // 3. Raw model extensions (.glb, .fbx, .blend) anywhere in working tree,
-  //    except local gitignored own models under assets/own/*.glb (still refused
+  //    except ignored local tree/bear models and the private preview bird (still refused
   //    if tracked, staged, unignored, committed, or pushed).
   for (const p of walkForRawModels(cwd)) {
     const norm = p.replace(/\\/g, '/');
-    if (/^assets\/own\/[^/]+\.glb$/i.test(norm)) {
+    if (/^assets\/own\/[^/]+\.glb$/i.test(norm) || norm === 'assets/licensed/buzzard-stylized.glb') {
       // Only permit locally on disk when gitignore actually ignores it.
       let ignored = false;
       try {
@@ -136,8 +137,8 @@ export function checkLicensedAssets({ cwd = process.cwd(), prePushStdin = '' } =
       // Check every commit being pushed (including files added and later deleted).
       const revArgs =
         remoteSha && remoteSha !== ZERO_SHA
-          ? ['log', '--name-only', '--pretty=format:', '-z', `${remoteSha}..${localSha}`]
-          : ['log', '--name-only', '--pretty=format:', '-z', localSha];
+          ? ['log', '-m', '--name-only', '--pretty=format:', '-z', `${remoteSha}..${localSha}`]
+          : ['log', '-m', '--name-only', '--pretty=format:', '-z', localSha];
       for (const p of parseNullList(runGit(cwd, revArgs))) {
         const reason = classifyForbiddenPath(p);
         if (reason) record(`push-commits:${localSha.slice(0, 8)}`, p, reason);
@@ -157,7 +158,7 @@ export function checkLicensedAssets({ cwd = process.cwd(), prePushStdin = '' } =
         const reason = classifyForbiddenPath(p);
         if (reason) record('head-tree', p, reason);
       }
-      for (const p of parseNullList(runGit(cwd, ['log', '--name-only', '--pretty=format:', '-z', 'HEAD']))) {
+      for (const p of parseNullList(runGit(cwd, ['log', '-m', '--name-only', '--pretty=format:', '-z', 'HEAD']))) {
         const reason = classifyForbiddenPath(p);
         if (reason) record('commit-history', p, reason);
       }

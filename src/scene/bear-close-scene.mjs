@@ -324,7 +324,7 @@ export class BearCloseScene {
     this._axisEarFold = new THREE.Vector3(0, 0, 1);
   }
 
-  async load({ url = '/assets/own/bear.glb', width, height, pixelRatio } = {}) {
+  async load({ url = '/assets/own/bear.glb', width, height, pixelRatio, environment } = {}) {
     if (this.disposed) return { ok: false, reason: 'Scene disposed.' };
 
     let gltf;
@@ -399,9 +399,9 @@ export class BearCloseScene {
     const h = height || window.innerHeight || 800;
     this.renderer = new THREE.WebGLRenderer({
       canvas: this.canvas,
-      antialias: true,
+      antialias: !environment,
       powerPreference: 'high-performance',
-      preserveDrawingBuffer: true,
+      preserveDrawingBuffer: !environment,
     });
     const dpr = pixelRatio ?? Math.min(window.devicePixelRatio || 1, 2);
     this.renderer.setPixelRatio(dpr);
@@ -450,7 +450,9 @@ export class BearCloseScene {
     this.scene.add(this.sideRimLight, this.sideRimLight.target);
 
     // Winter forest, sky reflections, falling snow and breath
-    this.env = createPlace(this.placeName || DEFAULT_PLACE, this.scene, this.renderer, this.sharedUniforms);
+    this.env = environment
+      ? await environment(this.renderer, w, h, dpr)
+      : createPlace(this.placeName || DEFAULT_PLACE, this.scene, this.renderer, this.sharedUniforms);
     this.sharedUniforms.uWinter = { value: this.env.reflection };
     this.sharedUniforms.uPores = { value: noseTexture() };
     this.sharedUniforms.uSkull = { value: new THREE.Matrix3() };

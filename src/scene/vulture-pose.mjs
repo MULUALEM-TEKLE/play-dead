@@ -126,7 +126,7 @@ export class VulturePose {
 
   // Pose in metres in the rig's own coordinates. Apply the final scale and
   // flight path afterwards, outside the IK hierarchy.
-  set(t, blinkAt = Infinity) {
+  set(t, blinkAt = Infinity, visit = {}) {
     const { bones, root } = this;
     root.position.set(0, 0, 0);
     root.scale.setScalar(1);
@@ -153,14 +153,15 @@ export class VulturePose {
     const shy = ease(since,0,0.35)*(1-step(8.24,9.03));
     const fluster = shy * (1-ease(since,0.55,1.3));
     const peek = shy * ease(since,0.53,0.94);
-    const breath = Math.sin(t * 3.48);
+    const breath = Math.sin((visit.clock ?? t) * 3.48);
     const hop = step(3.22,3.58);
     const stepL = step(8.53,8.95), stepR = step(8.91,9.34);
     const retreat = (stepL + stepR) / 2;
     const crouch = bump(1.39,1.68,2.11) + 0.65*bump(2.97,3.21,3.41) +
       0.67*bump(3.4,3.64,3.98) + bump(9.95,10.26,10.61);
     const bow = 0.89*bump(2.18,2.56,3.01) + 1.23*bump(8.96,9.39,9.92);
-    const lean = step(4.76,5.65) - step(7.92,8.73);
+    const rest = visit.rest ?? 0;
+    const lean = (step(4.76,5.65) - step(7.92,8.73)) * (1 - 0.96*rest);
     const peck = bump(7.18,7.49,7.89)*(1-shy);
     const puff = 0.7*bump(1.46,1.82,2.55) + 0.43*bump(4.3,4.66,5.32) +
       0.72*bump(7.45,7.90,8.65) + fluster;
@@ -196,7 +197,7 @@ export class VulturePose {
       4.11,52, 4.39,52, 4.77,-43, 5.7,-43, 6,-62, 6.29,-62,
       6.69,52, 7.01,52, 7.36,9, 7.63,9, 7.99,36, 8.36,36,
       8.71,-12, 9.47,-12, 9.89,22, 10.35,24);
-    const yaw = lerp(attention, -68+31*peek, shy);
+    const yaw = lerp(lerp(attention, 12*Math.sin(visit.clock ?? t), rest), -68+31*peek, shy);
     const cock = curve(t, 2,0, 3.13,-6, 3.85,-6, 4.13,-20, 4.43,-20,
       4.77,11, 5.65,11, 6.02,22, 6.32,22, 6.66,-14, 7,-14,
       7.39,1, 7.62,1, 8.04,-9, 8.66,0, 9.99,0);
@@ -231,7 +232,7 @@ export class VulturePose {
     root.updateMatrixWorld(true);
     this.state = { fold, flight, wingAir, lean, puff, fluster, peck, yaw, tilt, bow,
       lid: Math.max(bump(2.38,2.54,2.73), bump(5.07,5.2,5.36), bump(9.23,9.4,9.63), shy*(1-ease(since,0.58,0.85)), 0.48*peek),
-      membrane: (bump(6.024,6.128,6.276) + bump(7.45,7.57,7.73))*(1-shy),
+      membrane: (visit.membrane ?? (bump(6.024,6.128,6.276) + bump(7.45,7.57,7.73)))*(1-shy),
       glance: 0.11 * Math.sin(0.59*t) + 0.19*bump(4.11,4.38,4.7) - 0.14*bump(6.04,6.3,6.55) };
     return this.state;
   }

@@ -2,6 +2,7 @@
 // Both the authored mask and the joint-based fallback use the same groom.
 
 import * as THREE from 'three';
+import { NECK } from './bear-skin.mjs';
 
 function clamp01(x) {
   return x < 0 ? 0 : x > 1 ? 1 : x;
@@ -490,12 +491,13 @@ export function analyzeBearSurface(skinnedMesh, rig, options = {}) {
 const STRAND_VERTEX = /* glsl */ `
 #include <common>
 #include <skinning_pars_vertex>
+${NECK}
 attribute vec3 aRoot;
 attribute vec3 aNormal;
 attribute vec3 aFlow;
 attribute vec4 aStyle; // width, loft, shade, guard fraction
 attribute vec2 aUV;
-uniform float uPuff;
+uniform float uPuff, uDensity;
 uniform sampler2D uCoat;
 uniform vec3 uSunDir;
 uniform vec3 uSunColor;
@@ -542,6 +544,9 @@ void main() {
   // Vary both the pigment and the amount of skylight penetrating each
   // lock. Only fine hairs seen against the sun transmit the bright rim.
   vec3 pigment = textureLod(uCoat, aUV, 0.65).rgb;
+  #ifdef BROWN_COAT
+    pigment = neckCoat(aRoot, pigment);
+  #endif
   float sunSide = dot(N, uSunDir);
   float sun = smoothstep(-0.32,0.92,sunSide);
   float fill = smoothstep(-0.9,0.85,dot(N,uFillDir));
@@ -556,10 +561,15 @@ void main() {
   float forwardScatter = exp(-6.0 * length(-view - uSunDir));
   float scatter = edge * (0.57 + guard*1.35) * (0.28 + 1.4*t) * (1. + 8.4*forwardScatter);
   scatter += 0.65 * forwardScatter * (0.12 + t) * (1. - smoothstep(0.22,0.98,facing));
+  #ifdef BROWN_COAT
+    // The chin occludes most backlight on the throat underneath.
+    scatter *= 1. - .80*smoothstep(.14,.28,aRoot.z)*(1.-smoothstep(.34,.54,aRoot.z))
+      *smoothstep(.39,.55,aRoot.y)*(1.-smoothstep(.67,.75,aRoot.y));
+  #endif
   vColor = pigment * diffuse * shade * tips +
            uSunColor * (silk + scatter) * aStyle.z * vec3(1.,0.58,0.21);
   vSide = position.x;
-  vAlpha = min(halfWidth/screen, 1.) * (0.82 - t*0.39) * smoothstep(0.00025,0.003,len);
+  vAlpha = min(halfWidth/(screen*uDensity), 1.) * (0.82 - t*0.39) * smoothstep(0.00025,0.003,len);
 }
 `;
 
@@ -632,7 +642,10 @@ export function buildBearStrands(source, analysis, shared, { isHeadMesh, rootsPe
     const area = tmp.subVectors(b,a).cross(side.subVectors(c,a)).length() * 0.5;
     const z = (a.z + b.z + c.z) / 3;
     const face = THREE.MathUtils.smoothstep(z, 0.36, 0.57);
-    const density = rootsPerM2 ?? (isHeadMesh ? 286000 + 853000 * face : 30000);
+    const y = (a.y + b.y + c.y) / 3;
+    const neck = rootsPerM2 != null || !analysis.hasAuthoredMask ? Number(isHeadMesh)
+      : smoothstep(0.13,0.43,z) * smoothstep(0.4,0.56,y);
+    const density = rootsPerM2 ?? (30000 + 256000 * neck + 853000 * face);
     const roots = Math.floor(area * density + random());
     for (let j = 0; j < roots; j++) {
       const u = Math.sqrt(random());
@@ -657,7 +670,7 @@ export function buildBearStrands(source, analysis, shared, { isHeadMesh, rootsPe
       const frosted = sample(furParamsArr,4,2);
       const shade = (0.65 + 0.78*random() + 0.12*lock) * (1 + (0.21+0.45*frosted)*guard);
       const loft = 0.44 + 0.28*random() + 0.11*curl + 0.34*guard;
-      const width = (0.00021 + 0.00014*random()) * (isHeadMesh ? 1.23 - 0.48*face : 1.9) * (1 - 0.26*guard);
+      const width = (0.00021 + 0.00014*random()) * (1.9 - neck*(0.67+0.48*face)) * (1 - 0.26*guard);
       attr.aRoot.push(x,y,z);
       attr.aNormal.push(normal.x,normal.y,normal.z);
       attr.aFlow.push(flow.x,flow.y,flow.z);
@@ -677,16 +690,27 @@ export function buildBearStrands(source, analysis, shared, { isHeadMesh, rootsPe
   const sizes = { aRoot: 3, aNormal: 3, aFlow: 3, aStyle: 4, aUV: 2, skinIndex: 4, skinWeight: 4 };
   for (const [name, values] of Object.entries(attr)) {
     const ArrayType = name === 'skinIndex' ? Uint16Array : Float32Array;
-    geometry.setAttribute(name, new THREE.InstancedBufferAttribute(new ArrayType(values), sizes[name]));
+    // Each of the 16 groups covers the entire coat. At long range the
+    // renderer can submit just the first few groups and keep the silhouette.
+    const n = sizes[name], data = new ArrayType(values.length);
+    let at = 0;
+    for (let band=0; band<16; band++) {
+      for (let i=band*n;i<values.length;i+=16*n) {
+        for (let j=0;j<n;j++) data[at++] = values[i+j];
+      }
+    }
+    geometry.setAttribute(name, new THREE.InstancedBufferAttribute(data,n));
   }
   geometry.instanceCount = strands;
 
   const material = new THREE.ShaderMaterial({
+    defines: rootsPerM2 == null && analysis.hasAuthoredMask ? { BROWN_COAT:1 } : {},
     vertexShader: STRAND_VERTEX,
     fragmentShader: STRAND_FRAGMENT,
     uniforms: {
       uCoat: { value: source.material.map },
       uPuff: puff,
+      uDensity: { value: 1 },
       uTime: shared.uTime,
       uSunDir: shared.uSunDir,
       uSunColor: shared.uSunColor,

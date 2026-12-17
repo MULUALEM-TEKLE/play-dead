@@ -200,7 +200,14 @@ export function groundHeight(x, z) {
   // Subtle amphitheatre lift far upstream to frame the mountain valley pass
   const farValley = smoothstep(-135, -210, z) * Math.max(0, edge - 4) * 0.18;
 
-  return bankLip + terraceSlope + driftRoll + valleyWall + farValley + bodyHollow;
+  const surface = bankLip + terraceSlope + driftRoll + valleyWall + farValley + bodyHollow;
+  // A wind-packed trail beside the water. Keep the drift shoulders, but
+  // grade the walking surface gently enough for a four-footed visitor.
+  const trail = (1 - smoothstep(0.65, 1.65, Math.abs(cdx))) *
+    smoothstep(-12, -10.6, cdz) * (1 - smoothstep(0.85, 2.2, cdz));
+  const packed = 0.714 + 0.034 * Math.sin(cdz * 0.85) + 0.018 * fine +
+    0.009 * noise2D(2.4 * x, 1.7 * z) + bodyHollow * 0.17;
+  return surface + trail * (packed - surface);
 }
 
 export function waterDepth(x, z) {
@@ -308,7 +315,8 @@ export function generateValleyRocks() {
   addRock(CLEARING_POS.x - 1.75, CLEARING_POS.z + 2.1, 0.52, 0.34, 0.48, 2.1, { lift: 0.45 });
 
   // Leave the crown of the landing boulder clear of random bank stones.
-  return rocks.filter(r => r.isPerch || Math.hypot(r.x - perchX, r.z - perchZ) > 1.24);
+  return rocks.filter(r => r.isPerch || (Math.hypot(r.x - perchX, r.z - perchZ) > 1.24 &&
+    !(r.z > -11 && r.z < -2 && Math.abs(r.x - CLEARING_POS.x) < r.rx + 1)));
 }
 
 /**
