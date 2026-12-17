@@ -64,6 +64,8 @@ export class VisitDirector {
       this.blinks = 0;
       this.forgiven = Infinity;
       if (phase === V.FLUSTERED) stage._cues.push({type:'ruff'});
+      if (phase === V.LAND) stage._cues.push({type:'scream',dist:14,pan:-0.6});
+      if (phase === V.BLINK_BREAK) stage._cues.push({type:'ruff',gain:0.6});
     }
     if (isStare(phase) && snap.blinks > this.blinks) {
       this.forgiven = time;
@@ -99,15 +101,18 @@ export class VisitDirector {
         this.down[i] = true;
         trail.stamp(p.x,p.z,TURN,true);
         env.emitSnowPuff(p,0.7);
-        stage._cues.push({type:'step',gain:0.23,pan:i===0?-0.14:0.14});
+        stage._cues.push({type:'step',who:'eagle',dist:1.4,pan:i===0?-0.14:0.14});
       }
     }
     sunLight.target.position.copy(perch).y = 0.47;
     sunLight.position.copy(sunLight.target.position).add(stage.sunOffset);
     for (const beat of [0.12,0.68,1.42,10.2,10.78,11.38]) {
       stage._once('wing'+beat, (phase === V.LAND ? beat < 2 : phase === V.FLY && beat > 10) &&
-        clip >= beat, () => stage._cues.push({type:'wing',pan:beat>10 ? 0.5 : -0.5}));
+        clip >= beat, () => stage._cues.push({type:'wing',pan:beat>10 ? 0.5 : -0.5,dist:beat>10 ? 2.5 : 3-beat}));
     }
+    // Flare into the snow, and the push off it.
+    stage._once('eagle-land', phase === V.LAND && clip >= 1.42, () => stage._cues.push({type:'land',dist:1.6,pan:-0.2}));
+    stage._once('eagle-takeoff', phase === V.FLY && clip >= 10.2, () => stage._cues.push({type:'takeoff',dist:1.8,pan:0.3}));
     const eye = bones.BN_Eye_L.getWorldPosition(this.eye);
     eye.lerp(bones.BN_Eye_R.getWorldPosition(this.foot),0.5);
     const close = pose.lean;

@@ -54,7 +54,8 @@ export function buildTrail(heightAt) {
           const dx = (i+0.5-cx)/scale, dz = (j+0.5-cz)/scale;
           const d = Math.hypot((dx*cs-dz*sn)/rx,(dx*sn+dz*cs)/rz) + 0.13*noise2D(i*0.44,j*0.44);
           if (d > 1.5) continue;
-          const edge = 0.33 * Math.exp(-(((d-1.10)/0.19)**2));
+          // Powder pushed up in a rim around the print.
+          const edge = 0.55 * Math.exp(-(((d-1.12)/0.21)**2));
           const v = Math.round(128+depth*(edge-1+T.MathUtils.smoothstep(d,0.44,1)));
           const k = j*width+i;
           pixels[k] = v < 128 ? Math.min(v,pixels[k]) : pixels[k]<128 ? pixels[k] : Math.max(v,pixels[k]);

@@ -77,14 +77,28 @@ const SKIN = /* glsl */ `
   uniform vec3 uFillColor;
   varying vec3 vBind;
   varying vec4 vZone;
-  #ifdef BEAR_FACE
+  #if defined(BEAR_FACE) || defined(BEAR_PAWS)
     uniform highp sampler3D uPores;
+  #endif
+  #ifdef BEAR_FACE
     uniform mat3 uSkull;
   #endif
 
   vec3 skinLight(vec3 albedo, vec3 n, vec3 viewDir) {
     #ifdef BROWN_COAT
       albedo = neckCoat(vBind, albedo);
+    #endif
+    #ifdef BEAR_PAWS
+      // Close-up detail on the paws and pads: cracked leather and short hair
+      // grain at two scales, so the swipe holds up at the lens.
+      float paw = 1. - smoothstep(0.07, 0.17, vBind.y);
+      if (paw > 0.001) {
+        vec4 field = textureLod(uPores, vBind / 0.018, 0.);
+        vec4 fine = textureLod(uPores, vBind / 0.005, 0.);
+        vec3 grad = (field.rgb - 0.5) + 0.6 * (fine.rgb - 0.5);
+        n = normalize(n - grad * 0.9 * paw);
+        albedo *= mix(1., 0.62 + 0.42 * field.a + 0.26 * fine.a, paw);
+      }
     #endif
     float sun = smoothstep(-0.26, 0.95, dot(n,uSunDir));
     float fill = smoothstep(-0.9, 0.85, dot(n,uFillDir));
@@ -167,6 +181,7 @@ export function enhanceBearBaseMaterial(mesh, analysis, uniforms, options = {}) 
   mat.normalScale?.setScalar(lid ? 0.30 : 0.48);
   if (lid) mat.defines.BEAR_LIDS = 1;
   if (face) mat.defines.BEAR_FACE = 1;
+  if (!lid) mat.defines.BEAR_PAWS = 1;
   if (analysis?.hasAuthoredMask) mat.defines.BROWN_COAT = 1;
   mat.onBeforeCompile = (shader) => {
     for (const key of ['uSunDir','uSunColor','uFillDir','uFillColor','uPores','uSkull']) {

@@ -1,159 +1,286 @@
 /**
- * Procedural Web Audio sound engine for Play Dead.
+ * Sound for Play Dead: ElevenLabs takes (bought through fal, see
+ * assets/sound/SOURCES.md) played through one chain.
  *
- * Synthesizes winter wind, bear sniffs, the player's real/simulated heartbeat,
- * and an offended bear huff — 100% own procedural audio (zero external files).
- * Respects mute flag cleanly (always silent when muted or launched with --mute-audio).
+ * Each cue is a 3D source placed from its distance and pan (HRTF panner), so
+ * the bear is heard from where it stands and the sniff sits at your ear.
+ * Takes come from shuffled bags (no take twice in a row) with ±4 % pitch and
+ * level. The ambience bus ducks under the bear's close sounds after a short
+ * lead. Master volume → glue → limiter → clip at −1 dBFS.
+ * Silent when muted or launched with --mute-audio. A fallback procedural air
+ * voice remains for fur rustles.
  */
 
 import { ROUND_PHASES, isPulseReadingValid } from '../game/bear-round.mjs';
 
-export class SoundEngine {
-  constructor({ muted = false } = {}) {
-    this.muted = Boolean(muted);
-    this.ctx = null;
-    this.masterGain = null;
-    this.windGain = null;
-    this.initialized = false;
+const BASE = '/assets/sound/';
+let bank = null;
+let bankLoading = null;
 
+/** Decode every clip once; buffers work in any context (live or offline). */
+export function loadSoundBank(base = BASE) {
+  if (bank) return Promise.resolve(bank);
+  bankLoading ??= (async () => {
+    const decoder = new OfflineAudioContext(1, 1, 48000);
+    const get = async name => decoder.decodeAudioData(await (await fetch(base + name)).arrayBuffer());
+    const sounds = await (await fetch(base + 'sounds.json')).json();
+    const out = {};
+    await Promise.all(Object.entries(sounds).map(async ([key, { files }]) => {
+      out[key] = await Promise.all(files.map(f => get(f + '.ogg')));
+    }));
+    bank = out;
+    return out;
+  })();
+  return bankLoading;
+}
+export const soundBank = () => bank;
+
+const dB = v => 10 ** (v / 20);
+const ref = { bear: 1.4, eagle: 1.2, near: 0.35, world: 6 };
+
+/**
+ * Cue → takes and mix. `db` is the level at the reference distance; `place`
+ * is how the source is heard (bear, eagle, near = at the ear, world = far,
+ * head = inside the head, no panner); `duck` lowers the ambience under it.
+ */
+export const CUES = {
+  step: { keys: ['bear-step'], db: -3, place: 'bear' },
+  crunch: { keys: ['bear-snow-weight'], db: -10, place: 'bear' },
+  sniff: { keys: ['bear-sniff-close'], db: -4, place: 'near', duck: true },
+  exhale: { keys: ['bear-breath'], db: -2, place: 'near', duck: true },
+  growl: { keys: ['bear-growl-low', 'bear-growl-throat', 'bear-growl-snarl'], db: -2, place: 'bear', duck: true },
+  rumble: { keys: ['bear-chest-rumble'], db: 4, place: 'near', duck: true },
+  snort: { keys: ['bear-snort', 'bear-huff'], db: -3, place: 'near', duck: true },
+  huff: { keys: ['bear-huff', 'bear-snort'], db: -2, place: 'bear', duck: true },
+  grunt: { keys: ['bear-grunt-bored'], db: -2, place: 'bear' },
+  roar: { keys: ['bear-roar'], db: 0, place: 'near', duck: true },
+  claw: { keys: ['bear-claw-swipe'], db: -3, place: 'near', duck: true },
+  tstep: { keys: ['eagle-step'], db: -8, place: 'eagle' },
+  wing: { keys: ['eagle-wing'], db: -4, place: 'eagle' },
+  glide: { keys: ['eagle-glide'], db: -4, place: 'eagle' },
+  land: { keys: ['eagle-land-snow'], db: -4, place: 'eagle' },
+  takeoff: { keys: ['eagle-takeoff'], db: -4, place: 'eagle' },
+  ruff: { keys: ['eagle-ruffle'], db: -6, place: 'eagle' },
+  scream: { keys: ['eagle-scream'], db: -6, place: 'eagle' },
+  peck: { keys: ['eagle-peck'], db: -3, place: 'near', duck: true },
+  heart: { keys: ['world-heartbeat'], db: -12, place: 'head' },
+  rustle: { keys: ['world-jacket-rustle'], db: -14, place: 'head' },
+  branch: { keys: ['world-snow-branch'], db: -6, place: 'world' },
+  raven: { keys: ['world-raven'], db: -8, place: 'world' },
+};
+const LOOPS = { 'world-wind-pines': 0, 'world-river': -5 };
+const DUCK = dB(-5);
+const DUCK_LEAD = 0.12;
+
+/** Shuffled bag: every take once per round of the bag, never twice in a row. */
+export class Bag {
+  constructor(n, rand = Math.random) { this.n = n; this.rand = rand; this.left = []; this.last = -1; }
+  next() {
+    if (!this.left.length) {
+      this.left = Array.from({ length: this.n }, (_, i) => i);
+      for (let i = this.n - 1; i > 0; i--) {
+        const j = Math.floor(this.rand() * (i + 1));
+        [this.left[i], this.left[j]] = [this.left[j], this.left[i]];
+      }
+      if (this.n > 1 && this.left.at(-1) === this.last) this.left.unshift(this.left.pop());
+    }
+    return (this.last = this.left.pop());
+  }
+}
+
+// Deterministic world events (snow off branches, far ravens) on the run clock.
+function worldSchedule(seconds, seed = 7) {
+  let s = seed;
+  const rand = () => ((s = (s * 16807) % 2147483647) / 2147483647);
+  const out = [];
+  for (let t = 6 + rand() * 6; t < seconds; t += 11 + rand() * 16) {
+    const raven = rand() < 0.3;
+    const side = rand() * 2 - 1;
+    out.push({ at: t, cue: { type: raven ? 'raven' : 'branch', dist: raven ? 40 : 9 + 8 * rand(), pan: side, gain: 0.8 + 0.2 * rand() } });
+  }
+  return out;
+}
+const WORLD = worldSchedule(3600);
+
+export class SoundEngine {
+  constructor({ muted = false, volume = 1 } = {}) {
+    this.muted = Boolean(muted);
+    this.volume = volume;
+    this.ctx = null;
+    this.initialized = false;
+    this.ambienceOn = false;
+    this.bags = {};
     this.lastPhase = null;
     this.beatAccumulator = 0;
     this.sniffTimer = 0;
+    this.clock = 0;
+    this.worldIndex = 0;
+    this.duckSpans = [];
+    this.stepSide = 0;
   }
 
   _ensureContext() {
     if (this.muted) return false;
     if (this.initialized && this.ctx) {
-      if (this.ctx.state === 'suspended') {
-        this.ctx.resume().catch(() => {});
-      }
+      if (this.ctx.state === 'suspended') this.ctx.resume().catch(() => {});
       return true;
     }
-
     const AudioCtx = window.AudioContext || window.webkitAudioContext;
     if (!AudioCtx) return false;
-
-    this._connect(new AudioCtx());
+    this._connect(new AudioCtx({ latencyHint: 'interactive' }));
+    loadSoundBank().then(() => this._startAmbience(), err => console.warn('[sound] bank', err));
     return true;
   }
 
   _connect(context) {
-    this.ctx = context;
-    this.masterGain = this.ctx.createGain();
-    this.masterGain.gain.value = 1.45;
-    this.masterGain.connect(this.ctx.destination);
-
-    // Soft winter wind noise loop
-    const sampleRate = this.ctx.sampleRate;
-    const length = sampleRate * 11;
-    this.noise = this.ctx.createBuffer(1, sampleRate * 2, sampleRate);
-    const whiteNoise = this.noise.getChannelData(0);
-    for (let i = 0; i < whiteNoise.length; i++) whiteNoise[i] = Math.random() * 2 - 1;
-    const buffer = this.ctx.createBuffer(1, length, sampleRate);
-    const data = buffer.getChannelData(0);
-    let b0 = 0;
-    let b1 = 0;
-    let b2 = 0;
-    for (let i = 0; i < length; i++) {
-      const white = Math.random() * 2 - 1;
-      b0 = 0.997 * b0 + white * 0.029;
-      b1 = 0.985 * b1 + white * 0.032;
-      b2 = 0.95 * b2 + white * 0.048;
-      data[i] = (b0 + b1 + b2) * 0.45;
+    const ctx = (this.ctx = context);
+    this.masterGain = ctx.createGain();
+    this.masterGain.gain.value = this.muted ? 0 : this.volume;
+    // Glue, then a limiter, then a clip that holds every sample under −1 dBFS.
+    const glue = ctx.createDynamicsCompressor();
+    glue.threshold.value = -14; glue.ratio.value = 2.5; glue.knee.value = 10;
+    glue.attack.value = 0.006; glue.release.value = 0.2;
+    const limit = ctx.createDynamicsCompressor();
+    limit.threshold.value = -4; limit.ratio.value = 20; limit.knee.value = 0;
+    limit.attack.value = 0.001; limit.release.value = 0.09;
+    // The compressor nodes add their own make-up gain; take it back before the clip.
+    const trim = ctx.createGain();
+    trim.gain.value = dB(-4);
+    const clip = ctx.createWaveShaper();
+    const curve = new Float32Array(2049);
+    const ceiling = dB(-1.05);
+    for (let i = 0; i < curve.length; i++) {
+      const x = (i / 1024 - 1) * 2;
+      curve[i] = ceiling * Math.tanh(x / ceiling);
     }
+    clip.curve = curve;
+    this.masterGain.connect(glue).connect(limit).connect(trim).connect(clip).connect(ctx.destination);
 
-    // Close the loop without a step in the waveform.
-    for (let i = 0; i < 1024; i++) data[length - 1024 + i] += (data[0] - data[length - 1]) * i / 1024;
-    const windSource = this.ctx.createBufferSource();
-    windSource.buffer = buffer;
-    windSource.loop = true;
+    this.ambBus = ctx.createGain();
+    this.ambDuck = ctx.createGain();
+    this.ambBus.connect(this.ambDuck).connect(this.masterGain);
+    this.fxBus = ctx.createGain();
+    this.fxBus.connect(this.masterGain);
 
-    const windFilter = this.ctx.createBiquadFilter();
-    windFilter.type = 'bandpass';
-    windFilter.frequency.value = 340;
-    windFilter.Q.value = 1.6;
-
-    this.windGain = this.ctx.createGain();
-    this.windGain.gain.value = 0.32;
-    const gust = this.ctx.createOscillator();
-    gust.frequency.value = 0.123;
-    const depth = this.ctx.createGain();
-    depth.gain.value = 0.055;
-    gust.connect(depth).connect(this.windGain.gain);
-    gust.start();
-
-    windSource.connect(windFilter);
-    windFilter.connect(this.windGain);
-    this.windGain.connect(this.masterGain);
-    windSource.start();
-
+    // Fallback noise for the procedural fur rustle.
+    const sr = ctx.sampleRate;
+    this.noise = ctx.createBuffer(1, sr * 2, sr);
+    const white = this.noise.getChannelData(0);
+    let seed = 1;
+    for (let i = 0; i < white.length; i++) white[i] = ((seed = (seed * 16807) % 2147483647) / 2147483647) * 2 - 1;
     this.initialized = true;
     return true;
   }
 
-  unlockFromGesture() {
-    if (!this.muted) {
-      this._ensureContext();
+  _startAmbience(at = this.ctx.currentTime) {
+    if (this.ambienceOn || !bank || !this.ctx) return;
+    this.ambienceOn = true;
+    for (const [key, db] of Object.entries(LOOPS)) {
+      const buffer = bank[key]?.[0];
+      if (!buffer) continue;
+      const src = this.ctx.createBufferSource();
+      src.buffer = buffer;
+      src.loop = true;
+      const g = this.ctx.createGain();
+      g.gain.setValueAtTime(0, at);
+      g.gain.linearRampToValueAtTime(dB(db), at + 0.5);
+      src.connect(g).connect(this.ambBus);
+      // Wind and river start at unrelated points, so they never line up the same way.
+      src.start(at, key === 'world-river' ? buffer.duration * 0.37 : 0);
     }
+  }
+
+  unlockFromGesture() {
+    if (!this.muted) this._ensureContext();
   }
 
   setMuted(muted) {
     this.muted = Boolean(muted);
     if (this.masterGain && this.ctx) {
-      this.masterGain.gain.setTargetAtTime(this.muted ? 0 : 1.45, this.ctx.currentTime, 0.04);
+      this.masterGain.gain.setTargetAtTime(this.muted ? 0 : this.volume, this.ctx.currentTime, 0.04);
     } else if (!this.muted) {
       this._ensureContext();
     }
   }
 
-  _growl(now, length) {
-    const osc = this.ctx.createOscillator();
-    const lfo = this.ctx.createOscillator();
-    const depth = this.ctx.createGain();
-    const filter = this.ctx.createBiquadFilter();
-    const gain = this.ctx.createGain();
-    osc.type = 'sawtooth';
-    osc.frequency.setValueAtTime(118, now);
-    osc.frequency.exponentialRampToValueAtTime(74, now + length);
-    lfo.frequency.value = 23;
-    depth.gain.value = 16;
-    lfo.connect(depth).connect(osc.frequency);
-    filter.type = 'lowpass';
-    filter.frequency.setValueAtTime(900, now);
-    filter.frequency.exponentialRampToValueAtTime(260, now + length);
-    gain.gain.setValueAtTime(0.001, now);
-    gain.gain.linearRampToValueAtTime(0.34, now + 0.06);
-    gain.gain.exponentialRampToValueAtTime(0.001, now + length);
-    osc.connect(filter).connect(gain).connect(this.masterGain);
-    osc.start(now); lfo.start(now);
-    osc.stop(now + length + 0.02); lfo.stop(now + length + 0.02);
+  setVolume(volume) {
+    this.volume = Math.min(1, Math.max(0, volume));
+    if (this.masterGain && !this.muted) this.masterGain.gain.setTargetAtTime(this.volume, this.ctx.currentTime, 0.04);
   }
 
-  _playHeartbeat(now, level = 1) {
-
-    const playThump = (offsetSec, freqStart, peakGain) => {
-      const osc = this.ctx.createOscillator();
-      const gain = this.ctx.createGain();
-      osc.type = 'sine';
-      osc.frequency.setValueAtTime(freqStart, now + offsetSec);
-      osc.frequency.exponentialRampToValueAtTime(34, now + offsetSec + 0.13);
-
-      gain.gain.setValueAtTime(0.001, now + offsetSec);
-      gain.gain.linearRampToValueAtTime(peakGain, now + offsetSec + 0.02);
-      gain.gain.exponentialRampToValueAtTime(0.001, now + offsetSec + 0.17);
-
-      osc.connect(gain);
-      gain.connect(this.masterGain);
-      osc.start(now + offsetSec);
-      osc.stop(now + offsetSec + 0.19);
-    };
-
-    // Classic muffled "lub-dub"
-    playThump(0, 74, 0.42 * level);
-    playThump(0.18, 62, 0.28 * level);
+  // Lower the ambience after a short lead, keeping the longest of overlapping ducks.
+  _duck(at, len) {
+    const g = this.ambDuck.gain;
+    const span = [at + DUCK_LEAD, at + DUCK_LEAD + len];
+    const merged = [];
+    for (const s of [...this.duckSpans, span].sort((a, b) => a[0] - b[0])) {
+      const last = merged.at(-1);
+      if (last && s[0] <= last[1]) last[1] = Math.max(last[1], s[1]);
+      else merged.push([...s]);
+    }
+    this.duckSpans = merged.filter(s => s[1] > at - 2);
+    g.cancelScheduledValues(at);
+    for (const [a, b] of this.duckSpans) {
+      if (b < at) continue;
+      if (a >= at) g.setTargetAtTime(DUCK, a, 0.08);
+      g.setTargetAtTime(1, b, 0.35);
+    }
   }
 
-  // Filtered air, with a fresh offset and pitch for each paw or intake.
+  _take(type, keys, cue) {
+    // Bear steps: left paws draw from one half of the takes, right paws from the other.
+    if (type === 'step' && cue.paw != null) {
+      const all = bank['bear-step'];
+      const half = Math.floor(all.length / 2);
+      const side = cue.paw % 2;
+      const bag = (this.bags['step' + side] ??= new Bag(half));
+      return all[side * half + bag.next()];
+    }
+    const list = keys.flatMap(k => bank[k] || []);
+    if (!list.length) return null;
+    const bag = (this.bags[type] ??= new Bag(list.length));
+    return list[bag.next()];
+  }
+
+  _place(node, place, cue, at) {
+    if (place === 'head') return node;
+    const p = this.ctx.createPanner();
+    p.panningModel = 'HRTF';
+    p.distanceModel = 'inverse';
+    p.refDistance = ref[place];
+    p.rolloffFactor = place === 'world' ? 0.6 : 1;
+    p.maxDistance = 200;
+    const dist = Math.max(0.05, cue.dist ?? (place === 'eagle' ? 1.6 : place === 'near' ? 0.35 : 3));
+    const x = Math.max(-1, Math.min(1, cue.pan ?? 0)) * dist;
+    const z = -Math.sqrt(Math.max(0, dist * dist - x * x));
+    p.positionX.setValueAtTime(x, at);
+    p.positionY.setValueAtTime(place === 'near' ? -0.05 : 0, at);
+    p.positionZ.setValueAtTime(z, at);
+    node.connect(p);
+    return p;
+  }
+
+  _sample(type, cue, at) {
+    const spec = CUES[type];
+    const buffer = bank && this._take(type, spec.keys, cue);
+    if (!buffer) return;
+    const jitter = () => 1 + (Math.random() * 2 - 1) * 0.04;
+    const src = this.ctx.createBufferSource();
+    src.buffer = buffer;
+    src.playbackRate.value = jitter() * (cue.rate ?? 1);
+    let gain = dB(spec.db) * (cue.gain ?? 1) * jitter();
+    // Paw weight: a faster stride lands harder.
+    if (type === 'step' && cue.speed != null) gain *= 0.8 + 0.25 * Math.min(1.2, cue.speed);
+    const g = this.ctx.createGain();
+    g.gain.value = gain;
+    src.connect(g);
+    this._place(g, spec.place, cue, at).connect(this.fxBus);
+    src.start(at);
+    if (spec.duck) this._duck(at, buffer.duration / src.playbackRate.value);
+    return src;
+  }
+
+  // Filtered air for the bear's fur.
   _air(at, length, attack, from, to, q, volume, pan) {
     const ctx = this.ctx;
     const src = ctx.createBufferSource();
@@ -170,77 +297,37 @@ export class SoundEngine {
     gain.gain.exponentialRampToValueAtTime(0.0001, at + length);
     const stereo = ctx.createStereoPanner();
     stereo.pan.value = pan;
-    src.connect(filter).connect(gain).connect(stereo).connect(this.masterGain);
+    src.connect(filter).connect(gain).connect(stereo).connect(this.fxBus);
     src.start(at, Math.random() * (2 - length), length);
   }
 
-  _playOffendedHuff(now) {
-    // Comedic offended "hmph!" low grunt
-    const osc = this.ctx.createOscillator();
-    const gain = this.ctx.createGain();
-    osc.type = 'triangle';
-    osc.frequency.setValueAtTime(185, now);
-    osc.frequency.exponentialRampToValueAtTime(102, now + 0.26);
-
-    gain.gain.setValueAtTime(0.001, now);
-    gain.gain.linearRampToValueAtTime(0.28, now + 0.03);
-    gain.gain.exponentialRampToValueAtTime(0.001, now + 0.28);
-
-    osc.connect(gain);
-    gain.connect(this.masterGain);
-    osc.start(now);
-    osc.stop(now + 0.3);
+  playCue(cue, now = this.ctx.currentTime) {
+    let { type } = cue;
+    if (type === 'step' && cue.who === 'eagle') type = 'tstep';
+    if (type === 'fur') {
+      const level = (cue.gain ?? 1) / (1 + Math.max(0, (cue.dist ?? 1) - 0.5) * 0.5);
+      this._air(now, cue.len ?? 0.6, (cue.len ?? 0.6) * 0.28, 640, 300, 0.64, 0.3 * level, (cue.pan ?? 0) * 0.76);
+      return;
+    }
+    if (type === 'peck') {
+      // Caught by the eagle: a wing beat, then two pecks on the glass from peckTime.
+      this._sample('wing', { gain: 1.2, dist: 0.8, pan: -0.3 }, now);
+      this._sample('peck', { dist: 0.3 }, now + (cue.at ?? 0.3));
+      return;
+    }
+    if (type === 'roar') {
+      this._sample('roar', { dist: 0.6 }, now);
+      return;
+    }
+    if (!CUES[type]) return;
+    this._sample(type, cue, now);
   }
 
-  playCue({ type, gain = 1, dist = 0, pan = 0, len = 0.6, at = 0.3 }, now = this.ctx.currentTime) {
-    const level = gain / (1 + Math.max(0, dist - 0.5) * 0.24);
-    const air = (delay, dur, attack, from, to, q, volume) =>
-      this._air(now + delay, dur, attack, from, to, q, volume * level, pan * 0.76);
-    switch (type) {
-      case 'step':
-        // The weight lands first, then the crust breaks and powder settles.
-        air(0, 0.29, 0.018, 206, 78, 0.72, 1.0);
-        air(0.014, 0.27, 0.04, 2100, 490, 1.1, 0.30);
-        air(0.063, 0.27, 0.035, 3400, 1380, 1.9, 0.13);
-        break;
-      case 'wing':
-        air(0, 0.41, 0.10, 680, 130, 0.78, 0.72);
-        air(0.06, 0.28, 0.04, 3600, 900, 1.4, 0.18);
-        break;
-      case 'ruff':
-        air(0, 0.52, 0.09, 1800, 430, 0.86, 0.45);
-        air(0.25, 0.33, 0.045, 2300, 850, 1.27, 0.21);
-        break;
-      case 'sniff':
-        air(0, 0.22, 0.075, 640, 1630, 1.7, 0.62);
-        air(0.014, 0.23, 0.088, 260, 420, 0.97, 0.54);
-        break;
-      case 'fur': air(0, len, len * 0.28, 640, 300, 0.64, 0.37); break;
-      case 'exhale': air(0, 0.64, 0.12, 570, 235, 0.8, 0.52); break;
-      case 'heart': this._playHeartbeat(now, gain); break;
-      case 'roar':
-        // Caught by the bear: a growl into the lens. The swipe follows on the hit.
-        this._growl(now, 1.05);
-        air(0, 0.9, 0.06, 420, 140, 0.7, 0.9);
-        break;
-      case 'claw':
-        // The paw crosses the lens: a whoosh with a thud.
-        air(0, 0.2, 0.01, 160, 60, 0.9, 1.1);
-        air(0, 0.24, 0.03, 2600, 700, 1.2, 0.55);
-        break;
-      case 'peck':
-        // Caught by the eagle: wing beat, then two pecks on the glass from peckTime.
-        air(0, 0.32, 0.08, 680, 130, 0.78, 0.8);
-        for (const [hit, v] of [[at, 1], [at + 0.32, 0.6]]) {
-          air(hit, 0.05, 0.002, 5200, 2400, 2.5, 0.9 * v);
-          air(hit, 0.12, 0.004, 900, 300, 1.4, 0.7 * v);
-          air(hit + 0.02, 0.35, 0.01, 7000, 3000, 3, 0.25 * v);
-        }
-        break;
-      case 'huff':
-        this._playOffendedHuff(now);
-        air(0, 0.52, 0.054, 810, 320, 0.78, 0.72);
-        break;
+  // World events between two run times.
+  _world(t0, t1, offset) {
+    while (this.worldIndex < WORLD.length && WORLD[this.worldIndex].at < t1) {
+      const { at, cue } = WORLD[this.worldIndex++];
+      if (at >= t0) this.playCue(cue, offset + at);
     }
   }
 
@@ -251,6 +338,9 @@ export class SoundEngine {
 
   update(dtSec, snapshot, cues) {
     if (this.muted || !snapshot || !this.initialized) return;
+    const t0 = this.clock;
+    this.clock += dtSec;
+    if (bank) this._world(t0, this.clock, this.ctx.currentTime - this.clock);
     if (cues) {
       for (const cue of cues) this.playCue(cue);
       return;
@@ -258,15 +348,10 @@ export class SoundEngine {
     // The felt fallback has no rig events.
     const phase = snapshot.phase;
     if (phase !== this.lastPhase) {
-      if (phase === ROUND_PHASES.FAIL_OFFENDED) {
-        this.playCue({ type: 'huff' });
-      }
+      if (phase === ROUND_PHASES.FAIL_OFFENDED) this.playCue({ type: 'huff' });
       this.lastPhase = phase;
     }
-
     if (snapshot.pausedWeakSignal) return;
-
-    // Periodic close-up bear sniff bursts
     if (phase === ROUND_PHASES.SNIFF_1 || phase === ROUND_PHASES.SNIFF_2) {
       this.sniffTimer -= dtSec;
       if (this.sniffTimer <= 0) {
@@ -276,8 +361,6 @@ export class SoundEngine {
     } else {
       this.sniffTimer = 0.2;
     }
-
-    // Real/simulated heartbeat thump when bear listens to your chest
     if (phase === ROUND_PHASES.CHEST_LISTEN && isPulseReadingValid(snapshot)) {
       const interval = 60 / snapshot.signal.pulse.bpm;
       this.beatAccumulator += dtSec;
@@ -290,12 +373,15 @@ export class SoundEngine {
     }
   }
 
-  // The very same sources and gain stages, routed only to a file for QA.
+  // The very same sources and chain, routed only to a buffer for QA.
   static async renderOffline(events, duration, sampleRate = 48000) {
+    await loadSoundBank();
     const ctx = new OfflineAudioContext(2, Math.ceil(duration * sampleRate), sampleRate);
     const engine = new SoundEngine();
     engine._connect(ctx);
-    for (const { cue, at } of events) engine.playCue(cue, at);
+    engine._startAmbience(0);
+    engine._world(0, duration, 0);
+    for (const { cue, at } of [...events].sort((a, b) => a.at - b.at)) engine.playCue(cue, at);
     return ctx.startRendering();
   }
 }

@@ -27,7 +27,7 @@ import { VisitDirector } from './vulture-visit.mjs';
 const WALK_START_SEC = 2.6;
 const EYE = new THREE.Vector3(-0.135, 0.223, 1.206);
 const IDLE_GAZE = new THREE.Vector3(1.7, 2.9, -2.35);
-const PAW_SINK = 0.018; // a planted paw sinks this far into the snow
+const PAW_SINK = 0.045; // a planted paw sinks 4.5 cm into the powder
 const TRAIL_HALF_WIDTH = 1.3; // keep the walk-off on the printable strip
 
 export const REAL_BEAR_TIMING = Object.freeze({
@@ -323,6 +323,10 @@ export class BearRoundScene extends BearCloseScene {
         const look = t - WALK_START_SEC - this.walkSec;
         s.gazeW = THREE.MathUtils.smoothstep(t, 3.3, 6.0);
         this.bearRigRoot.position.z = (walk - this.walkSec) * this.walkSpeed;
+        this._once('settle-rustle', t >= 0.3, () => this._cues.push({ type: 'rustle', gain: 0.8 }));
+        this._once('far-growl', t >= WALK_START_SEC + 1.5, () => this._cue('growl', { gain: 0.9 }));
+        this._once('stop-crunch', look >= 0, () => this._cue('crunch'));
+        this._once('lean-snort', look >= clips.look.duration, () => this._cue('snort'));
         if (look < 0) {
           this._sample('walk', walk, walk, 0, true);
           this._plantLastStride(walk - this.walkSec);
@@ -346,8 +350,10 @@ export class BearRoundScene extends BearCloseScene {
         this._sample('leanIn', lean, lean);
         s.sniffTime = t;
         s.aimTarget = 0.8;
+        if (phase === P.SNIFF_1) this._once('sniff-snort', t >= 2.6, () => this._cue('snort', { gain: 0.8 }));
         if (phase === P.SNIFF_2) {
           if (t >= 3) { s.sniffTarget = 0; s.stareTarget = 1; s.aimTarget = 1; }
+          this._once('stare-growl', t >= 3.2, () => this._cue('growl', { gain: 0.7 }));
           this._once('slow-blink', t >= 4.1, () => {
             s.blinkT = 0; s.blinkDur = 0.95; s.nextBlink = 4;
           });
@@ -361,6 +367,9 @@ export class BearRoundScene extends BearCloseScene {
         else if (t < 3.4) this._sample('breathe', t - 2.4);
         else this._sample('leanIn', t - 3.4);
         s.aimTarget = t < 3 ? 0.65 : 0;
+        this._once('recoil-huff', t >= 0.3, () => this._cue('huff', { gain: 0.7 }));
+        this._once('recoil-crunch', t >= 0.5, () => this._cue('crunch', { gain: 0.8 }));
+        this._once('free-rustle', t >= 0.9, () => this._cues.push({ type: 'rustle', gain: 0.6 }));
         break;
       case P.CHEST_LISTEN_WARN:
         if (this._practiceStart) this._sample('leanIn', t * 2, t);
@@ -369,6 +378,8 @@ export class BearRoundScene extends BearCloseScene {
       case P.CHEST_LISTEN:
         this._sample('earToChest', t + (this._snap.practicePart === 2 ? 0 : 1.4), t);
         s.lookAway = this._snap.waitingForPulse;
+        // The bear's chest rumbles while it listens to yours.
+        this._once('rumble' + Math.floor(t / 4.2), true, () => this._cue('rumble'));
         if (s.lookAway) {
           this._once('listening', true, () => { s.oneEar = 0; s.browKick = 1; });
           s.aimTarget = 0.62;
@@ -376,6 +387,8 @@ export class BearRoundScene extends BearCloseScene {
         break;
       case P.BREATHE_PAUSE_2:
         // Pretend to leave. One last suspicious look, then back to the nose.
+        this._once('pause-growl', t >= 1.2, () => this._cue('growl', { gain: 0.8 }));
+        this._once('pause-rustle', t >= 0.9, () => this._cues.push({ type: 'rustle', gain: 0.6 }));
         if (t < 3.5) this._sample('breathe', t, t, 0.9);
         else this._sample('leanIn', (t - 3.5) * 1.32);
         s.lookAway = t > 1.05 && t < 3.18;
@@ -390,6 +403,7 @@ export class BearRoundScene extends BearCloseScene {
         // Stand up before the authored steps begin. Leave bakes its own travel.
         const failed = phase === P.FAIL_OFFENDED;
         const leaveEnd = 0.9 + clips.leave.duration;
+        this._once('bored-grunt', !failed && t >= 1.0, () => this._cue('grunt'));
         if (!failed && t >= leaveEnd) {
           this._walkOff(t - leaveEnd);
           break;
@@ -418,7 +432,8 @@ export class BearRoundScene extends BearCloseScene {
         // Follow the bear toward the trees, then lift the view to the sky.
         this._walkOff(this._departWalk() + t);
         s.gazeW = 1 - THREE.MathUtils.smootherstep(t, 2.4, 5.2);
-        this._once('eagle-wing', t >= 4.3, () => this._cues.push({ type: 'wing', pan: -0.5, gain: 0.5 }));
+        this._once('eagle-wing', t >= 4.3, () => this._cues.push({ type: 'wing', pan: -0.5, gain: 0.5, dist: 8 }));
+        this._once('eagle-glide', t >= 4.9, () => this._cues.push({ type: 'glide', pan: -0.3, dist: 5 }));
         break;
       case P.RESULT:
         if (this._off) {
@@ -499,7 +514,7 @@ export class BearRoundScene extends BearCloseScene {
   get attackSwipe() {
     if (!this.poseSampler?.clips.attack) return null;
     const sw = this._swipe;
-    return sw?.hit ? { hit: true, from: sw.path[0], at: sw.path.at(-1), paw: sw.paw } : { hit: false };
+    return sw?.hit ? { hit: true, from: sw.path[0], at: sw.path.at(-1), prev: sw.path.at(-2), paw: sw.paw } : { hit: false };
   }
 
   // At frame 31.5 the two right paws are airborne. Shorten the last left
@@ -891,7 +906,7 @@ export class BearRoundScene extends BearCloseScene {
         const pan = THREE.MathUtils.clamp(v.sub(this.camera.position).normalize().dot(right), -1, 1);
         const hind = p.hind;
         this.env.emitSnowPuff(p.bone.getWorldPosition(this._tmpJ), hind ? 0.8 : 1);
-        this._cues.push({ type: 'step', dist, pan, gain: hind ? 0.8 : 1 });
+        this._cues.push({ type: 'step', dist, pan, gain: hind ? 0.8 : 1, paw: index, speed: this.walkSpeed });
         if (this.rand() < 0.5) this._cues.push({ type: 'fur', dist, pan, gain: 0.35, len: 0.35 });
       }
     }

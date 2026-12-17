@@ -13,60 +13,122 @@ function rng(seed) {
   return () => ((s = (s * 1664525 + 1013904223) >>> 0) / 4294967296);
 }
 
-// One torn strip: dark gap, ragged pale paper rim on both sides.
-function tornStrip(ctx, x0, y0, x1, y1, width, rand) {
-  const n = 64, dx = x1 - x0, dy = y1 - y0, len = Math.hypot(dx, dy);
-  const nx = -dy / len, ny = dx / len;
-  const side = (sign, inset) => {
-    const pts = [];
-    for (let i = 0; i <= n; i++) {
-      const u = i / n;
-      const taper = Math.sin(Math.PI * Math.min(1, u * 1.15)) ** 0.7;
-      const w = (width * taper * (0.75 + 0.5 * rand()) - inset) * sign;
-      pts.push([x0 + dx * u + nx * w, y0 + dy * u + ny * w]);
-    }
-    return pts;
-  };
-  const shape = (inset) => {
-    const a = side(1, inset), b = side(-1, inset).reverse();
-    ctx.beginPath();
-    [...a, ...b].forEach(([x, y], i) => (i ? ctx.lineTo(x, y) : ctx.moveTo(x, y)));
-    ctx.closePath();
-  };
-  // Torn rim: paper fibres catch the light and lift off the screen.
-  ctx.save();
-  ctx.shadowColor = 'rgba(0, 0, 0, 0.45)';
-  ctx.shadowBlur = width * 0.6;
-  ctx.shadowOffsetY = width * 0.15;
-  ctx.fillStyle = 'rgba(244, 236, 220, 0.94)';
-  shape(-width * 0.22);
-  ctx.fill();
-  ctx.restore();
-  // The gap behind the screen: deep shade, not flesh.
-  const g = ctx.createLinearGradient(x0 + nx * width, y0 + ny * width, x0 - nx * width, y0 - ny * width);
-  g.addColorStop(0, '#120d0c');
-  g.addColorStop(0.5, '#2a1714');
-  g.addColorStop(1, '#0c0807');
-  ctx.fillStyle = g;
-  shape(width * 0.08);
-  ctx.fill();
-  // Curled flap shadow along one edge.
-  ctx.strokeStyle = 'rgba(0,0,0,0.35)';
-  ctx.lineWidth = Math.max(1, width * 0.08);
-  ctx.stroke();
+// The paw's arc on screen: a quadratic through its first tracked point, the
+// hit point at mid screen and an end mirrored across the hit with the same bend.
+function swipeArc(from, at, tangent, n = 56) {
+  const ax = at[0] - from[0], ay = at[1] - from[1];
+  const chord = Math.atan2(ay, ax);
+  const turn = tangent == null ? 0.35 : Math.atan2(Math.sin(tangent - chord), Math.cos(tangent - chord));
+  const a = chord + 2 * turn, len = Math.hypot(ax, ay);
+  const end = [at[0] + Math.cos(a) * len, at[1] + Math.sin(a) * len];
+  const c = [2 * at[0] - (from[0] + end[0]) / 2, 2 * at[1] - (from[1] + end[1]) / 2];
+  return Array.from({ length: n }, (_, i) => {
+    const u = i / (n - 1), v = 1 - u;
+    return [v * v * from[0] + 2 * u * v * c[0] + u * u * end[0], v * v * from[1] + 2 * u * v * c[1] + u * u * end[1]];
+  });
 }
 
-// Three claw tears along +x, centred; drawn rotated onto the paw's path.
-function drawClaws(len, s) {
-  const hgt = s * 0.5;
-  const c = new OffscreenCanvas(Math.ceil(len), Math.ceil(hgt));
-  const ctx = c.getContext('2d');
-  const rand = rng(7);
-  for (let i = 0; i < 3; i++) {
-    const off = (i - 1) * s * 0.11;
-    tornStrip(ctx, len * 0.06, hgt / 2 + off * 1.15, len * 0.94, hgt / 2 + off, s * (0.026 + 0.006 * i), rand);
+// One claw tear along a centre line: tapered at both ends and deepest in the
+// middle, its rim broken in straight facets like cracked glass, the upper
+// edge catching the light and fine cracks running off it.
+function clawTear(ctx, line, width, rand, reveal) {
+  const n = line.length, m = Math.max(2, Math.round(n * reveal));
+  const left = [], right = [], depth = [];
+  for (let i = 0; i < n; i++) {
+    const [x0, y0] = line[Math.max(0, i - 1)], [x1, y1] = line[Math.min(n - 1, i + 1)];
+    const len = Math.hypot(x1 - x0, y1 - y0) || 1;
+    const nx = -(y1 - y0) / len, ny = (x1 - x0) / len;
+    const u = i / (n - 1);
+    const taper = Math.sin(Math.PI * u) ** 0.85;
+    // Facets: hold a width over a few points, then break to a new one.
+    const jagL = 0.7 + 0.6 * rand(), jagR = 0.7 + 0.6 * rand(), crack = rand(), dir = rand();
+    const wl = width * taper * jagL, wr = width * taper * jagR;
+    left.push([line[i][0] + nx * wl, line[i][1] + ny * wl, nx, ny, crack, dir, taper]);
+    right.push([line[i][0] - nx * wr, line[i][1] - ny * wr, -nx, -ny, crack, dir, taper]);
+    depth.push(taper);
   }
-  return c;
+  const L = left.slice(0, m), R = right.slice(0, m);
+  const outline = (grow) => {
+    ctx.beginPath();
+    [...L, ...[...R].reverse()].forEach(([x, y, nx, ny,,, k], i) => {
+      const px = x + nx * grow * k, py = y + ny * grow * k;
+      i ? ctx.lineTo(px, py) : ctx.moveTo(px, py);
+    });
+    ctx.closePath();
+  };
+  // Lifted film around the cut, then the cut, then its dark core.
+  ctx.fillStyle = 'rgba(214, 222, 228, 0.28)';
+  outline(width * 0.55);
+  ctx.fill();
+  ctx.fillStyle = '#100b0a';
+  outline(0);
+  ctx.fill();
+  ctx.lineCap = 'round';
+  for (let i = 1; i < m; i++) {
+    ctx.strokeStyle = `rgba(0, 0, 0, ${0.7 * depth[i]})`;
+    ctx.lineWidth = width * 0.9 * depth[i];
+    ctx.beginPath();
+    ctx.moveTo(...line[i - 1]);
+    ctx.lineTo(...line[i]);
+    ctx.stroke();
+  }
+  // Light on the upper rim, shade on the lower one.
+  const edge = (pts, style, w) => {
+    ctx.strokeStyle = style;
+    ctx.lineWidth = w;
+    ctx.beginPath();
+    pts.forEach(([x, y], i) => (i ? ctx.lineTo(x, y) : ctx.moveTo(x, y)));
+    ctx.stroke();
+  };
+  const upper = L[Math.floor(m / 2)][1] < R[Math.floor(m / 2)][1] ? [L, R] : [R, L];
+  edge(upper[0], 'rgba(255, 252, 244, 0.92)', Math.max(1, width * 0.12));
+  edge(upper[1], 'rgba(120, 132, 140, 0.55)', Math.max(1, width * 0.1));
+  // Hairline cracks off the rim.
+  ctx.lineWidth = 1;
+  for (const pts of [L, R]) {
+    for (const [x, y, nx, ny, crack, dir, k] of pts) {
+      if (crack > 0.16 || k < 0.2) continue;
+      const reach = width * (0.6 + 2.2 * k * (crack / 0.16));
+      const bend = (dir - 0.5) * 1.1;
+      const ex = x + (nx * Math.cos(bend) - ny * Math.sin(bend)) * reach;
+      const ey = y + (ny * Math.cos(bend) + nx * Math.sin(bend)) * reach;
+      ctx.strokeStyle = 'rgba(255, 255, 255, 0.7)';
+      ctx.beginPath(); ctx.moveTo(x, y); ctx.lineTo(ex, ey); ctx.stroke();
+    }
+  }
+}
+
+// Four tears side by side along the arc, the middle two longest.
+const CLAWS = [
+  { off: -1.55, from: 0.10, to: 0.84, w: 0.82 },
+  { off: -0.5, from: 0.04, to: 0.95, w: 1 },
+  { off: 0.5, from: 0.06, to: 0.97, w: 1 },
+  { off: 1.6, from: 0.16, to: 0.9, w: 0.75 },
+];
+const CLAW_STAGGER = 0.012; // seconds between claws, in swipe order
+
+function drawClawMarks(ctx, arc, s, t, hitAt) {
+  const n = arc.length;
+  const normals = arc.map((p, i) => {
+    const a = arc[Math.max(0, i - 1)], b = arc[Math.min(n - 1, i + 1)];
+    const len = Math.hypot(b[0] - a[0], b[1] - a[1]) || 1;
+    return [-(b[1] - a[1]) / len, (b[0] - a[0]) / len];
+  });
+  CLAWS.forEach((claw, k) => {
+    const start = hitAt + k * CLAW_STAGGER;
+    if (t < start) return;
+    // Half the tear opens at the hit behind the paw; the rest follows it.
+    const reveal = 0.5 + 0.5 * smooth(start, start + 0.09, t);
+    const i0 = Math.floor(claw.from * (n - 1)), i1 = Math.ceil(claw.to * (n - 1));
+    const line = [];
+    for (let i = i0; i <= i1; i++) {
+      // The claws spread a little in the middle of the stroke.
+      const u = (i - i0) / (i1 - i0);
+      const off = claw.off * s * 0.042 * (0.85 + 0.3 * Math.sin(Math.PI * u));
+      line.push([arc[i][0] + normals[i][0] * off, arc[i][1] + normals[i][1] * off]);
+    }
+    clawTear(ctx, line, s * 0.019 * claw.w, rng(31 + k * 17), reveal);
+  });
 }
 
 function drawCrack(w, h, cx, cy) {
@@ -159,10 +221,9 @@ export class AttackOverlay {
     this.h = this.canvas.height = h;
     const s = Math.min(w, h);
     this.hit = [w * 0.5, h * 0.42];
-    this.claws = drawClaws(Math.hypot(w, h), s);
     this.crack = drawCrack(w, h, ...this.hit);
     this.red = drawRed(w, h);
-    this.ctx.drawImage(this.claws, 0, 0); this.ctx.drawImage(this.crack, 0, 0);
+    this.ctx.drawImage(this.crack, 0, 0);
     this.ctx.drawImage(this.red, 0, 0);
     this.ctx.clearRect(0, 0, w, h);
   }
@@ -210,24 +271,25 @@ export class AttackOverlay {
     if (d.kind === 'bear') {
       // Claw marks along the 3D paw's screen track; the felt bear tears from
       // upper right to lower left.
-      let from = [w * 0.9, -0.1 * h], at = [w * 0.1, 1.1 * h], centre = [w / 2, h / 2];
+      let from = [w * 0.92, 0.02 * h], at = [w * 0.5, h * 0.48], tangent = null;
       if (real && d.swipe.from) {
         from = [d.swipe.from[0] * w, d.swipe.from[1] * h];
         at = [d.swipe.at[0] * w, d.swipe.at[1] * h];
-        centre = at;
+        const prev = d.swipe.prev;
+        if (prev) tangent = Math.atan2(at[1] - prev[1] * h, at[0] - prev[0] * w);
       }
       if (hitAt !== null) {
-        // Half the tear opens on the hit frame, behind the paw; the rest follows it.
-        const L = this.claws.width, H = this.claws.height;
-        const open = 0.5 + 0.5 * smooth(hitAt, hitAt + 0.08, t);
-        ctx.save();
-        ctx.translate(centre[0], centre[1]);
-        ctx.rotate(Math.atan2(at[1] - from[1], at[0] - from[0]));
-        ctx.beginPath();
-        ctx.rect(-L / 2, -H / 2, L * open, H);
-        ctx.clip();
-        ctx.drawImage(this.claws, -L / 2, -H / 2);
-        ctx.restore();
+        // Drawn live while the tears open, then kept as one picture.
+        const settled = t > hitAt + (CLAWS.length - 1) * CLAW_STAGGER + 0.1;
+        if (this.clawCache?.hitAt !== hitAt || this.clawCache.plays !== d.plays || !settled) {
+          const c = this.clawCanvas ??= new OffscreenCanvas(w, h);
+          if (c.width !== w || c.height !== h) { c.width = w; c.height = h; }
+          const cc = c.getContext('2d');
+          cc.clearRect(0, 0, w, h);
+          drawClawMarks(cc, swipeArc(from, at, tangent), s, t, hitAt);
+          this.clawCache = settled ? { hitAt, plays: d.plays } : null;
+        }
+        ctx.drawImage(this.clawCanvas, 0, 0);
       }
     } else {
       // The crack spreads from the beak's hit on the 3D eagle's peck frame;

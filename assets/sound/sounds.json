@@ -1,0 +1,189 @@
+{
+ "bear-growl-low": {
+  "files": [
+   "bear-growl-low"
+  ],
+  "take": 3
+ },
+ "bear-growl-throat": {
+  "files": [
+   "bear-growl-throat"
+  ],
+  "take": 3
+ },
+ "bear-growl-snarl": {
+  "files": [
+   "bear-growl-snarl"
+  ],
+  "take": 3
+ },
+ "bear-huff": {
+  "files": [
+   "bear-huff"
+  ],
+  "take": 1
+ },
+ "bear-snort": {
+  "files": [
+   "bear-snort"
+  ],
+  "take": 1
+ },
+ "bear-sniff-close": {
+  "files": [
+   "bear-sniff-close"
+  ],
+  "take": 3
+ },
+ "bear-chest-rumble": {
+  "files": [
+   "bear-chest-rumble"
+  ],
+  "take": 3
+ },
+ "bear-roar": {
+  "files": [
+   "bear-roar"
+  ],
+  "take": 1
+ },
+ "bear-grunt-bored": {
+  "files": [
+   "bear-grunt-bored"
+  ],
+  "take": 1
+ },
+ "bear-breath": {
+  "files": [
+   "bear-breath"
+  ],
+  "take": 1
+ },
+ "bear-step": {
+  "files": [
+   "bear-step-1",
+   "bear-step-2",
+   "bear-step-3",
+   "bear-step-4",
+   "bear-step-5",
+   "bear-step-6",
+   "bear-step-7",
+   "bear-step-8",
+   "bear-step-9",
+   "bear-step-10",
+   "bear-step-11",
+   "bear-step-12"
+  ],
+  "from": "bear-steps-powder"
+ },
+ "bear-snow-weight": {
+  "files": [
+   "bear-snow-weight"
+  ],
+  "take": 3
+ },
+ "bear-claw-swipe": {
+  "files": [
+   "bear-claw-swipe"
+  ],
+  "take": 3
+ },
+ "eagle-wing": {
+  "files": [
+   "eagle-wing-1",
+   "eagle-wing-2",
+   "eagle-wing-3",
+   "eagle-wing-4",
+   "eagle-wing-5",
+   "eagle-wing-6"
+  ],
+  "from": "eagle-wings-approach"
+ },
+ "eagle-glide": {
+  "files": [
+   "eagle-glide"
+  ],
+  "take": 2
+ },
+ "eagle-land-snow": {
+  "files": [
+   "eagle-land-snow"
+  ],
+  "take": 2
+ },
+ "eagle-step": {
+  "files": [
+   "eagle-step-1",
+   "eagle-step-2",
+   "eagle-step-3",
+   "eagle-step-4",
+   "eagle-step-5",
+   "eagle-step-6",
+   "eagle-step-7",
+   "eagle-step-8"
+  ],
+  "from": "eagle-talon-steps"
+ },
+ "eagle-ruffle": {
+  "files": [
+   "eagle-ruffle"
+  ],
+  "take": 1
+ },
+ "eagle-scream": {
+  "files": [
+   "eagle-scream"
+  ],
+  "take": 1
+ },
+ "eagle-peck": {
+  "files": [
+   "eagle-peck"
+  ],
+  "take": 3
+ },
+ "eagle-takeoff": {
+  "files": [
+   "eagle-takeoff"
+  ],
+  "take": 1
+ },
+ "world-wind-pines": {
+  "files": [
+   "world-wind-pines"
+  ],
+  "take": 1,
+  "loop": true
+ },
+ "world-river": {
+  "files": [
+   "world-river"
+  ],
+  "take": 1,
+  "loop": true
+ },
+ "world-snow-branch": {
+  "files": [
+   "world-snow-branch"
+  ],
+  "take": 1
+ },
+ "world-raven": {
+  "files": [
+   "world-raven"
+  ],
+  "take": 1
+ },
+ "world-heartbeat": {
+  "files": [
+   "world-heartbeat"
+  ],
+  "take": 1
+ },
+ "world-jacket-rustle": {
+  "files": [
+   "world-jacket-rustle"
+  ],
+  "take": 2
+ }
+}

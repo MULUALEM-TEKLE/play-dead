@@ -17,7 +17,7 @@ import { TheatreStage } from '../scene/theatre-stage.mjs';
 import { BearCloseScene } from '../scene/bear-close-scene.mjs';
 import { BearRoundScene, REAL_BEAR_TIMING } from '../scene/bear-round-scene.mjs';
 import { ValleyScene } from '../scene/valley-scene.mjs';
-import { SoundEngine } from '../audio/sound-engine.mjs';
+import { SoundEngine, loadSoundBank } from '../audio/sound-engine.mjs';
 
 const $ = (id) => document.getElementById(id);
 
@@ -39,6 +39,7 @@ const els = {
   interestBarFill: $('interest-bar-fill'),
   timerPill: $('timer-pill'),
   btnMute: $('btn-mute'),
+  volume: $('volume'),
   btnRetryHud: $('btn-retry-hud'),
   simLegend: $('sim-legend'),
   practiceLegend: $('practice-legend'),
@@ -130,7 +131,10 @@ let activeBearKind = 'felt';
 let fallbackLine = '';
 const engine = new BearRoundEngine();
 const simSource = new SimulatedSignalSource();
-const sound = new SoundEngine({ muted: false });
+const sound = new SoundEngine({ muted: false, volume: Number(localStorage.getItem('pd-volume') ?? 0.8) });
+// Decode the clips at once, and start sound on the very first press anywhere.
+loadSoundBank().catch(err => console.warn('[sound] bank', err));
+for (const type of ['pointerdown', 'keydown']) window.addEventListener(type, () => sound.unlockFromGesture(), true);
 const attack = new AttackDirector();
 const attackOverlay = new AttackOverlay($('attack-canvas'), els.canvas, $('attack-heart'));
 const mirror = new Mirror([$('mirror-canvas'), $('corner-mirror-canvas')]);
@@ -764,6 +768,11 @@ els.btnResultConsent.addEventListener('click', stopCameraAndReturnToConsent);
 els.btnMute.addEventListener('click', () => {
   sound.setMuted(!sound.muted);
   updateMuteUi();
+});
+els.volume.value = String(Math.round(sound.volume * 100));
+els.volume.addEventListener('input', () => {
+  sound.setVolume(Number(els.volume.value) / 100);
+  localStorage.setItem('pd-volume', String(sound.volume));
 });
 
 // Keyboard controls (global shortcuts + simulated signal inputs)

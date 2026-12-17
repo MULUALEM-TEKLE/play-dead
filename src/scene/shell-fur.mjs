@@ -549,9 +549,11 @@ void main() {
   #endif
   // Snow caught in clumps of paw and lower-leg hair, more toward the tips.
   float clump = fract(sin(dot(aRoot, vec3(127.1, 311.7, 74.7))) * 43758.5);
-  float cling = uSnowCling * (1. - smoothstep(0., 0.04 + 0.08 * uSnowCling, aRoot.y))
-    * smoothstep(0.55, 0.95, clump + 0.3 * t);
-  pigment = mix(pigment, vec3(0.86, 0.88, 0.92), 0.75 * cling);
+  // A white mask on the paws and lower legs: dense and bright at the paw, thinning up the leg.
+  float legUp = smoothstep(0., 0.10 + 0.22 * uSnowCling, aRoot.y);
+  float cling = uSnowCling * (1. - legUp)
+    * smoothstep(0.2 + 0.45 * legUp, 0.7 + 0.25 * legUp, clump + 0.3 * t);
+  pigment = mix(pigment, vec3(0.90, 0.92, 0.96), mix(0.95, 0.5, legUp) * cling);
   float sunSide = dot(N, uSunDir);
   float sun = smoothstep(-0.32,0.92,sunSide);
   float fill = smoothstep(-0.9,0.85,dot(N,uFillDir));

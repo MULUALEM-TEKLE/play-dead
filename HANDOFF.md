@@ -8,7 +8,7 @@ Play Dead: lie still in the snow while a brown bear and then a bald eagle inspec
 
 ## In flight
 
-- None. Item 656 is done on `MULUALEM-TEKLE/pd-game`; films, stills and the private report are in `_/shots/2026-12-17-1410-attack/` on this Mac.
+- `MULUALEM-TEKLE/pd-game`, worker task_6445f23442b2 (item 656 sound + attack polish): fal takes mastered into `assets/sound/`, engine rewritten, claw marks and paw snow changed; next: capture the won and bear films with sound and measure sync and loudness.
 
 ## Blocked / waiting
 

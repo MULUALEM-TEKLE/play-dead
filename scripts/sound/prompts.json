@@ -1,0 +1,33 @@
+{
+  "model": "fal-ai/elevenlabs/sound-effects/v3",
+  "takes": 3,
+  "clips": [
+    { "id": "bear-growl-low", "sec": 3, "influence": 0.6, "text": "Close-up low rumbling growl of a large brown bear, deep chest resonance, menacing warning, no music, dry outdoor recording in snowy forest" },
+    { "id": "bear-growl-throat", "sec": 3, "influence": 0.6, "text": "Brown bear throaty guttural growl that rises and falls, wet breathy texture, very close microphone, outdoors in winter, no music" },
+    { "id": "bear-growl-snarl", "sec": 2.5, "influence": 0.6, "text": "Short aggressive snarl of a grizzly bear with teeth clacking, close and intimate, realistic wildlife recording, no music" },
+    { "id": "bear-huff", "sec": 1.5, "influence": 0.6, "text": "A brown bear gives two sharp nasal huffs through its nose, warning blow, close realistic wildlife recording" },
+    { "id": "bear-snort", "sec": 1.5, "influence": 0.6, "text": "Large bear snorts once, wet nostril blow with a short grunt, close up, realistic, no music" },
+    { "id": "bear-sniff-close", "sec": 2.5, "influence": 0.65, "text": "A big bear sniffing rapidly right at the microphone, wet nose inhaling in short bursts then a slow exhale, extremely close and intimate, realistic" },
+    { "id": "bear-chest-rumble", "sec": 4, "influence": 0.6, "text": "Very low soft purring rumble of a calm brown bear breathing slowly, deep resonant chest vibration, close up, quiet, realistic" },
+    { "id": "bear-roar", "sec": 2, "influence": 0.65, "text": "Short explosive roar of an angry brown bear charging, raw and close, realistic wildlife, not a lion, no music, no reverb tail" },
+    { "id": "bear-grunt-bored", "sec": 1.5, "influence": 0.6, "text": "A brown bear lets out a lazy bored grunt and a sigh through its nose, unimpressed, close realistic recording" },
+    { "id": "bear-breath", "sec": 2.5, "influence": 0.6, "text": "Heavy slow breathing of a large bear right next to the listener, warm wet exhale through the nose, intimate close recording" },
+    { "id": "bear-steps-powder", "sec": 8, "influence": 0.7, "text": "Slow heavy footsteps of a large bear walking through deep fresh powder snow, each paw step separate and distinct with a soft deep crunch and thump, about one step per second, no breathing, no wind, no music" },
+    { "id": "bear-snow-weight", "sec": 3, "influence": 0.6, "text": "Snow compressing and creaking under the weight of a heavy animal shifting its body, deep powder crunch, close, no wind" },
+    { "id": "bear-claw-swipe", "sec": 1.5, "influence": 0.6, "text": "A bear paw swipes fast past the camera, heavy whoosh of air followed by claws scraping and cracking glass, close" },
+    { "id": "eagle-wings-approach", "sec": 3, "influence": 0.6, "text": "A large eagle flapping its wings as it flies closer, powerful deep feather wing beats getting louder, outdoors, no calls, no music" },
+    { "id": "eagle-glide", "sec": 2.5, "influence": 0.6, "text": "Large bird of prey gliding past overhead, soft air whoosh through feathers, outdoors, no calls" },
+    { "id": "eagle-land-snow", "sec": 2.5, "influence": 0.6, "text": "A big eagle flares its wings with a loud flutter and lands in soft snow with a thump, close, no calls" },
+    { "id": "eagle-talon-steps", "sec": 4, "influence": 0.7, "text": "A large bird walking slowly in snow, light separate talon steps crunching softly, close up, no wings, no calls, no wind" },
+    { "id": "eagle-ruffle", "sec": 2, "influence": 0.6, "text": "A large eagle shakes and ruffles its feathers, dry feather rustle and quick wing shuffle, close" },
+    { "id": "eagle-scream", "sec": 2, "influence": 0.6, "text": "Piercing film-style bird of prey scream, red-tailed hawk cry, clear and close, outdoors, no music" },
+    { "id": "eagle-peck", "sec": 1.5, "influence": 0.6, "text": "A large bird beak pecks hard twice against a glass lens, sharp hard taps with a small crack, close" },
+    { "id": "eagle-takeoff", "sec": 3, "influence": 0.6, "text": "A large eagle takes off from snow, explosive heavy wing beats fading away into the distance, no calls" },
+    { "id": "world-wind-pines", "sec": 20, "influence": 0.5, "loop": true, "text": "Steady cold winter wind blowing through snowy pine forest, soft gusts in the needles, calm, no birds, no music, seamless ambience" },
+    { "id": "world-river", "sec": 20, "influence": 0.5, "loop": true, "text": "Mountain river flowing steadily over rocks in winter, gentle constant water babble, close riverbank, no birds, no wind, seamless ambience" },
+    { "id": "world-snow-branch", "sec": 2.5, "influence": 0.6, "text": "Clump of snow sliding off a pine branch and falling onto soft snow below with a muffled thump, outdoors, quiet" },
+    { "id": "world-raven", "sec": 3, "influence": 0.6, "text": "A single raven calls twice far away across a snowy valley, distant croaks with natural echo" },
+    { "id": "world-heartbeat", "sec": 1.5, "influence": 0.6, "text": "A single soft muffled human heartbeat, one lub-dub, deep and low, as heard from inside the body, no music" },
+    { "id": "world-jacket-rustle", "sec": 2, "influence": 0.6, "text": "Small rustle of a nylon winter jacket as a person lying in snow moves slightly, soft fabric swish, close, quiet" }
+  ]
+}

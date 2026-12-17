@@ -1146,3 +1146,8 @@ kbd {
   .sc-check { padding: 6px 10px; }
   .sc-result { font-size: 21px; margin: 2px 0 6px; }
 }
+
+.volume {
+  width: 84px;
+  accent-color: #e8eef2;
+}
