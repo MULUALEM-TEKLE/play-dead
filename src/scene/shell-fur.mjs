@@ -455,6 +455,14 @@ export function analyzeBearSurface(skinnedMesh, rig, options = {}) {
       if (wp.z > -.16 && wp.y < .21) {
         const cuff = smoothstep(.21,.07,wp.y);
         comb.addScaledVector(horizFwd, 1.71*cuff).addScaledVector(worldUp, -0.82*cuff);
+        const tint = geo.attributes.color;
+        if (tint && tint.getY(i) > .1 && tint.getY(i) < .90) {
+          // The pad chart points outwards. Comb the short web hairs back
+          // over the rolled edge, towards the sole-facing part of each pad.
+          const u = (tint.getX(i) - .5) * Math.sign(wp.x);
+          const v = tint.getZ(i) - .5;
+          comb.set(-2.4 * u - 1.5 * v, -1, -2.4 * v + 1.5 * u + .16);
+        }
       }
     }
     const dotN = comb.dot(wn);
@@ -555,6 +563,10 @@ void main() {
   vec3 right = normalize(cross(view, tangent + 2. * t * curve));
   vec3 P = root + len * (t * strand - N * 0.018);
   float halfWidth = aStyle.x * (1. - t * 0.64);
+  #ifdef BROWN_COAT
+    float web = (1. - smoothstep(.024,.056,aRoot.y)) * smoothstep(-.15,-.08,aRoot.z);
+    if (aUV.x != -1.) halfWidth *= 1. - .49 * web;
+  #endif
   float screen = length(cameraPosition - root) * 0.00089;
   P += right * position.x * max(halfWidth,screen);
   gl_Position = projectionMatrix * viewMatrix * vec4(P, 1.);
@@ -575,6 +587,8 @@ void main() {
     vec2 pair = aRoot.z > -0.4 ? uSnowSkin.xy : uSnowSkin.zw;
     powder = aRoot.x > 0. ? pair.x : pair.y;
     pigment *= mix(vec3(0.38,0.32,0.28),vec3(1.),smoothstep(.027,.146,aRoot.y));
+    pigment = mix(pigment, vec3(.049,.022,.009) * (.82 + .42 * clump), web);
+    if (aUV.x == -1.) pigment = vec3(.066,.032,.015) * (.70 + .52 * clump);
   #endif
   float cover = 1. - smoothstep(0.02, 0.10 + 0.22 * powder, aRoot.y);
   float cling = powder * smoothstep(0.75 * clump, 0.75 * clump + 0.3, cover);
@@ -598,6 +612,12 @@ void main() {
     // The chin occludes most backlight on the throat underneath.
     scatter *= 1. - .80*smoothstep(.14,.28,aRoot.z)*(1.-smoothstep(.34,.54,aRoot.z))
       *smoothstep(.39,.55,aRoot.y)*(1.-smoothstep(.67,.75,aRoot.y));
+    // In the recess behind the pad, the sole blocks transmitted sun.
+    shade += .21 * (1. - t) * web;
+    if (aUV.x == -1.) {
+      scatter *= .085;
+      silk *= .21;
+    }
   #endif
   vColor = pigment * diffuse * shade * tips +
            uSunColor * (silk + scatter) * aStyle.z * vec3(1.,0.58,0.21);
@@ -683,7 +703,10 @@ export function buildBearStrands(source, analysis, shared, { isHeadMesh, rootsPe
       : smoothstep(0.13,0.43,z) * smoothstep(0.4,0.56,y);
     // Reallocate body roots to the leading paw and its wrist transition.
     const wrist = z > -0.15 ? smoothstep(0.22,0.075,y) : 0;
-    const density = rootsPerM2 ?? (24800 + 94000 * wrist + 256000 * neck + 853000 * face);
+    const padRim = rootsPerM2 == null && analysis.hasAuthoredMask && !isHeadMesh
+      && wrist > 0 && geo.attributes.color.getY(ids[0]) < .90;
+    const density = padRim ? 98000 + 250000 * smoothstep(.026,.011,y)
+      : rootsPerM2 ?? (24800 + 94000 * wrist + 256000 * neck + 853000 * face);
     const roots = Math.floor(area * density + random());
     for (let j = 0; j < roots; j++) {
       const u = Math.sqrt(random());
@@ -716,8 +739,8 @@ export function buildBearStrands(source, analysis, shared, { isHeadMesh, rootsPe
       attr.aRoot.push(x,y,z);
       attr.aNormal.push(normal.x,normal.y,normal.z);
       attr.aFlow.push(flow.x,flow.y,flow.z);
-      attr.aStyle.push(width * widthScale,loft,shade,guard);
-      attr.aUV.push(sample(uv.array,2,0),sample(uv.array,2,1));
+      attr.aStyle.push(width * widthScale * (padRim ? .53 : 1), padRim ? loft * .61 : loft, shade, guard);
+      attr.aUV.push(padRim ? -1 : sample(uv.array,2,0),sample(uv.array,2,1));
       attach();
     }
   }

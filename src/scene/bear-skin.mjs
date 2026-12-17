@@ -101,36 +101,69 @@ const SKIN = /* glsl */ `
       if (paw > 0.001) {
         vec4 field = textureLod(uPores, vBind / 0.018, 0.);
         vec4 fine = textureLod(uPores, vBind / 0.005, 0.);
-        // The body batch carries pad wear in R and a horn cross-section
-        // in B. The two bare materials never sample the coat for colour.
-        float pad = 1. - vZone.b;
+        // Both forepaws share the body draw. The new islands carry a
+        // longitudinal horn coordinate or a local pad chart in COLOR_0.
         vec3 grad = (field.rgb - 0.5) + 0.6 * (fine.rgb - 0.5);
-        vec3 sky = normalize(viewDir + vec3(-0.34,0.76,0.51));
-        if (vZone.g < 0.5) {
-          float ridges = sin(83. * vZone.b + field.a) * 0.06 + sin(42. * vZone.b) * 0.085;
-          float root = vZone.r;
-          vec3 horn = mix(vec3(.022,.012,.007),vec3(.35,.223,.096),root);
-          horn += vec3(.14,.13,.115)*smoothstep(.55,.94,root);
-          horn *= 0.82 + 0.24*field.a + 0.12*fine.a + ridges;
-          n = normalize(n - grad * 0.27);
-          float lit = 0.49 + 0.41*max(0.,dot(n,uSunDir)) + 0.36*max(0.,dot(n,uFillDir));
-          return horn * lit + vec3(0.16) * pow(max(0.,dot(n,sky)),16.) * (0.32+root);
+        vec3 sky = normalize(vec3(-.39,.84,.39));
+        vec3 halfSky = normalize(viewDir + sky);
+        if (vZone.g < .1) {
+          float t = vZone.r;
+          float rib = vZone.b + .011 * field.a + .018 * sin(t * 6. + vZone.b * 9.);
+          float id = vZone.g * 64.;
+          float grain = textureLod(uPores,vec3(rib*2.3, t*.27, id*.26),0.).a;
+          float split = rib + .035*(grain - .5) + .07*sin(id*2.3 + t*4.);
+          float bleach = smoothstep(.42,1.06,t + .095 * cos(id * 2.2));
+          float edge = smoothstep(.51,.68,split) * smoothstep(.25,.69,t);
+          float worn = smoothstep(.86,.99,t + .087 * (fine.a - .5));
+          float streak = sin(118. * rib) * .039 + sin(51. * rib) * .068;
+          vec3 horn = mix(vec3(.019,.010,.008),vec3(.235,.159,.100),bleach);
+          horn += vec3(.244,.216,.164) * edge;
+          horn += vec3(.061,.05,.039) * smoothstep(.74,.9,grain) * smoothstep(.35,.66,t);
+          horn = mix(horn,vec3(.47,.399,.285), worn * (.43 + .5 * field.a));
+          horn *= .57 + .20 * field.a + .14 * fine.a + .45 * grain + streak;
+          n = normalize(n - grad * (.18 + worn * .24));
+          float diffuse = .44 + .58 * max(0.,dot(n,sky)) + .29 * max(0.,dot(n,uFillDir));
+          float gloss = pow(max(0.,dot(n,halfSky)),19.);
+          return horn * diffuse + vec3(.14,.142,.15) * gloss * (.23 + .77 * bleach) * (1. - .7 * worn);
         }
-        if (pad > 0.5) {
-          n = normalize(n - grad * 0.8);
-          // The large skin folds close up at the rim. Elongate the grain
-          // across each pad, with lighter worn leather on the bearing face.
-          vec3 sole = vBind * vec3(13.,9.,20.) + grad * .034;
-          sole.z += .053*sin(sole.x*6.2 + 2.9*sole.z);
-          float fold = textureLod(uPores, sole, 0.).a;
-          float crease = smoothstep(.21,.48,fold);
-          float wear = vZone.r * (0.44 + 0.55*field.a + 0.32*fine.a);
-          wear *= 0.79 + 0.35*fold + 0.115*crease;
-          vec3 leather = mix(vec3(.030,.021,.020),vec3(.041,.029,.026),
-                             smoothstep(.55,.92,vZone.r + .32*fold));
-          float lit = 0.61 + 0.42*max(0.,dot(n,uSunDir)) + 0.34*max(0.,dot(n,uFillDir));
-          return leather * wear * lit
-               + vec3(.043,.046,.054)*wear*pow(max(0.,dot(n,sky)), 12.);
+
+        float padMix = 0.;
+        vec3 padColor = vec3(0.);
+        if (vZone.g < .90) {
+          // The chart wraps down the rolled rim. The fur roots begin on
+          // that slope, just outside the compressed weight-bearing crown.
+          bool palm = vZone.g > .5 && vZone.g < .7;
+          vec2 uv = (vZone.rb - .5) / .34;
+          float r = length(uv);
+          float worn = 1. - smoothstep(.25,.96,r);
+          float edge = 1. - smoothstep(.74,1.04,r);
+          padMix = 1. - smoothstep(.90,1.07,r + .09*(fine.a - .5));
+          vec3 grain = vBind * vec3(14.,11.,24.);
+          grain.z += .078 * sin(grain.x * 7.1 + 2.5 * grain.z);
+          float fold = textureLod(uPores, grain, 0.).a;
+          float warp = .054 * (fold - .5) + .026 * (field.a - .5);
+          float arc = uv.y + .21 * uv.x * uv.x + warp;
+          float mainLine = palm ? arc + .22 + .17 * sin(5.*uv.x)
+                                : arc + .54 + .24 * sin(32. * vZone.g + uv.x);
+          float line = 1. - smoothstep(.003,palm ? .036 : .057,abs(mainLine));
+          float lip = 1. - smoothstep(.0,.055,abs(mainLine + .047));
+          float ridges = r + warp + .023 * sin(11. * uv.x - 6. * uv.y);
+          float ring = 1. - smoothstep(.001,.033,abs(ridges - .79));
+          float wrinkle = sin(ridges * 67. + 1.8 * fold) * smoothstep(.42,.83,r);
+          float broken = smoothstep(.22,.66,fold + .27 * field.a);
+          float branch = abs(arc + .39 - .2 * uv.x + .061 * sin(7. * uv.x));
+          float fineLine = (1. - smoothstep(.0,.026,branch)) * smoothstep(.25,.74,-uv.x);
+          float crease = (.40 * line + .29 * fineLine + .31 * ring + .105 * wrinkle) * broken;
+          float wear = .53 + .32 * field.a + .22 * fine.a + .39 * fold;
+          wear *= (1. - crease + .21 * lip * broken) * (.34 + .66 * edge);
+          vec3 leather = palm ? vec3(.059,.039,.033) : vec3(.043,.033,.032);
+          leather *= .67 + .45 * worn;
+          n = normalize(n - grad * .63);
+          float wrap = clamp(.29 + .81 * dot(n,sky), 0., 1.);
+          float diffuse = .35 + 1.03 * wrap + .22 * max(0.,dot(n,uFillDir));
+          float gloss = pow(max(0.,dot(n,halfSky)),9.) * (.45 + .79 * field.a);
+          padColor = (leather * diffuse + vec3(.061,.069,.081) * gloss) * wear;
+          if (padMix >= 1.) return padColor;
         }
         // Only the hair and webbing collect packed powder.
         float soft = textureLod(uPores, vBind / 0.05, 0.).a;
@@ -140,8 +173,16 @@ const SKIN = /* glsl */ `
         n = normalize(n - grad * 0.9 * paw * (1. - 0.8 * pack));
         float web = 1.-smoothstep(0.03,0.084,vBind.y);
         albedo = mix(albedo, vec3(.038,.019,.012), 0.79*web);
+        if (vBind.z > -.15 && web > 0.) {
+          // Fine undercoat in the web runs up the toes and fans around the palm.
+          float lateral = abs(vBind.x) - .15;
+          vec3 strand = vec3(lateral - vBind.z * lateral * 1.8, vBind.y, vBind.z);
+          float nap = textureLod(uPores, strand * vec3(179.,53.,29.) + .08*grad, 0.).a;
+          albedo *= mix(1., .49 + .91 * nap, web);
+        }
         albedo *= mix(1., 0.62 + 0.42 * field.a + 0.26 * fine.a, paw * (1. - pack));
         albedo = mix(albedo, vec3(0.80, 0.83, 0.88), pack);
+        if (padMix > 0.) return mix(albedo * .73, padColor, padMix);
       }
     #endif
     float sun = smoothstep(-0.26, 0.95, dot(n,uSunDir));

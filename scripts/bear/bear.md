@@ -4,7 +4,7 @@ One unit is one metre. Y is up. The nose points along +Z. The fore wrists stradd
 
 ## Coat
 
-Grow shells only on **BodyCoat** and **HeadCoat**, with materials **Body** and **Head**. Use `geometry.attributes.color.getW(i)` for the fur mask. COLOR_0 is normalized RGBA. Alpha is the fur length from 0 to 1. White RGB marks ordinary coat. On the nose, RGB stores cavity light, wetness and the transition to coat. The forepaws use RGB for wear, pad versus horn and the transition to hair or ridges on horn. Both materials are opaque. Keep the coat opaque at zero fur. The nose, lip rims, pads and claws are bare. The muzzle has short fur. The neck and shoulders have the longest fur. Other meshes get no shells.
+Grow shells only on **BodyCoat** and **HeadCoat**, with materials **Body** and **Head**. Use `geometry.attributes.color.getW(i)` for the fur mask. COLOR_0 is normalized RGBA. Alpha is the fur length from 0 to 1. White RGB marks ordinary coat. On the nose, RGB stores cavity light, wetness and the transition to coat. On the forepaws, G below 0.1 identifies individual claws, with R along the shaft and B across its ridges. Pads use G for leather type, with R and B as coordinates across the crown and rolled rim. Both materials are opaque. Keep the coat opaque at zero fur. The nose, lip rims, pads and claws are bare. The muzzle has short fur. The neck and shoulders have the longest fur. Other meshes get no shells.
 
 Body uses 2048 px colour and normal maps. Head uses a 3584 px colour atlas and 1792 px normal map. The other materials are Iris, Pupil, Catchlight, Cornea, Lids, Mouth, Tongue and Ivory. Cornea is a separate transparent dome. All images are inside the file.
 
@@ -45,7 +45,7 @@ Frame numbers refer to 30 fps. The walk has 120 keys per second for the faster p
 
 ## Checks
 
-The finished model contains 59,952 triangles, 44 bones and nine actions in 10,993,240 bytes. Blender checks planted contacts on the 30 fps timeline and at intervening half frames. Maximum planted drift across all clips was 0.238 mm. The lowest point was 0.228 mm below the ground. The walk check includes forward motion at 0.66 m/s.
+The finished model contains 59,956 triangles, 44 bones and nine actions in 10,986,992 bytes. Blender checks planted contacts on the 30 fps timeline and at intervening half frames. Maximum planted drift across all clips was 0.237 mm. The lowest point was 0.228 mm below the ground. The walk check includes forward motion at 0.66 m/s.
 
 Blender also checks the change in joint displacement between successive samples, including the loop boundary. The walk peaks at 4.711 mm at 48 Hz and 3.164 mm at 60 Hz. The threshold is 5 mm for every clip except the 2 s attack, which uses 10 mm. The seated fallback still has stiff forepaws.
 
