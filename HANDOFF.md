@@ -2,6 +2,10 @@
 
 Updated 17 Dec 2026 on `MULUALEM-TEKLE/pd-game`. This joins the vulture, valley and bear rig branches. The main branch is unchanged.
 
+## In flight
+
+- `MULUALEM-TEKLE/pd-game` (task_1f082aa5825d, item 656): fair verdicts from camera test 3, caught attack, Start Check mirror, eagle naming, bear walk-off. Started 17 Dec 14:00. Next: engine fixes for talk, breath margin and listen cap.
+
 ## Play
 
 Run `pnpm install --frozen-lockfile`, then `pnpm start`. The camera stays off until you choose it. For a quiet keyboard game, run this.
