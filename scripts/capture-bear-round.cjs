@@ -137,12 +137,15 @@ module.exports = async function capture(win, app) {
       if (audio.peak>=1 || !audio.peak) throw new Error('Bad audio');
       continue;
     }
-    const {pcm,...result} = await js('roundQA.finish()');
+    const {pcm,stepsPcm,...result} = await js('roundQA.finish()');
     console.log(route,state,result.peak,result.phases);
     save(route,{...result,first,frames});
     if (result.peak>=1 || !result.peak) throw new Error('Bad audio');
     const audio = path.join(temp,'audio.pcm');
     fs.writeFileSync(audio,Buffer.from(pcm,'base64'));
+    const stem = path.join(temp,'steps.f32');
+    fs.writeFileSync(stem,Buffer.from(stepsPcm,'base64'));
+    ffmpeg('-f','f32le','-ar','48000','-ac','1','-i',stem,'-ss',String((first-1)/30),file(route+'-steps.wav'));
     ffmpeg('-framerate','30','-start_number',String(first),'-i',path.join(temp,'%04d.jpg'),
       '-ss',String((first-1)/30),'-f','s16le','-ar','48000','-ac','2','-i',audio,
       '-c:v','libx264','-threads','5','-preset','fast','-crf','17','-pix_fmt','yuv420p',

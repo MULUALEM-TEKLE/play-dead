@@ -100,6 +100,9 @@ export function installRoundCapture({ advance, engine, simSource, stage, startSi
     },
     async finish(exportPcm = true) {
       const audio = await SoundEngine.renderOffline(events, frame / fps);
+      // The bear's steps alone through the same chain, to time each against its contact frame.
+      const steps = events.filter(e => e.cue.type === 'step' && e.cue.who !== 'eagle');
+      const stem = exportPcm ? await SoundEngine.renderOffline(steps, frame / fps, 48000, { world: false }) : null;
       const samples = new Int16Array(audio.length * 2);
       let peak = 0;
       for (let c = 0; c < 2; c++) {
@@ -115,7 +118,12 @@ export function installRoundCapture({ advance, engine, simSource, stage, startSi
       for (let i = 0; i < bytes.length; i += 24576) {
         pcm += btoa(String.fromCharCode(...bytes.subarray(i, i + 24576)));
       }
-      return { fps, frame, phases, events, peak, pcm, outcome: engine.outcome, cause: engine.causeOfLife };
+      const stemBytes = new Uint8Array(Float32Array.from(stem.getChannelData(0)).buffer);
+      let stepsPcm = '';
+      for (let i = 0; i < stemBytes.length; i += 24576) {
+        stepsPcm += btoa(String.fromCharCode(...stemBytes.subarray(i, i + 24576)));
+      }
+      return { fps, frame, phases, events, peak, pcm, stepsPcm, outcome: engine.outcome, cause: engine.causeOfLife };
     },
   };
 }

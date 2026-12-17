@@ -112,6 +112,9 @@ export const TRAIL_SHADE = /* glsl */ `
       vec2 dist = (p.xz-uPaws[i].xz)*(uBird ? vec2(20.,15.) : vec2(7.7,6.1));
       float lift = smoothstep(0.01,0.12,uPaws[i].y);
       contact *= 1.-0.81*(1.-lift)*exp(-dot(dist,dist));
+      // Powder pushed up in a lit ring around a planted paw.
+      float ring = length(dist);
+      contact *= 1.+0.3*(1.-lift)*exp(-pow((ring-1.25)/0.3,2.));
     }
     vec2 d = vec2(1./512.,1./2048.);
     vec2 uv = (p.xz+vec2(1.6,11.))*160.*d;

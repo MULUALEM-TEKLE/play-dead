@@ -145,7 +145,7 @@ export class SoundEngine {
     limit.attack.value = 0.001; limit.release.value = 0.09;
     // The compressor nodes add their own make-up gain; take it back before the clip.
     const trim = ctx.createGain();
-    trim.gain.value = dB(-4);
+    trim.gain.value = dB(-6.5);
     const clip = ctx.createWaveShaper();
     const curve = new Float32Array(2049);
     const ceiling = dB(-1.05);
@@ -374,13 +374,16 @@ export class SoundEngine {
   }
 
   // The very same sources and chain, routed only to a buffer for QA.
-  static async renderOffline(events, duration, sampleRate = 48000) {
+  // `world: false` leaves out the wind, river and world events (a clean stem for QA).
+  static async renderOffline(events, duration, sampleRate = 48000, { world = true } = {}) {
     await loadSoundBank();
     const ctx = new OfflineAudioContext(2, Math.ceil(duration * sampleRate), sampleRate);
     const engine = new SoundEngine();
     engine._connect(ctx);
-    engine._startAmbience(0);
-    engine._world(0, duration, 0);
+    if (world) {
+      engine._startAmbience(0);
+      engine._world(0, duration, 0);
+    }
     for (const { cue, at } of [...events].sort((a, b) => a.at - b.at)) engine.playCue(cue, at);
     return ctx.startRendering();
   }

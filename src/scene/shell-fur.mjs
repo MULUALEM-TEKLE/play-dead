@@ -552,8 +552,8 @@ void main() {
   // A white mask on the paws and lower legs: dense and bright at the paw, thinning up the leg.
   float legUp = smoothstep(0., 0.10 + 0.22 * uSnowCling, aRoot.y);
   float cling = uSnowCling * (1. - legUp)
-    * smoothstep(0.2 + 0.45 * legUp, 0.7 + 0.25 * legUp, clump + 0.3 * t);
-  pigment = mix(pigment, vec3(0.90, 0.92, 0.96), mix(0.95, 0.5, legUp) * cling);
+    * smoothstep(0.05 + 0.6 * legUp, 0.45 + 0.5 * legUp, clump + 0.3 * t);
+  pigment = mix(pigment, vec3(0.93, 0.95, 0.99), mix(1., 0.55, legUp) * min(1., 1.3 * cling));
   float sunSide = dot(N, uSunDir);
   float sun = smoothstep(-0.32,0.92,sunSide);
   float fill = smoothstep(-0.9,0.85,dot(N,uFillDir));

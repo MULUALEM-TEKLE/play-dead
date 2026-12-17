@@ -18,7 +18,9 @@ function rng(seed) {
 function swipeArc(from, at, tangent, n = 56) {
   const ax = at[0] - from[0], ay = at[1] - from[1];
   const chord = Math.atan2(ay, ax);
-  const turn = tangent == null ? 0.35 : Math.atan2(Math.sin(tangent - chord), Math.cos(tangent - chord));
+  // ponytail: the bend is clamped; a paw path that hooks still draws a gentle arc.
+  const raw = tangent == null ? 0.2 : Math.atan2(Math.sin(tangent - chord), Math.cos(tangent - chord));
+  const turn = Math.max(-0.22, Math.min(0.22, raw));
   const a = chord + 2 * turn, len = Math.hypot(ax, ay);
   const end = [at[0] + Math.cos(a) * len, at[1] + Math.sin(a) * len];
   const c = [2 * at[0] - (from[0] + end[0]) / 2, 2 * at[1] - (from[1] + end[1]) / 2];
@@ -57,8 +59,8 @@ function clawTear(ctx, line, width, rand, reveal) {
     ctx.closePath();
   };
   // Lifted film around the cut, then the cut, then its dark core.
-  ctx.fillStyle = 'rgba(214, 222, 228, 0.28)';
-  outline(width * 0.55);
+  ctx.fillStyle = 'rgba(214, 222, 228, 0.16)';
+  outline(width * 0.45);
   ctx.fill();
   ctx.fillStyle = '#100b0a';
   outline(0);
@@ -124,10 +126,10 @@ function drawClawMarks(ctx, arc, s, t, hitAt) {
     for (let i = i0; i <= i1; i++) {
       // The claws spread a little in the middle of the stroke.
       const u = (i - i0) / (i1 - i0);
-      const off = claw.off * s * 0.042 * (0.85 + 0.3 * Math.sin(Math.PI * u));
+      const off = claw.off * s * 0.036 * (0.85 + 0.3 * Math.sin(Math.PI * u));
       line.push([arc[i][0] + normals[i][0] * off, arc[i][1] + normals[i][1] * off]);
     }
-    clawTear(ctx, line, s * 0.019 * claw.w, rng(31 + k * 17), reveal);
+    clawTear(ctx, line, s * 0.0125 * claw.w, rng(31 + k * 17), reveal);
   });
 }
 
@@ -222,6 +224,11 @@ export class AttackOverlay {
     const s = Math.min(w, h);
     this.hit = [w * 0.5, h * 0.42];
     this.crack = drawCrack(w, h, ...this.hit);
+    // Make the claw canvas and run its drawing once, so the hit frame allocates nothing.
+    this.clawCanvas = new OffscreenCanvas(w, h);
+    drawClawMarks(this.clawCanvas.getContext('2d'), swipeArc([w * 0.9, 0], [w / 2, h / 2], null), s, 1, 0);
+    this.ctx.drawImage(this.clawCanvas, 0, 0);
+    this.clawCanvas.getContext('2d').clearRect(0, 0, w, h);
     this.red = drawRed(w, h);
     this.ctx.drawImage(this.crack, 0, 0);
     this.ctx.drawImage(this.red, 0, 0);
@@ -282,9 +289,7 @@ export class AttackOverlay {
         // Drawn live while the tears open, then kept as one picture.
         const settled = t > hitAt + (CLAWS.length - 1) * CLAW_STAGGER + 0.1;
         if (this.clawCache?.hitAt !== hitAt || this.clawCache.plays !== d.plays || !settled) {
-          const c = this.clawCanvas ??= new OffscreenCanvas(w, h);
-          if (c.width !== w || c.height !== h) { c.width = w; c.height = h; }
-          const cc = c.getContext('2d');
+          const cc = this.clawCanvas.getContext('2d');
           cc.clearRect(0, 0, w, h);
           drawClawMarks(cc, swipeArc(from, at, tangent), s, t, hitAt);
           this.clawCache = settled ? { hitAt, plays: d.plays } : null;
