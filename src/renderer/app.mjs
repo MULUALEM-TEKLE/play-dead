@@ -13,6 +13,7 @@ import { createEmptySignalFrame } from '../signal/signal-types.mjs';
 import { TheatreStage } from '../scene/theatre-stage.mjs';
 import { BearCloseScene } from '../scene/bear-close-scene.mjs';
 import { BearRoundScene, REAL_BEAR_TIMING } from '../scene/bear-round-scene.mjs';
+import { ValleyScene } from '../scene/valley-scene.mjs';
 import { SoundEngine } from '../audio/sound-engine.mjs';
 
 const $ = (id) => document.getElementById(id);
@@ -121,6 +122,8 @@ const api = window.playDeadApi || null;
 let stage = null;
 let bearCloseScene = null;
 let bearCloseStepped = false;
+let valleyScene = null;
+let valleyStepped = false;
 let activeBearKind = 'felt';
 let fallbackLine = '';
 const engine = new BearRoundEngine();
@@ -167,16 +170,17 @@ function resetPerfStats() {
 
 function recordFrameTiming(dtMs) {
   if (dtMs <= 0) return;
+  const highResScene = Boolean(bearCloseScene || valleyScene);
   perfStats.frameCount += 1;
   perfStats.frameDeltasMs.push(dtMs);
-  // Hold the entire 8.2 s close-up measurement, including slow frames.
-  if (perfStats.frameDeltasMs.length > (bearCloseScene ? 1500 : 300)) {
+  // Hold the entire 8.2 s measurement window, including slow frames.
+  if (perfStats.frameDeltasMs.length > (highResScene ? 1500 : 300)) {
     perfStats.frameDeltasMs.shift();
   }
   if (dtMs > perfStats.worstFrameMs) {
     perfStats.worstFrameMs = Math.round(dtMs * 100) / 100;
   }
-  if (perfStats.frameCount % (bearCloseScene ? 60 : 10) === 0 && perfStats.frameDeltasMs.length > 5) {
+  if (perfStats.frameCount % (highResScene ? 60 : 10) === 0 && perfStats.frameDeltasMs.length > 5) {
     const arr = perfStats.frameDeltasMs;
     const sum = arr.reduce((a, b) => a + b, 0);
     const meanMs = sum / arr.length;
@@ -732,6 +736,13 @@ els.btnMute.addEventListener('click', () => {
 
 // Keyboard controls (global shortcuts + simulated signal inputs)
 window.addEventListener('keydown', (event) => {
+  if (valleyScene) {
+    if (event.code === 'Digit1') valleyScene.setView({ view: 'wide', resetClock: true });
+    else if (event.code === 'Digit2') valleyScene.setView({ view: 'down', resetClock: true });
+    else if (event.code === 'Digit3') valleyScene.setView({ view: 'lying', resetClock: true });
+    else if (event.code === 'Digit4') valleyScene.setView({ view: 'fly', resetClock: true });
+    return;
+  }
   if (bearCloseScene) {
     if (event.code === 'Digit1') bearCloseScene.pose({ preset: 'front', clipTime: 1.13, resetClock: true });
     else if (event.code === 'Digit2') bearCloseScene.pose({ preset: 'three-quarter', clipTime: 2.72, resetClock: true });
@@ -809,6 +820,12 @@ window.addEventListener('keyup', (event) => {
 });
 
 window.addEventListener('resize', () => {
+  if (valleyScene) {
+    if (!bootConfig.captureSize) {
+      valleyScene.resize(window.innerWidth, window.innerHeight);
+    }
+    return;
+  }
   if (bearCloseScene) {
     if (!bootConfig.captureSize) {
       bearCloseScene.resize(window.innerWidth, window.innerHeight);
@@ -886,7 +903,30 @@ window.__playDeadDebug = {
     fallbackLine,
     bearRound: stage?.getDebugInfo?.() ?? null,
     bearClose: bearCloseScene ? bearCloseScene.getDebugInfo() : null,
+    valley: valleyScene ? valleyScene.getDebugInfo() : null,
   }),
+};
+
+window.__valleyControl = {
+  isLoaded: () => Boolean(valleyScene && valleyScene.loaded),
+  setView: (viewOrOpts) => {
+    if (!valleyScene) return null;
+    valleyScene.setView(viewOrOpts);
+    return valleyScene.getDebugInfo();
+  },
+  setSteppedMode: (flag) => {
+    valleyStepped = Boolean(flag);
+  },
+  stepFixed: (dtSec) => {
+    if (!valleyScene) return null;
+    valleyScene.stepFixed(dtSec);
+    return valleyScene.getDebugInfo();
+  },
+  resetPerf: () => {
+    resetPerfStats();
+  },
+  getPerf: () => window.__bearCloseControl.getPerf(),
+  getInfo: () => (valleyScene ? valleyScene.getDebugInfo() : null),
 };
 
 window.__bearCloseControl = {
@@ -939,6 +979,16 @@ function tick(now) {
   const dtMs = now - lastNow;
   lastNow = now;
 
+  if (valleyScene) {
+    if (!valleyStepped) {
+      recordFrameTiming(dtMs);
+      const dtSec = Math.min(Math.max(dtMs / 1000, 0.001), 0.1);
+      valleyScene.update(dtSec);
+    }
+    requestAnimationFrame(tick);
+    return;
+  }
+
   if (bearCloseScene) {
     if (!bearCloseStepped) {
       recordFrameTiming(dtMs);
@@ -987,6 +1037,34 @@ async function boot() {
     sound.setMuted(true);
   }
   updateMuteUi();
+
+  // Handle `--scene valley` (snowy river and spruce forest behind one interface)
+  if (bootConfig.sceneMode === 'valley') {
+    const candidate = new ValleyScene(els.canvas);
+    const cap = bootConfig.captureSize;
+    const loadRes = await candidate.load({
+      width: cap?.width || window.innerWidth,
+      height: cap?.height || window.innerHeight,
+      pixelRatio: cap ? 1 : Math.min(window.devicePixelRatio || 1, 2),
+    });
+
+    if (loadRes.ok) {
+      valleyScene = candidate;
+      els.screenConsent.classList.add('hidden');
+      els.screenStartCheck.classList.add('hidden');
+      els.screenTuneWarmup.classList.add('hidden');
+      els.screenResult.classList.add('hidden');
+      els.topHud.classList.add('hidden');
+      els.bottomHud.classList.add('hidden');
+      els.bearFallbackBanner?.classList.add('hidden');
+      lastNow = performance.now();
+      requestAnimationFrame(tick);
+      return;
+    }
+
+    candidate.dispose();
+    showFallbackLine(`Valley failed to load: ${loadRes.reason}`);
+  }
 
   // Handle `--scene bear-close` (our own brown bear close-up behind one interface)
   if (bootConfig.sceneMode === 'bear-close') {

@@ -1,6 +1,6 @@
 # Assets
 
-The game uses our local bear when available. The model stays outside git. The repository includes a procedural felt fallback and uses only system fonts and original synthesized sound.
+Play Dead combines our own procedural assets with MIT, CC BY 4.0, and CC0 third-party material documented below and in `licenses/`. Licensed animal models stay out of git and are blocked by `scripts/check-licensed-assets.mjs`.
 
 | Asset | Source | License | Where it lives |
 | --- | --- | --- | --- |
@@ -15,6 +15,10 @@ The game uses our local bear when available. The model stays outside git. The re
 | Sniffs, breath and fur | Swept noise bands from the same synthesized buffer | Own work | `src/audio/sound-engine.mjs` |
 | Offended huff | Descending triangle wave and filtered air | Own work | `src/audio/sound-engine.mjs` |
 | Muffled heartbeat | Two low, falling sine tones paced by the current valid pulse | Own work | `src/audio/sound-engine.mjs` |
+| Snowy valley terrain, drifts, shore ice, animal tracks, snow-capped boulders, mountains, mist, and snow | Own work (procedural Three.js; snow/track method adapted from our Top Heavy) | Own work | `src/scene/valley-*.mjs` |
+| Mountain river water optics and `froth.webp` | Adapted from Sierra Water by Rehan (`patch.gg/rehan/sierra-water`) for Three.js `0.175.0` winter valley | Code: MIT (`licenses/sierra-water-MIT.txt`); Art: CC BY 4.0 (`licenses/sierra-water-CC-BY-4.0.txt`) | `src/scene/valley-water.mjs`, `assets/valley/froth.webp` |
+| Natural spruce trees (`valley-spruce-*.glb`, generated locally out of git) | Generated via TreeGen Studio (`github.com/SamG-Coder/ProcThreeTree`) + own branch-top snow shader | MIT (`licenses/treegen-studio-MIT.txt`) | `scripts/build-valley-trees.mjs`, `assets/own/` (gitignored), `src/scene/valley-trees.mjs` |
+| Riverbed pebble, gravel, granite boulder, and cliff diffuse/normal WebP maps | Poly Haven (via Sierra Water: Amal Kumar, Dimitrios Savva & Rico Cilliers, Dario Barresi) | CC0 (`licenses/sierra-water-CREDITS.md`) | `assets/valley/*.webp` |
 | UI layout and storybook paper-card styles | Own work (system fonts and CSS) | Own work | `src/renderer/index.html`, `src/renderer/styles.css` |
 
 ## Runtime software dependencies

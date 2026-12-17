@@ -127,6 +127,24 @@ Click **Play Simulated (No Camera)** on the consent screen. The screen always sh
 - `src/scene/` — Bear rig, clip sampler, fur, winter clearing, first-person round and felt fallback
 - `src/audio/` — Procedural Web Audio sound engine (can be muted)
 - `src/renderer/` — Electron window HTML, CSS, and main loop
+- `licenses/` — Third-party license texts and attribution notices
 - `test/` — Automated unit tests (`node:test`)
-- `ASSETS.md` — Full list of own procedural assets and dependencies
+- `ASSETS.md` — Full list of own procedural assets, third-party textures, and dependencies
 - `HANDOFF.md` — Current project state
+
+## Snowy valley preview (`--scene valley`)
+
+Generate the local spruce GLBs (kept out of git under `assets/own/`) and run muted:
+
+```sh
+pnpm run build:valley-trees -- --treegen-dir /path/to/ProcThreeTree
+pnpm run start:valley
+```
+
+Keys in `--scene valley`: `1` wide river view, `2` 3 m down over the snow clearing, `3` lying on back looking up, `4` 8-second sweep from `wide` to `down`.
+
+## Credits and third-party notices
+
+- **Sierra Water by Rehan** ([patch.gg/rehan/sierra-water](https://patch.gg/rehan/sierra-water)): river surface atlas, boulder wake map, oblique planar reflection, depth refraction, Fresnel, and optical scatter adapted to Three.js `0.175.0` and a winter valley in `src/scene/valley-water.mjs`, plus `assets/valley/froth.webp`. Code under MIT (`licenses/sierra-water-MIT.txt`); original art/textures under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/) (`licenses/sierra-water-CC-BY-4.0.txt`, `licenses/sierra-water-CREDITS.md`).
+- **TreeGen Studio (`SamG-Coder/ProcThreeTree`)** ([github.com/SamG-Coder/ProcThreeTree](https://github.com/SamG-Coder/ProcThreeTree)): MIT (`licenses/treegen-studio-MIT.txt`). Used via `scripts/build-valley-trees.mjs` on Three.js `0.175.0` to export natural Blue Spruce, Norway Spruce, and White Spruce GLBs; branch-top snow is shaded in `src/scene/valley-trees.mjs`.
+- **Poly Haven** ([polyhaven.com/license](https://polyhaven.com/license)): CC0 terrain textures (`dry_river_pebbles`, `rock_boulder_dry`, `marble_cliff_05`, `gravelly_sand`) bundled in `assets/valley/`.
