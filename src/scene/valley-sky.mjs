@@ -9,7 +9,7 @@ import { fbm2D, smoothstep } from './valley-geo.mjs';
 const VALLEY_SKY_VERTEX = /* glsl */ `
 varying vec3 vDir;
 void main() {
-  vDir = normalize(position);
+  vDir = (modelMatrix * vec4(position,1.)).xyz - cameraPosition;
   gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
 }
 `;
@@ -51,11 +51,11 @@ void main() {
   float elev = max(0.0, d.y);
   float cosSun = clamp(dot(d, uSunDir), 0.0, 1.0);
   float theta = length(d - uSunDir);
-  float glow = pow(cosSun, 4.2);
+  float glow = pow(cosSun, 5.9);
 
   // Exact bear-close winter sky palette: rich deep alpine blue zenith, golden-amber low sun
   vec3 cold = mix(vec3(0.84, 0.98, 1.16), vec3(0.14, 0.31, 0.58), smoothstep(0.03, 0.85, elev));
-  vec3 amber = mix(vec3(2.85, 1.56, 0.56), vec3(0.66, 0.60, 0.67), smoothstep(0.26, 0.86, elev));
+  vec3 amber = mix(vec3(3.44, 1.75, 0.60), vec3(0.66, 0.60, 0.67), smoothstep(0.26, 0.86, elev));
   vec3 sky = mix(cold, amber, glow);
 
   // Subtle high-altitude winter cirrus & valley haze streaks
@@ -64,14 +64,14 @@ void main() {
   float wisps = smoothstep(0.42, 0.78, mist) * smoothstep(0.02, 0.24, elev) * (1.0 - smoothstep(0.55, 0.92, elev));
   vec3 cloudTint = mix(vec3(0.92, 1.02, 1.16), vec3(2.35, 1.48, 0.72), pow(cosSun, 2.2));
   sky = mix(sky, cloudTint, wisps * 0.30);
-  sky *= 0.88 + 0.22 * mist;
+  sky *= 0.63 + 0.69 * mist;
 
   // Golden low-sun forward-scattering band near horizon on the sun side
   float horizBand = exp(-elev * 6.2) * pow(max(0.0, dot(normalize(vec2(d.x, d.z) + 1e-5), normalize(uSunDir.xz))), 2.0);
   sky += vec3(1.32, 0.72, 0.26) * horizBand * 0.65;
 
   // Solar halo & crisp disc (bear-close proportions)
-  float halo = 0.48 * exp(-5.4 * theta) + 1.75 * exp(-22.0 * theta);
+  float halo = 0.48 * exp(-5.4 * theta) + 2.0 * exp(-22.0 * theta);
   float disk = 1.0 - smoothstep(0.013, 0.024, theta);
   vec3 col = sky + vec3(1.0, 0.50, 0.13) * (halo * 4.1 + 20.0 * disk);
 
@@ -99,8 +99,6 @@ void main() {
 
 const MOUNTAIN_FRAGMENT = /* glsl */ `
 uniform vec3 uSunDir;
-uniform vec3 uSunColor;
-uniform vec3 uFillColor;
 uniform sampler2D uCliffMap;
 uniform sampler2D uCliffNorm;
 varying vec3 vWorldPos;
@@ -116,52 +114,31 @@ vec3 triSample(sampler2D tex, vec3 p, vec3 w) {
 void main() {
   vec3 geomN = normalize(vWorldNormal);
   float dist = length(cameraPosition - vWorldPos);
-
-  // Triplanar alpine granite cliff detail + normal relief so mountain faces read craggy & real!
-  vec3 w = pow(abs(geomN), vec3(4.0));
+  vec3 w = pow(abs(geomN), vec3(4.));
   w /= max(0.001, w.x + w.y + w.z);
-  vec3 cliffRaw = triSample(uCliffMap, vWorldPos * 0.026, w);
-  vec3 cliffN = triSample(uCliffNorm, vWorldPos * 0.026, w) * 2.0 - 1.0;
-  vec3 cliffMacro = triSample(uCliffMap, vWorldPos * 0.0065 + vec3(1.7, 0.4, 2.3), w);
-  vec3 N = normalize(geomN + cliffN * 0.42);
-
-  float lum = dot(cliffRaw * 0.65 + cliffMacro * 0.35, vec3(0.299, 0.587, 0.114));
-  // Rich dark alpine granite-slate cliffs contrasting crisply against bright snowfields!
-  vec3 rockAlbedo = mix(cliffRaw, vec3(lum), 0.52) * vec3(0.18, 0.24, 0.34);
-
-  // Sculpted winter alpine snow: clings to ledges, couloirs, upper slopes & horizontal strata!
-  float up = N.y;
-  float strata = sin(vWorldPos.y * 0.38 + cliffMacro.r * 5.2 + vWorldPos.x * 0.03) * 0.16;
-  float couloir = smoothstep(0.42, 0.76, cliffMacro.g);
-  float elevFactor = smoothstep(12.0, 56.0, vWorldPos.y);
-  float snowCov = smoothstep(
-    0.34 - 0.14 * elevFactor,
-    0.58 - 0.08 * elevFactor,
-    up + (vSnowMask - 0.45) * 0.38 + (lum - 0.46) * 0.32 + strata + couloir * 0.18
-  );
-  snowCov *= smoothstep(0.14, 0.38, geomN.y + (lum - 0.45) * 0.25);
-
-  vec3 snowAlbedo = vec3(0.92, 0.96, 1.00);
-  vec3 albedo = mix(rockAlbedo, snowAlbedo, snowCov);
-
-  // Raking golden alpenglow on sun-grazed eastern ridges vs crisp cold alpine-blue shadow faces!
-  float ndl = max(0.0, dot(N, uSunDir));
-  float sideRim = max(0.0, dot(N, normalize(vec3(0.76, 0.48, 0.44))));
-  vec3 sunLight = uSunColor * (pow(ndl, 0.9) * 1.15 + pow(sideRim, 1.6) * 0.65);
-  vec3 skyFill = mix(vec3(0.12, 0.24, 0.46), vec3(0.42, 0.62, 0.88), 0.5 + 0.5 * N.y) * uFillColor;
-  vec3 lit = albedo * (sunLight + skyFill * (0.78 + 0.28 * snowCov));
-
-  // Crisp alpine blue-gold atmospheric perspective (never turns shaded rock muddy brown!)
+  vec3 p = vWorldPos * vec3(0.034,0.018,0.034);
+  vec3 cliff = triSample(uCliffMap,p,w);
+  vec2 small = triSample(uCliffNorm,p*1.52,w).xy * 2. - 1.;
+  vec3 flakes = triSample(uCliffMap,p*3.6,w);
+  float lum = dot(cliff * 0.69 + flakes * 0.31, vec3(0.28,0.60,0.12));
+  vec3 n = normalize(geomN + vec3(small,0.) * 0.34);
+  // Snow collects in chutes and sheltered benches. Expose the steep faces.
+  float load = 0.44 * (vSnowMask - 0.5) + (lum - 0.31) * 0.51;
+  float snow = smoothstep(0.30,0.54,n.y + load);
+  float sky = 0.48 + 0.52 * n.y;
+  vec3 granite = vec3(0.052,0.076,0.12) * (0.36 + 2.15*lum);
+  vec3 diffuse = mix(granite,vec3(0.73,0.85,1.),snow);
+  vec3 fill = vec3(0.33,0.51,0.79) * sky;
+  float high = smoothstep(39.,96.,vWorldPos.y);
+  float rim = smoothstep(-0.10,0.60,dot(n,uSunDir)) * high;
+  vec3 lit = diffuse * (fill + vec3(2.35,1.14,0.39) * rim);
+  // Backscatter over the saddle. Let the lowest buttresses dissolve into fog.
   vec3 viewDir = normalize(vWorldPos - cameraPosition);
-  float sunAlign = pow(clamp(dot(viewDir, uSunDir), 0.0, 1.0), 3.6);
-  vec3 coldHaze = vec3(0.54, 0.70, 0.90);
-  vec3 warmHaze = vec3(1.42, 1.02, 0.64);
-  vec3 hazeColor = mix(coldHaze, warmHaze, sunAlign * 0.55);
-
-  float baseMist = exp(-max(0.0, vWorldPos.y - 6.0) * 0.032);
-  float distFog = 1.0 - exp(-max(0.0, dist - 165.0) * (0.0008 + 0.0034 * baseMist));
-  vec3 col = mix(lit, hazeColor, clamp(distFog * 0.48, 0.0, 0.50));
-
+  float forward = pow(max(dot(viewDir,uSunDir),0.),8.);
+  float low = 1. - smoothstep(18.,100.,vWorldPos.y + cliff.g*13.);
+  vec3 haze = vec3(0.30,0.48,0.72) + vec3(0.54,0.34,0.17) * forward;
+  float fog = clamp(0.17 + 0.62 * low + (dist - 255.) * 0.0015, 0.16,0.92);
+  vec3 col = mix(lit,haze,fog);
   gl_FragColor = vec4(col, 1.0);
   #include <tonemapping_fragment>
   #include <colorspace_fragment>
@@ -199,8 +176,6 @@ function buildMountainRange(sunDir, cliffTex, cliffNormTex) {
     fragmentShader: MOUNTAIN_FRAGMENT,
     uniforms: {
       uSunDir: { value: sunDir.clone() },
-      uSunColor: { value: new THREE.Color('#ffd093').multiplyScalar(2.05) },
-      uFillColor: { value: new THREE.Color('#7caae0').multiplyScalar(1.0) },
       uCliffMap: { value: cliffTex },
       uCliffNorm: { value: cliffNormTex },
     },
@@ -211,44 +186,55 @@ function buildMountainRange(sunDir, cliffTex, cliffNormTex) {
 
   // High-resolution hero massif centered directly up the -Z valley pass (craggy jagged peaks!)
   {
-    const nx = 140;
-    const nz = 48;
+    const nx = 338;
+    const nz = 116;
     const positions = new Float32Array((nx + 1) * (nz + 1) * 3);
     const colors = new Float32Array((nx + 1) * (nz + 1) * 3);
     const indices = [];
 
     for (let j = 0; j <= nz; j += 1) {
-      const v = j / nz; // 0 = near foot (z=-190), 1 = far drop (z=-360)
+      const v = j / nz; // 0 = near foot (z=-195), 1 = far drop (z=-370)
       const z = -195 - v * 175;
       const ridgeEnv = Math.pow(Math.sin(v * Math.PI), 0.78);
       for (let i = 0; i <= nx; i += 1) {
         const u = i / nx;
-        const x = -245 + u * 490;
+        // Keep metre-scale ridges in the central pass.
+        const a = 2 * u - 1;
+        const x = 117 * a + 128 * a ** 5;
 
-        // Sharp craggy Sierra/Dolomite ridged peaks with sculpted twin summits & col!
-        const rMain = ridgedNoise(x * 0.015 + 2.3, z * 0.015 - 1.4);
-        const rCrag = ridgedNoise(x * 0.044 - 5.1, z * 0.044 + 3.8);
-        const detail = fbm2D(x * 0.085, z * 0.085, 3);
-
-        // Two sculptural jagged alpine peaks framing the river pass (cleanly below top frame edge!)
-        const peakLeft = Math.exp(-(((x + 56) / 46) ** 2) - (((z + 275) / 50) ** 2)) * 56;
-        const peakCenter = Math.exp(-(((x + 10) / 30) ** 2) - (((z + 295) / 46) ** 2)) * 46;
-        const peakRight = Math.exp(-(((x - 82) / 52) ** 2) - (((z + 285) / 52) ** 2)) * 50;
-        // Saddle pass to the upper-right so golden sun light pours cleanly through
-        const sunPass = 1.0 - 0.44 * Math.exp(-(((x - 36) / 36) ** 2));
-
-        let h =
-          ridgeEnv * ((14 + rMain * 34 + rCrag * 18) * sunPass + peakLeft + peakCenter + peakRight) +
-          detail * 4.8 * ridgeEnv;
-        if (j === 0 || j === nz || i === 0 || i === nx) h = -18;
-        else h -= 8;
-
+        // The ridge line breaks into teeth. Extend their ribs towards the
+        // river, widening each gully towards the foot of the range.
+        const warp = fbm2D(x * 0.049, z * 0.031, 3) * 3.9;
+        const tx = x + warp;
+        const tz = z + warp * 0.66;
+        const tooth = (cx, cz, h, left, right, shear) => {
+          const v = tz - cz;
+          const u = tx - cx + v * shear;
+          return h - Math.abs(u) * (u < 0 ? left : right) - Math.abs(v) * (v < 0 ? 1.72 : 1.34);
+        };
+        const peak = Math.max(
+          tooth(-90,-304,85,0.76,0.95,-0.18),
+          tooth(-50,-292,97,0.79,0.92,0.35),
+          tooth(-30,-280,108,1.12,1.17,-0.38),
+          tooth(-24,-281,103,1.4,1.26,-0.19),
+          tooth(-8,-302,83,1.65,1.18,-0.4),
+          tooth(57,-298,61,0.96,0.66,0.14),
+          tooth(89,-284,88,0.91,0.88,0.32),
+        );
+        const fan = (tx + 30) / (1 + 0.006 * (tz + 285));
+        const ribs = ridgedNoise(fan * 0.092, tz * 0.018 + fan * 0.036);
+        const spurs = ridgedNoise(tx * 0.035 - tz * 0.011, tz * 0.037);
+        const detail = fbm2D(tx * 0.24, tz * 0.18, 4);
+        let h = Math.max(peak, 28 * ridgeEnv) + (ribs - 0.66) * 14
+          + (spurs - 0.63) * 22 + detail * 4.6;
+        h = h * smoothstep(0,0.14,v) * smoothstep(1,0.87,v) - 3;
+        if (!j || j === nz || !i || i === nx) h = -18;
         const idx = j * (nx + 1) + i;
         positions[idx * 3] = x;
         positions[idx * 3 + 1] = h;
         positions[idx * 3 + 2] = z;
 
-        const snowSeed = Math.min(1, Math.max(0, 0.46 + 0.45 * detail + 0.25 * rCrag));
+        const snowSeed = Math.min(1, Math.max(0, 0.51 + 0.38 * detail - 0.68 * (ribs - 0.66)));
         colors[idx * 3] = snowSeed;
         colors[idx * 3 + 1] = snowSeed;
         colors[idx * 3 + 2] = snowSeed;
@@ -355,7 +341,7 @@ export function buildValleySky(scene, renderer, sunDir, cliffTex, cliffNormTex) 
     fog: false,
   });
   const skyDome = new THREE.Mesh(skyGeo, skyMat);
-  skyDome.renderOrder = -10;
+  skyDome.renderOrder = 10;
   skyDome.frustumCulled = false;
   group.add(skyDome);
   disposables.push(skyGeo, skyMat);

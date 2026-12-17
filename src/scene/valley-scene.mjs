@@ -23,8 +23,9 @@ import {
 import { buildValleySky } from './valley-sky.mjs';
 import { buildValleyTerrain } from './valley-terrain.mjs';
 import { buildValleyProps } from './valley-props.mjs';
+import { buildValleyOptics } from './valley-optics.mjs';
 import { buildValleyWater } from './valley-water.mjs';
-import { buildValleyForest } from './valley-trees.mjs';
+import { buildValleyForest, planValleyForest } from './valley-trees.mjs';
 import { buildValleyAtmosphere } from './valley-atmo.mjs';
 
 export const VALLEY_VIEWS = ['wide', 'down', 'lying'];
@@ -73,14 +74,12 @@ export function computeValleyViewPose(viewName) {
   }
 
   if (viewName === 'lying') {
-    // Player lying supine in the snow hollow looking up into the open sky cathedral & golden sun!
-    // Pitch ~33° up along (+0.18, +0.54, -0.82) puts the glowing golden winter sun cleanly in
-    // the upper-right third framed by snow-laden spruce spires — ready for the bear's head!
-    const eyeY = clearY + 0.24;
+    // Leave the sun just beyond the right ear of the future close-up.
+    const eyeY = clearY + 0.30;
     return {
       position: new THREE.Vector3(CLEARING_POS.x, eyeY, CLEARING_POS.z),
-      target: new THREE.Vector3(CLEARING_POS.x + 2.8, eyeY + 8.6, CLEARING_POS.z - 12.8),
-      fov: 48,
+      target: new THREE.Vector3(CLEARING_POS.x - 1.02, eyeY + 8.57, CLEARING_POS.z - 12.8),
+      fov: 47,
     };
   }
 
@@ -108,6 +107,7 @@ export class ValleyScene {
     this.terrain = null;
     this.props = null;
     this.water = null;
+    this.optics = null;
     this.forest = null;
     this.atmo = null;
     this.textures = null;
@@ -122,12 +122,10 @@ export class ValleyScene {
     this.flyDurationSec = 8.0;
     this.flyElapsedSec = 0;
 
-    // Exact sun direction & warm golden-hour colour from bear-close-scene.mjs
+    // Keep the same light direction as bear-close-scene.mjs.
     this.sharedUniforms = {
       uTime: { value: 0 },
       uSunDir: { value: new THREE.Vector3(...VALLEY_SUN_DIR).normalize() },
-      uSunColor: { value: new THREE.Color('#ffbc67').multiplyScalar(3.4) },
-      uFillColor: { value: new THREE.Color('#d0e0f3').multiplyScalar(1.3) },
     };
 
     // Smooth camera spline from `wide` along the river into `down` (8-second opening move)
@@ -158,11 +156,12 @@ export class ValleyScene {
 
     this.renderer = new THREE.WebGLRenderer({
       canvas: this.canvas,
-      antialias: true,
+      antialias: false, // The linear scene target has four MSAA samples.
       powerPreference: 'high-performance',
       preserveDrawingBuffer: true,
     });
     const dpr = pixelRatio ?? Math.min(window.devicePixelRatio || 1, 2);
+    this.renderer.info.autoReset = false;
     this.renderer.setPixelRatio(dpr);
     this.renderer.setSize(w, h, false);
     this.renderer.shadowMap.enabled = true;
@@ -183,18 +182,18 @@ export class ValleyScene {
 
     const sunDir = this.sharedUniforms.uSunDir.value;
     this.sunLight = new THREE.DirectionalLight('#ffca82', 4.45);
-    this.sunLight.position.copy(sunDir).multiplyScalar(86.0).add(new THREE.Vector3(0, 0, -4));
+    this.sunLight.position.copy(sunDir).multiplyScalar(86.0).add(new THREE.Vector3(0, 0, -6));
     this.sunLight.target.position.set(0, 0, -6);
     this.sunLight.castShadow = true;
-    this.sunLight.shadow.mapSize.set(2048, 2048);
+    this.sunLight.shadow.mapSize.set(4096, 4096);
     this.sunLight.shadow.camera.near = 14;
     this.sunLight.shadow.camera.far = 185;
     this.sunLight.shadow.camera.left = -46;
     this.sunLight.shadow.camera.right = 46;
     this.sunLight.shadow.camera.top = 46;
     this.sunLight.shadow.camera.bottom = -46;
-    this.sunLight.shadow.bias = -0.00035;
-    this.sunLight.shadow.normalBias = 0.04;
+    this.sunLight.shadow.bias = -0.00014;
+    this.sunLight.shadow.normalBias = 0.021;
     this.scene.add(this.sunLight, this.sunLight.target);
 
     // Cool alpine blue bounce light from the snow & shaded sky side
@@ -228,11 +227,12 @@ export class ValleyScene {
     this.sky = buildValleySky(this.scene, this.renderer, sunDir, cliff, cliffN);
 
     // Build snow terrain, shore ice, and animal tracks
-    this.terrain = buildValleyTerrain(this.scene, sunDir, this.textures);
+    const forest = planValleyForest();
+    const rocks = generateValleyRocks();
+    this.terrain = buildValleyTerrain(this.scene, sunDir, this.textures, rocks, forest);
 
     // Build snow-capped river & bank boulders + fallen logs
-    const rocks = generateValleyRocks();
-    this.props = buildValleyProps(this.scene, sunDir, rocks, this.textures);
+    this.props = buildValleyProps(this.scene, rocks, this.textures);
 
     // Build Sierra Water river (planar reflection + depth refraction + wakes + optics)
     this.renderer.getDrawingBufferSize(this._tmpDrawSize);
@@ -247,22 +247,29 @@ export class ValleyScene {
       this._tmpDrawSize.y,
     );
 
-    // Build TreeGen Studio spruce forest + our branch-top snow shader + far impostors
-    this.forest = await buildValleyForest(this.scene, this.sharedUniforms);
+    // Grow snow-laden boughs on TreeGen stems. Use crossed cards at distance.
+    this.forest = await buildValleyForest(this.scene, this.sharedUniforms, forest);
     if (this.disposed) {
-      this.dispose();
+      this.forest.dispose();
       return { ok: false, reason: 'Scene disposed during forest load.' };
     }
 
     // Build river mist & optical falling snow
     this.atmo = buildValleyAtmosphere(this.scene, this.sharedUniforms);
 
+    this.optics = buildValleyOptics(this.renderer, this.camera, this.sunLight, sunDir);
+    this.optics.resize(this._tmpDrawSize.x, this._tmpDrawSize.y);
+    this.atmo.snowPoints.layers.enable(1);
     this.loaded = true;
-    this.setView('wide');
+    this.setView({ view: 'wide', renderNow: false });
 
     // Bake initial shadow map & warm shaders cleanly before first measured frame
+    this.renderer.shadowMap.autoUpdate = false;
     this.renderer.shadowMap.needsUpdate = true;
-    this.renderer.compile(this.scene, this.camera);
+    this.renderer.setRenderTarget(this.optics.target);
+    this.renderer.render(this.scene, this.camera);
+    this.renderer.setRenderTarget(null);
+    this.terrain.bake(this.renderer, this.sunLight.shadow);
     this._render(0);
 
     return {
@@ -296,6 +303,7 @@ export class ValleyScene {
       const valid = VALLEY_VIEWS.includes(view) ? view : 'wide';
       this.currentView = valid;
       this.flyMode = false;
+      this.flyElapsedSec = 0;
       const pose = computeValleyViewPose(valid);
       this.camera.position.copy(pose.position);
       this.camera.fov = pose.fov;
@@ -313,7 +321,7 @@ export class ValleyScene {
     this._flyPosCurve.getPoint(u, this._tmpPos);
     this._flyLookCurve.getPoint(u, this._tmpLook);
     this.camera.position.copy(this._tmpPos);
-    this.camera.fov = 46;
+    this.camera.fov = 46 + 2 * u;
     this.camera.updateProjectionMatrix();
     this.camera.lookAt(this._tmpLook);
   }
@@ -327,6 +335,7 @@ export class ValleyScene {
     this.renderer.setSize(w, h, false);
     this.renderer.getDrawingBufferSize(this._tmpDrawSize);
     this.water?.resize(this._tmpDrawSize.x, this._tmpDrawSize.y);
+    this.optics?.resize(this._tmpDrawSize.x, this._tmpDrawSize.y);
   }
 
   update(dtSec) {
@@ -354,22 +363,31 @@ export class ValleyScene {
   _render() {
     this.sharedUniforms.uTime.value = this.time;
     this.renderer.getDrawingBufferSize(this._tmpDrawSize);
-    this.atmo.update(this.camera, this._tmpDrawSize.y);
+    this.renderer.info.reset();
+    const lying = this.currentView === 'lying';
+    this.atmo.update(this.camera, this._tmpDrawSize.y, lying);
+    this.atmo.snowPoints.visible = !lying;
 
-    // Keep shadow map static after first bake unless needed (trees sway tiny cm, huge perf win!)
-    // Actually keep autoUpdate false after the first few frames so shadow pass costs 0 ms per frame!
-    if (this.time > 0.1 && this.renderer.shadowMap.autoUpdate) {
-      this.renderer.shadowMap.autoUpdate = false;
-    }
-
-    // Hide camera-space snow particles & mist during water passes, AND hide above-water
-    // forest during the underwater riverbed refraction pass (massive GPU speedup!).
+    this.forest.cull(this.camera);
+    // The reflection uses the smaller spruce prototype and the riverbed
+    // pass needs no above-water trees or sky.
     this.water.renderFrame(
       this.camera,
       this.time,
-      [this.atmo.snowPoints, this.atmo.mistMesh],
-      [this.forest.group],
+      this.optics.target,
+      [this.atmo.group, this.forest.heroes, this.props.understory, this.terrain.shoreIceGroup],
+      [this.forest.group, this.sky.group],
     );
+    this.optics.resolve(lying);
+    if (lying) {
+      // Close drifting flakes remain in focus in front of the distant boughs.
+      this.atmo.snowPoints.visible = true;
+      this.camera.layers.set(1);
+      this.renderer.autoClear = false;
+      this.renderer.render(this.scene, this.camera);
+      this.renderer.autoClear = true;
+      this.camera.layers.set(0);
+    }
   }
 
   getDebugInfo() {
@@ -412,6 +430,8 @@ export class ValleyScene {
     this.loaded = false;
     this.atmo?.dispose?.();
     this.forest?.dispose?.();
+    this.optics?.dispose();
+    this.sunLight?.shadow.dispose();
     this.water?.dispose?.();
     this.props?.dispose?.();
     this.terrain?.dispose?.();

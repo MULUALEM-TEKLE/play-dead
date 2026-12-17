@@ -128,7 +128,16 @@ export function riverLevel() {
  * Signed distance from river edge: negative inside water, positive on land.
  */
 export function bankDistance(x, z) {
-  return Math.abs(x - riverCenter(z)) - riverHalfWidth(z);
+  const dx = x - riverCenter(z);
+  return Math.abs(dx) - riverHalfWidth(z) - shoreOffset(z, Math.sign(dx));
+}
+
+// Scour and shelves vary independently on the two banks, within the apron
+// of the water mesh. Keep the nominal channel and its wake coordinates.
+export function shoreOffset(z, side) {
+  return 0.57 * noise2D(z * 0.31, side * 3.72)
+    + 0.283 * noise2D(z * 0.83 + 6.31, side * 5.24)
+    + 0.136 * noise2D(z * 2.2, side * 1.33);
 }
 
 /**
@@ -140,7 +149,7 @@ export function groundHeight(x, z) {
   const cx = riverCenter(z);
   const hw = riverHalfWidth(z);
   const dx = x - cx;
-  const edge = Math.abs(dx) - hw;
+  const edge = Math.abs(dx) - hw - shoreOffset(z, Math.sign(dx));
 
   const macro = noise2D(x * 0.032, z * 0.032);
   const mid = noise2D(x * 0.115 + 4.1, z * 0.115 - 2.3);
@@ -170,12 +179,16 @@ export function groundHeight(x, z) {
   }
 
   // Snow bank rise + wind-sculpted drifts
-  const bankLip = 0.64 * smoothstep(0.0, 2.35, edge);
+  const shelf = noise2D(z * 0.6, Math.sign(dx) * 2.45);
+  const bankLip = 0.28 * smoothstep(-0.08, 0.66 + shelf * 0.34, edge)
+    + (0.44 + 0.13 * fine) * smoothstep(0.08, 1.86 + 0.48 * mid, edge);
   const terraceSlope = 0.042 * edge * (1 - 0.55 * clearingFlat);
-  const driftRoll =
-    (0.24 * mid + 0.085 * fine + 0.18 * Math.sin(x * 0.28 + z * 0.19 + macro * 2.2)) *
-    smoothstep(0.3, 3.2, edge) *
-    (1 - 0.62 * clearingFlat);
+  const drift = 0.41 * mid + 0.22 * fine
+    + 0.27 * Math.sin(x * 0.41 + z * 0.28 + macro * 2.2)
+    + 0.115 * noise2D(x * 0.65 - z * 0.32, z * 0.38 + 1.1)
+    + 0.043 * noise2D(x * 1.7 + z * 0.83, z * 0.77);
+  const driftRoll = drift * smoothstep(0.08, 2.13, edge) * (1 - 0.53 * clearingFlat)
+    + 0.16 * Math.exp(-((edge - 0.65) ** 2) * 3.3) * (1 + shelf);
 
   // Valley foothills rising steeply past the riverside snow meadows
   const wallStart = dx > 0 ? 11.5 : 8.5;
@@ -205,7 +218,8 @@ export function generateValleyRocks() {
     const gy = groundHeight(x, z);
     const inRiver = opts.inRiver ?? bankDistance(x, z) < 0.35;
     // Embed cleanly into riverbed or snowbank so zero boulders float
-    const baseY = inRiver ? Math.min(gy, -0.35) : gy - ry * 0.32;
+    const inClearing = Math.hypot(x - CLEARING_POS.x, z - CLEARING_POS.z) < 5.5;
+    const baseY = inRiver ? Math.min(gy, -0.35) : gy - ry * (inClearing && z < -2.5 ? 1.10 : 0.49);
     const y = opts.topY !== undefined ? opts.topY - ry : baseY + ry * (opts.lift ?? 0.62);
     rocks.push({
       x,
@@ -293,7 +307,8 @@ export function generateValleyRocks() {
   addRock(CLEARING_POS.x + 2.55, CLEARING_POS.z - 1.65, 0.68, 0.42, 0.58, 0.7, { lift: 0.48 });
   addRock(CLEARING_POS.x - 1.75, CLEARING_POS.z + 2.1, 0.52, 0.34, 0.48, 2.1, { lift: 0.45 });
 
-  return rocks;
+  // Leave the crown of the landing boulder clear of random bank stones.
+  return rocks.filter(r => r.isPerch || Math.hypot(r.x - perchX, r.z - perchZ) > 1.24);
 }
 
 /**
@@ -302,18 +317,19 @@ export function generateValleyRocks() {
  */
 export function generateAnimalTracks() {
   const prints = [];
+  const rng = makeRng(419);
 
   // 1. Bear track trail: natural alternating heavy paw prints curving from the right-bank
   //    treeline across the snow clearing where the player lies toward the riverbank.
   const bearPoints = [
     [10.2, -4.4],
     [9.1, -3.1],
-    [8.0, -1.9],
+    [7.86, -2.01],
     [7.1, -0.9],
     [6.35, 0.0],
     [5.65, 0.95],
     [5.05, 1.95],
-    [4.65, 3.1],
+    [5.7, 3.18],
   ];
 
   for (let i = 0; i < bearPoints.length - 1; i += 1) {
@@ -330,16 +346,16 @@ export function generateAnimalTracks() {
       const side = idx % 2 === 0 ? -1 : 1;
       const px = -dz / dist;
       const pz = dx / dist;
-      const straddle = side * 0.21;
+      const straddle = side * (0.16 + 0.071*rng());
       const x = x0 + dx * t + px * straddle;
       const z = z0 + dz * t + pz * straddle;
       if (bankDistance(x, z) < 0.85) continue;
       prints.push({
         x,
         z,
-        yaw: yaw + side * 0.10,
-        length: 0.27,
-        width: 0.19,
+        yaw: yaw + side * 0.11 + (rng()-0.5)*0.22,
+        length: 0.23 + rng()*0.062,
+        width: 0.172 + rng()*0.023,
         depth: 0.055,
         kind: 'bear',
         isLeft: side < 0,
@@ -348,10 +364,11 @@ export function generateAnimalTracks() {
   }
 
   // 2. Delicate fox/hare tracks curving gently along the upper bank drift
+  let foxStep = 0;
   const foxPoints = [
-    [4.65, -5.8],
-    [4.72, -3.9],
-    [4.88, -2.0],
+    [4.82, -5.8],
+    [5.18, -3.9],
+    [5.01, -2.0],
     [4.95, -0.3],
     [5.1, 1.3],
     [5.45, 2.9],
@@ -366,7 +383,7 @@ export function generateAnimalTracks() {
     const steps = Math.max(2, Math.round(dist / 0.52));
     for (let s = 0; s < steps; s += 1) {
       const t = s / steps;
-      const side = (s + i) % 2 === 0 ? -1 : 1;
+      const side = foxStep++ % 2 === 0 ? -1 : 1;
       const px = -dz / dist;
       const pz = dx / dist;
       const x = x0 + dx * t + px * side * 0.055;

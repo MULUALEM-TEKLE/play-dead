@@ -389,7 +389,7 @@ float sampleSunShadow(vec4 coord) {
   if (uHasShadow < 0.5) return 1.0;
   vec3 p = coord.xyz / max(0.0001, coord.w);
   if (p.x < 0.0 || p.x > 1.0 || p.y < 0.0 || p.y > 1.0 || p.z < 0.0 || p.z > 1.0) return 1.0;
-  vec2 texel = vec2(1.0 / 2048.0);
+  vec2 texel = 1.0 / vec2(textureSize(uSunShadowMap,0));
   float bias = 0.0009;
   float lit = 0.0;
   for (int x = -1; x <= 1; x++) {
@@ -591,6 +591,7 @@ export function buildValleyWater(scene, renderer, sunDir, sunLight, rocks, froth
   disposables.push(reflectionRT, refractionRT, refractionDepth);
 
   const mirrorCam = new THREE.PerspectiveCamera(46, width / height, 0.1, 800);
+  mirrorCam.layers.enable(2); // Reduced spruce crowns for the reflection.
   const mirrorMatrix = new THREE.Matrix4();
   const dummyShadowTex = new THREE.DataTexture(new Uint8Array([255, 255, 255, 255]), 1, 1);
   dummyShadowTex.needsUpdate = true;
@@ -650,7 +651,7 @@ export function buildValleyWater(scene, renderer, sunDir, sunLight, rocks, froth
    * into the sky (`lying` view) for extra frame-time headroom!
    */
   const _camDir = new THREE.Vector3();
-  function renderFrame(camera, time, hideDuringWaterPasses = [], hideDuringRefractionOnly = []) {
+  function renderFrame(camera, time, target, hideDuringWaterPasses = [], hideDuringRefractionOnly = []) {
     uniforms.uTime.value = time;
     uniforms.uClipPlanes.value.set(camera.near, camera.far);
 
@@ -709,8 +710,8 @@ export function buildValleyWater(scene, renderer, sunDir, sunLight, rocks, froth
       mesh.visible = false;
     }
 
-    // 3. Final full-resolution linear -> AgX tone-mapped pass to screen
-    renderer.setRenderTarget(null);
+    // 3. Full-resolution linear light for the atmospheric resolve.
+    renderer.setRenderTarget(target);
     renderer.render(scene, camera);
     mesh.visible = true;
   }

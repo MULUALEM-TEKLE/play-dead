@@ -65,7 +65,7 @@ void main() {
 
   vec3 center = aOffset;
   // Gentle slow downstream mist drift
-  center.z += mod(uTime * 0.42 + aParams.z * 14.0, 14.0) - 7.0;
+  center.z += 2.1 * sin(uTime * 0.14 + aParams.z * 29.);
   center.y += sin(uTime * 0.35 + aParams.z * 6.28) * 0.14;
 
   vec3 worldPos = center + camRight * (position.x * aParams.x) + camUp * (position.y * aParams.y);
@@ -80,7 +80,6 @@ const MIST_FRAGMENT = /* glsl */ `
 uniform sampler2D uMist;
 uniform float uTime;
 uniform vec3 uSunDir;
-uniform vec3 uSunColor;
 
 varying vec2 vUv;
 varying float vSeed;
@@ -99,19 +98,19 @@ void main() {
   float radial = pow(max(0.0, 1.0 - r * r), 2.1);
 
   // Fade gently near lens and near river surface so no hard intersections ever appear
-  float nearFade = smoothstep(4.5, 16.0, vCamDist);
+  float nearFade = smoothstep(6., 20., vCamDist);
   float farFade = 1.0 - smoothstep(105.0, 185.0, vCamDist);
-  float waterFade = smoothstep(0.08, 0.85, vWorldPos.y);
+  float waterFade = smoothstep(-0.07, 0.39, vWorldPos.y);
 
-  // Soft golden/icy river mist hovering visibly over the cold river bends (capped <= 24%)
-  float alpha = radial * wisps * nearFade * farFade * waterFade * 0.24;
+  // Cold vapour pools over the channel and thins near the banks.
+  float alpha = radial * wisps * nearFade * farFade * waterFade * 0.25;
   if (alpha < 0.004) discard;
 
   vec3 viewDir = normalize(vWorldPos - cameraPosition);
   float forwardSun = pow(clamp(dot(viewDir, uSunDir), 0.0, 1.0), 2.4);
-  vec3 coolMist = vec3(0.58, 0.76, 0.96);
-  vec3 warmMist = uSunColor * vec3(0.82, 0.56, 0.32);
-  vec3 col = mix(coolMist, warmMist, forwardSun * 0.88);
+  vec3 coolMist = vec3(0.54,0.73,0.99);
+  vec3 warmMist = vec3(1.31,1.04,0.73);
+  vec3 col = mix(coolMist, warmMist, forwardSun * 0.52);
 
   gl_FragColor = vec4(col, alpha);
   #include <tonemapping_fragment>
@@ -126,7 +125,8 @@ attribute float aSpeed;
 
 uniform float uTime;
 uniform vec3 uCamCenter;
-uniform vec3 uBoxSize;
+attribute float aRange;
+uniform bool uLying;
 uniform float uPixelHeight;
 uniform vec3 uSunDir;
 
@@ -144,25 +144,26 @@ void main() {
   p.x += sin(uTime * 0.95 + aSeed * 19.3) * 0.38 + uTime * 0.22;
   p.z += cos(uTime * 0.72 + aSeed * 13.7) * 0.28;
 
-  vec3 rel = mod(p - uCamCenter + uBoxSize * 0.5, uBoxSize) - uBoxSize * 0.5;
+  vec3 box = vec3(aRange * 2.);
+  vec3 rel = mod(p - uCamCenter + box * 0.5, box) - box * 0.5;
   vec3 worldPos = uCamCenter + rel;
 
   vec4 mvPos = viewMatrix * vec4(worldPos, 1.0);
   float dist = max(-mvPos.z, 0.15);
 
   // Soft depth-of-field bokeh on near flakes + crisp visible snowflakes across foreground & river!
-  float coc = smoothstep(5.5, 0.75, dist);
-  vBlur = clamp(coc * (0.62 + 0.38 * aSeed), 0.0, 1.0);
-
-  float base = aSize / dist;
-  float diameter = uPixelHeight * (2.65 * base + vBlur * (0.008 + 0.018 * aSeed));
-  gl_PointSize = clamp(diameter, 2.8, 62.0);
-
-  float nearFade = smoothstep(0.45, 1.35, dist);
-  float farFade = 1.0 - smoothstep(22.0, 38.0, dist);
-  float groundFade = smoothstep(-0.2, 0.35, worldPos.y);
-  vAlpha = (0.96 - 0.22 * vBlur) * nearFade * farFade * groundFade * mix(0.72, 1.0, aSeed);
-
+  float coc = uLying ? 0.57 * smoothstep(0.4,5.,dist)
+                     : 1. - smoothstep(0.45,4.2,dist);
+  vBlur = coc * (0.62 + 0.38 * aSeed);
+  float diameter = uPixelHeight * (aSize / dist + vBlur * (0.007 + 0.021 * aSeed));
+  gl_PointSize = clamp(diameter, 1.9, 58.);
+  float nearFade = smoothstep(0.23,0.92,dist);
+  float farFade = 1. - smoothstep(0.76,1.,length(rel)/aRange);
+  if (uLying) farFade *= 1. - smoothstep(5.,10.,dist);
+  float groundFade = smoothstep(0.03,0.55,worldPos.y);
+  if (uLying) farFade *= 1.38;
+  vAlpha = (1.05 - 0.65 * vBlur) * nearFade * farFade * groundFade
+         * mix(0.49,1.,aSeed) * (1.-0.63*smoothstep(14.,39.,dist));
   vec3 viewDir = normalize(worldPos - cameraPosition);
   vSunTint = pow(clamp(dot(viewDir, uSunDir) * 0.5 + 0.5, 0.0, 1.0), 2.2);
   gl_Position = projectionMatrix * mvPos;
@@ -184,7 +185,7 @@ void main() {
   float radius = r + rough * 0.14 * (1.0 - vBlur);
   float shape = 1.0 - smoothstep(mix(0.38, 0.04, vBlur), 1.0, radius);
   // Cold icy-blue shaded snow vs sunlit warm golden-white snow flakes
-  vec3 col = mix(vec3(1.15, 1.55, 2.05), vec3(3.1, 2.55, 1.72), vSunTint);
+  vec3 col = mix(vec3(1.35, 1.75, 2.05), vec3(3.6, 3.11, 2.49), vSunTint);
   float a = shape * vAlpha;
   if (a < 0.01) discard;
 
@@ -203,7 +204,7 @@ export function buildValleyAtmosphere(scene, sharedUniforms) {
   const mistTex = makeMistTexture();
   disposables.push(mistTex);
 
-  const mistCount = 34;
+  const mistCount = 46;
   const rng = makeRng(73109);
   const basePlane = new THREE.PlaneGeometry(1, 1);
   const mistGeo = new THREE.InstancedBufferGeometry();
@@ -217,17 +218,17 @@ export function buildValleyAtmosphere(scene, sharedUniforms) {
 
   for (let i = 0; i < mistCount; i += 1) {
     const t = i / (mistCount - 1);
-    const z = -152 + t * 165 + (rng() - 0.5) * 4.0;
+    const z = -125 + t * 140 + (rng() - 0.5) * 4.0;
     const cx = riverCenter(z);
     const hw = riverHalfWidth(z);
     const x = cx + (rng() - 0.5) * hw * 0.95;
-    const y = 0.72 + rng() * 1.45;
+    const y = 0.31 + rng() ** 2 * 1.51;
     offsets[i * 3] = x;
     offsets[i * 3 + 1] = y;
     offsets[i * 3 + 2] = z;
 
-    params[i * 3] = 9.5 + rng() * 11.5; // width
-    params[i * 3 + 1] = 2.4 + rng() * 2.6; // height
+    params[i * 3] = 7.5 + rng() * 10.0; // width
+    params[i * 3 + 1] = 1.4 + rng() * 2.2; // height
     params[i * 3 + 2] = rng();
   }
 
@@ -242,12 +243,11 @@ export function buildValleyAtmosphere(scene, sharedUniforms) {
       uMist: { value: mistTex },
       uTime: sharedUniforms.uTime,
       uSunDir: sharedUniforms.uSunDir,
-      uSunColor: sharedUniforms.uSunColor,
     },
     transparent: true,
     depthWrite: false,
     depthTest: true,
-    side: THREE.DoubleSide,
+    side: THREE.FrontSide,
   });
 
   const mistMesh = new THREE.Mesh(mistGeo, mistMat);
@@ -258,24 +258,27 @@ export function buildValleyAtmosphere(scene, sharedUniforms) {
   disposables.push(mistGeo, mistMat);
 
   // 2. Optical falling snow volume surrounding the active camera
-  const snowCount = 2600;
-  const box = new THREE.Vector3(42, 22, 42);
+  const snowCount = 10100;
+  const ranges = new Float32Array(snowCount);
   const positions = new Float32Array(snowCount * 3);
   const sizes = new Float32Array(snowCount);
   const seeds = new Float32Array(snowCount);
   const speeds = new Float32Array(snowCount);
 
   for (let i = 0; i < snowCount; i += 1) {
-    positions[i * 3] = (rng() - 0.5) * box.x;
-    positions[i * 3 + 1] = (rng() - 0.5) * box.y;
-    positions[i * 3 + 2] = (rng() - 0.5) * box.z;
-    sizes[i] = 0.012 + Math.pow(rng(), 2.0) * 0.028;
+    const r = i < 970 ? 5.5 : i < 4600 ? 16 : 48;
+    ranges[i] = r;
+    positions[i * 3] = (rng() - 0.5) * 2*r;
+    positions[i * 3 + 1] = (rng() - 0.5) * 2*r;
+    positions[i * 3 + 2] = (rng() - 0.5) * 2*r;
+    sizes[i] = 0.0044 + Math.pow(rng(), 2.0) * 0.020 + r * 0.00064;
     seeds[i] = rng();
-    speeds[i] = 0.55 + rng() * 0.75;
+    speeds[i] = 0.27 + rng() * 0.61;
   }
 
   const snowGeo = new THREE.BufferGeometry();
   snowGeo.setAttribute('position', new THREE.BufferAttribute(positions, 3));
+  snowGeo.setAttribute('aRange', new THREE.BufferAttribute(ranges, 1));
   snowGeo.setAttribute('aSize', new THREE.BufferAttribute(sizes, 1));
   snowGeo.setAttribute('aSeed', new THREE.BufferAttribute(seeds, 1));
   snowGeo.setAttribute('aSpeed', new THREE.BufferAttribute(speeds, 1));
@@ -283,7 +286,7 @@ export function buildValleyAtmosphere(scene, sharedUniforms) {
   const snowUniforms = {
     uTime: sharedUniforms.uTime,
     uCamCenter: { value: new THREE.Vector3() },
-    uBoxSize: { value: box },
+    uLying: { value: false },
     uPixelHeight: { value: 1080 },
     uSunDir: sharedUniforms.uSunDir,
   };
@@ -306,7 +309,8 @@ export function buildValleyAtmosphere(scene, sharedUniforms) {
 
   scene.add(group);
 
-  function update(camera, pixelHeight) {
+  function update(camera, pixelHeight, lying) {
+    snowUniforms.uLying.value = lying;
     snowUniforms.uCamCenter.value.copy(camera.position);
     snowUniforms.uPixelHeight.value = pixelHeight;
   }
