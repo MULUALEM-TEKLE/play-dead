@@ -594,7 +594,7 @@ export class BearRoundScene extends BearCloseScene {
     const step = Math.hypot(r.x - (this._lastX ?? r.x), r.z - (this._lastZ ?? r.z));
     if (step < 0.2) this._walked = (this._walked ?? 0) + step;
     this._lastX = r.x; this._lastZ = r.z;
-    this.sharedUniforms.uSnowCling.value = Math.min(1, 0.3 + 0.07 * (this._walked ?? 0));
+    this.sharedUniforms.uSnowCling.value = Math.min(0.8, 0.3 + 0.05 * (this._walked ?? 0));
 
     const sig = snap?.signal;
     const playerExhaling = this.bearRigRoot.visible && Boolean(sig?.breathJudgingReady && sig?.breath?.exhaling);

@@ -75,7 +75,6 @@ const SKIN = /* glsl */ `
   uniform vec3 uSunColor;
   uniform vec3 uFillDir;
   uniform vec3 uFillColor;
-  uniform float uSnowCling;
   varying vec3 vBind;
   varying vec4 vZone;
   #ifdef BEAR_FACE
@@ -87,9 +86,6 @@ const SKIN = /* glsl */ `
     #ifdef BROWN_COAT
       albedo = neckCoat(vBind, albedo);
     #endif
-    // Snow packed on the paws, thinning up the legs; higher after a long walk.
-    float cling = uSnowCling * (1. - smoothstep(0.02, 0.07 + 0.16 * uSnowCling, vBind.y));
-    albedo = mix(albedo, vec3(0.82, 0.84, 0.88), 0.7 * cling);
     float sun = smoothstep(-0.26, 0.95, dot(n,uSunDir));
     float fill = smoothstep(-0.9, 0.85, dot(n,uFillDir));
     vec3 ambient = mix(vec3(0.45,0.41,0.40), vec3(0.64,0.74,0.91), n.y*0.5+0.5);
@@ -176,7 +172,6 @@ export function enhanceBearBaseMaterial(mesh, analysis, uniforms, options = {}) 
     for (const key of ['uSunDir','uSunColor','uFillDir','uFillColor','uPores','uSkull']) {
       shader.uniforms[key] = uniforms[key];
     }
-    shader.uniforms.uSnowCling = uniforms.uSnowCling ?? { value: 0 };
     shader.vertexShader = shader.vertexShader.replace('#include <common>', `
       #include <common>
       varying vec4 vZone;
