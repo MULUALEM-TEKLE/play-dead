@@ -98,12 +98,14 @@ const SKIN = /* glsl */ `
       if (paw > 0.001) {
         vec4 field = textureLod(uPores, vBind / 0.018, 0.);
         vec4 fine = textureLod(uPores, vBind / 0.005, 0.);
+        // Packed powder in walk-off: smooth, large patches (5 cm noise), full at
+        // the sole and thinning up the leg; it hides the fine grain beneath.
+        float soft = textureLod(uPores, vBind / 0.05, 0.).a;
+        float cover = 1. - smoothstep(0.02, 0.13, vBind.y);
+        float pack = uSnowSkin * smoothstep(0.35 * soft, 0.35 * soft + 0.3, cover);
         vec3 grad = (field.rgb - 0.5) + 0.6 * (fine.rgb - 0.5);
-        n = normalize(n - grad * 0.9 * paw);
-        albedo *= mix(1., 0.62 + 0.42 * field.a + 0.26 * fine.a, paw);
-        // Packed powder: white at the sole, in patches, thinning up the leg.
-        float pack = uSnowSkin * (1. - smoothstep(0.015, 0.13, vBind.y))
-          * smoothstep(0.25, 0.6, field.a + 0.35 * (1. - smoothstep(0., 0.05, vBind.y)));
+        n = normalize(n - grad * 0.9 * paw * (1. - 0.8 * pack));
+        albedo *= mix(1., 0.62 + 0.42 * field.a + 0.26 * fine.a, paw * (1. - pack));
         albedo = mix(albedo, vec3(0.80, 0.83, 0.88), pack);
       }
     #endif

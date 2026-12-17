@@ -547,13 +547,15 @@ void main() {
   #ifdef BROWN_COAT
     pigment = neckCoat(aRoot, pigment);
   #endif
-  // Snow caught in clumps of paw and lower-leg hair, more toward the tips.
-  float clump = fract(sin(dot(aRoot, vec3(127.1, 311.7, 74.7))) * 43758.5);
-  // A white mask on the paws and lower legs: dense and bright at the paw, thinning up the leg.
-  float legUp = smoothstep(0., 0.10 + 0.22 * uSnowCling, aRoot.y);
-  float cling = uSnowCling * (1. - legUp)
-    * smoothstep(0.05 + 0.6 * legUp, 0.45 + 0.5 * legUp, clump + 0.3 * t);
-  pigment = mix(pigment, vec3(0.93, 0.95, 0.99), mix(1., 0.55, legUp) * min(1., 1.3 * cling));
+  // Soft clumped snow on the paws and lower legs: neighbouring strands share
+  // a 3 cm clump, so the snow reads as white tufts, not single white hairs.
+  // Full cover at the paw, clumps thinning up the leg, whitest at the tips.
+  vec3 cell = floor(aRoot * 33.);
+  float clump = fract(sin(dot(cell, vec3(127.1, 311.7, 74.7))) * 43758.5);
+  float cover = 1. - smoothstep(0.02, 0.10 + 0.22 * uSnowCling, aRoot.y);
+  float cling = uSnowCling * smoothstep(0.75 * clump, 0.75 * clump + 0.3, cover);
+  float tipW = mix(0.6, 1., smoothstep(0.15, 0.85, t));
+  pigment = mix(pigment, vec3(0.93, 0.95, 0.99), min(1., 1.25 * cling) * tipW);
   float sunSide = dot(N, uSunDir);
   float sun = smoothstep(-0.32,0.92,sunSide);
   float fill = smoothstep(-0.9,0.85,dot(N,uFillDir));
