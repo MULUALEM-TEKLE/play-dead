@@ -31,7 +31,9 @@ def card(
         t = np.array([0, 0.19, 0.41, 0.62, 0.76, 0.88, 0.958, 0.984, 1])
         w = np.array([0.49, 0.89, 1, 0.94, 0.84, 0.7, 0.47, 0.29, 0.025])
         if primary:
-            w *= [1, 1, 1, 0.92, 0.79, 0.69, 0.72, 0.68, 1]
+            # Broad bases seal the fan. The outer fingers narrow abruptly
+            # beyond the greater coverts, then sweep back to fine points.
+            w *= [1, 1.07, 1.04, 0.83, 0.56, 0.46, 0.39, 0.33, 0.35]
     if flight:
         w[0] = 0.15
     across = unit(across)
@@ -40,6 +42,9 @@ def card(
         n = -n
     x = np.array([-1.0, 0.0, 1.0])
     c = root + d * t[:, None] + np.outer(t * (1 - t), n * 4 * bend)
+    if primary:
+        sign = 1 if bone.endswith("_L") else -1
+        c -= np.outer(np.maximum(t - 0.44, 0) ** 2, sign * across * 0.081)
     camber = 0.00019 if flight else wide * 0.14
     p = (
         c[:, None, :]
@@ -51,6 +56,9 @@ def card(
     uv[:, 0] = (uv[:, 0] + (color[0] < 0.25)) * 0.5
     normals = None
     if flight:
+        # Local occlusion at the overlap persists when the vane is small.
+        shade = 0.74 + 0.26 * np.clip(t * 1.75, 0, 1)
+        color = np.repeat(shade, 3)[:, None] * color
         # Keep the convex sheen at a sub-millimetre geometric thickness.
         normals = np.tile(unit(n + np.outer(x, across) * 0.24), (len(t), 1))
     if guide is not None:
@@ -71,11 +79,9 @@ def wings(rig, mat, rng):
     brown = vec(0.072, 0.041, 0.027)
     black = vec(0.028, 0.017, 0.013)
     mantle = rig.material("Coverts", rough=0.84, double=True)
-    rig.doc["materials"][mantle]["pbrMetallicRoughness"]["baseColorTexture"] = rig.texture(
-        "Coverts"
-    )
+    rig.doc["materials"][mantle]["pbrMetallicRoughness"]["baseColorTexture"] = rig.texture("Coverts")
     lengths = {
-        "Primary": [0.398, 0.456, 0.492, 0.479, 0.381],
+        "Primary": [0.398, 0.457, 0.516, 0.529, 0.412],
         "Secondary": [0.328, 0.356, 0.382],
         "Tertial": [0.3],
         "Alula": [0.141],
@@ -95,7 +101,7 @@ def wings(rig, mat, rng):
                 num = 2 if primary else 3
                 for m in range(num):
                     k = m - (num - 1) * 0.5
-                    dy = s * k * (7.8 if primary else 3.5)
+                    dy = s * k * ([7.4, 8.1, 9.4, 9.6, 8.7][j] if primary else 3.5)
                     rank = start + num * j + m
                     depth = (10.5 - rank) * 0.00038
                     if alula:
@@ -104,7 +110,11 @@ def wings(rig, mat, rng):
                     length = (
                         L
                         + rng.uniform(-0.009, 0.009)
-                        + (k * [0.025, 0.028, 0.007, -0.047, -0.117][j] if primary else 0)
+                        + (
+                            k * [0.025, 0.044, 0.028, -0.042, -0.128][j]
+                            if primary
+                            else 0.009 * np.sin(rank * 2.17)
+                        )
                     )
                     vane = q @ rotation(0, -dy)
                     width = 0.057 if primary else 0.053
@@ -120,7 +130,7 @@ def wings(rig, mat, rng):
                         vane[:, 0],
                         width,
                         black * rng.uniform(0.8, 1.4) if primary else brown * 0.71,
-                        primary,
+                        primary and j >= 1,
                         bend=0,
                         flight=True,
                     )
@@ -135,7 +145,7 @@ def wings(rig, mat, rng):
                             mat,
                             key,
                             start_point,
-                            -vane[:, 2] * length * fraction,
+                            -vane[:, 2] * length * (fraction + 0.021 * np.sin(rank * 1.71 + row * 2.9)),
                             vane[:, 0],
                             width * 1.1,
                             brown * rng.uniform(0.99, 1.67),
@@ -145,8 +155,10 @@ def wings(rig, mat, rng):
                         )
     for j in range(12):
         k = j - 5.5
-        a = vec(k * 0.007, 0.245 - 0.005 * abs(k), -0.235)
-        q = rotation(-24 + rng.uniform(-1.5, 1.5), k * -1.38)
+        # The outer pair nests inside the folded primary tips. Drive
+        # the extra span during braking with the three tail controls.
+        a = vec(k * 0.0055, 0.245 - 0.005 * abs(k), -0.235)
+        q = rotation(-24 + rng.uniform(-1.5, 1.5), k * -1.04)
         card(
             rig,
             mat,
@@ -154,7 +166,7 @@ def wings(rig, mat, rng):
             a,
             -q[:, 2] * (0.438 - 0.007 * abs(k)),
             q[:, 0],
-            0.044,
+            0.044 - 0.0008 * abs(k),
             vec(1, 0.95, 0.84) * rng.uniform(0.83, 1),
             bend=0.016,
         )
@@ -207,9 +219,11 @@ def leading_edge(rig, mat, side, s):
 
 
 def ruff(rig, mat, rng, points, faces):
-    # Only the small crown feathers move rigidly with the skull. The
-    # throat fringe grows from the weighted mantle in the game.
+    # The crown follows the skull. Short rows below follow the neck
+    # or the radial ruff controls used by the surrounding mantle.
     bvh = BVHTree.FromPolygons(points.tolist(), faces.tolist(), all_triangles=True)
+    throat(rig, mat, rng, bvh)
+    trousers(rig, mat, rng, bvh)
     for row, (y, n, length, width) in enumerate(
         [
             (0.775, 47, 0.043, 0.012),
@@ -249,3 +263,69 @@ def ruff(rig, mat, rng, points, faces):
                 bend=0.002,
                 guide=guide,
             )
+
+
+def throat(rig, mat, rng, bvh):
+    # Roots disappear into the white mantle. Stagger the exposed tips
+    # between rows and comb the cheek tufts back from the commissure.
+    for row, (y, count, length, size) in enumerate(
+        [
+            (0.675, 39, 0.055, 0.013),
+            (0.701, 42, 0.055, 0.013),
+            (0.733, 46, 0.049, 0.012),
+            (0.765, 51, 0.038, 0.011),
+        ]
+    ):
+        for j in range(count):
+            a = (j + rng.uniform(-0.28, 0.28) + row * 0.48) * np.pi * 2 / count
+            radial = vec(np.sin(a), 0, np.cos(a))
+            if radial[2] < -0.49 or (row >= 1 and radial[2] > 0.63):
+                continue
+            root = vec(0, y + rng.uniform(-0.009, 0.009), 0.15)
+            hit, normal, _, _ = bvh.ray_cast(root, radial, 0.176)
+            if hit is None:
+                continue
+            guide = unit(0.36 * np.array(normal) + 0.64 * radial)
+            side = unit(np.cross(Y, guide))
+            comb = -Y + side * (np.sin(a) * (0.21 + 0.09 * row) + rng.uniform(-0.23, 0.23))
+            d = unit(comb - guide * (comb @ guide) + guide * rng.uniform(0.11, 0.18))
+            bone = f"Hackle{round(a * 4 / np.pi) % 8}" if row < 2 else ["Neck6", "Head"][row - 2]
+            card(
+                rig,
+                mat,
+                bone,
+                np.array(hit) - guide * 0.0075,
+                d * length * rng.uniform(0.68, 1.1),
+                side,
+                size * rng.uniform(0.4, 0.82),
+                vec(1, 0.99, 0.95) * rng.uniform(0.93, 1.01),
+                short=True,
+                bend=0.001,
+                guide=guide,
+            )
+
+
+def trousers(rig, mat, rng, bvh):
+    for side, s in SIDES:
+        for y, count, bone in [(0.139, 19, "Tarsus"), (0.178, 22, "Shin")]:
+            for j in range(count):
+                angle = (j + rng.uniform(-0.27, 0.27)) * 2 * np.pi / count
+                guide = vec(np.sin(angle), 0, np.cos(angle))
+                base = vec(s * 0.077, y + rng.uniform(-0.013, 0.013), -0.041 + s * 0.005)
+                hit, _, _, _ = bvh.ray_cast(base, guide, 0.109)
+                if hit is None:
+                    continue
+                d = -Y + guide * rng.uniform(-0.075, 0.093) - Z * rng.uniform(0.04, 0.25)
+                card(
+                    rig,
+                    mat,
+                    bone + "_" + side,
+                    np.array(hit) - 0.009 * guide,
+                    d * rng.uniform(0.035, 0.059),
+                    np.cross(Y, guide),
+                    rng.uniform(0.008, 0.014),
+                    vec(0.071, 0.042, 0.026) * rng.uniform(0.75, 1.24),
+                    short=True,
+                    bend=0.003,
+                    guide=guide,
+                )

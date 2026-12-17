@@ -30,11 +30,13 @@ def plane(s, spread):
     # The folded fan lies along the flank, tapering toward the tail. All
     # the quills share its normal even as the leading edge rolls open.
     fold = 1 - spread
-    origin = vec(s * 0.178, 0.566 - 0.001 * fold, 0.088)
+    # The hand settles outside the breast and a little lower on the
+    # bird's near side. Both stations converge in the open pose.
+    origin = vec(s * (0.178 + 0.011 * fold), 0.566 - (0.008 + s * 0.005) * fold, 0.088)
     # Roll follows the projected span of the hand. Its folded drop is
     # 0.177 m for 0.550 m extended, with a small inward cant at rest.
     roll = np.degrees(np.arctan2((0.177 / 0.550) * fold, spread - 0.017 * fold))
-    return origin, rotation(-19 * fold, s * 9 * fold, -s * roll)
+    return origin, rotation(-24 * fold, s * 9 * fold, -s * roll)
 
 
 def fan(s, station, spread, sweep=None):

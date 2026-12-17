@@ -74,7 +74,8 @@ def wing_pose(name, t, s, pitch, bank, flare):
     beat = beat * (1 + s * 0.042) + s * correction
     gain = 1 - 0.068 * s if name in ("hop", "wing-ruffle") else 1
     spread *= gain
-    wing = R(pitch * (1 - spread) + twist, -s * flare * 12, s * beat + bank)
+    brake = pulse(time, 0.61, 0.99, 1.45) if flare else 0
+    wing = R(pitch * (1 - spread) + twist, s * (brake * 8 - flare * 12), s * beat + bank)
     return time, spread, gain, wing
 
 
@@ -83,6 +84,8 @@ def feather_sweep(name, time, s, key, gain):
     # at each successive primary, especially on the recovery stroke.
     tip = int(key[-1]) / 5 if key.startswith("Primary") else 0
     delay = 0.018 + 0.036 * tip
+    if name in ("slow-to-land", "flare-and-land"):
+        delay += 0.08 * tip * pulse(time, 0.35, 0.94, 1.51)
     past, _, _, splay = stroke(name, time - delay)
     return gain * past + tip * splay * (1 - 0.05 * s) / 90
 
@@ -145,8 +148,8 @@ def pose(rig, name, t):
         tuck = 1 - ease(t, 0.24, 0.89)
         flare = pulse(t, 0.19, 0.91, 1.59)
         crouch = 0.92 * pulse(t, 0.93, 1.27, 1.78)
-        tail = 0.47 * air + 0.78 * flare
-        reach = pulse(t, 0.25, 0.79, 1.22)
+        tail = 0.47 * air + 1.12 * flare
+        reach = pulse(t, 0.25, 0.79, 1.24)
         stretch = pulse(t, 0.19, 0.86, 1.24)
         puff = 0.52 * pulse(t, 1.14, 1.52, 2.18)
     if name == "take-off":
@@ -168,7 +171,7 @@ def pose(rig, name, t):
         bow = 0.52 * puff
     if name == "bow":
         bow = pulse(t, 0, 0.54, 1.14)
-        lid = pulse(t, 0.28, 0.4, 0.6)
+        # The director runs the lids in real time over the stretched bow.
     return solve(rig, locals())
 
 
@@ -229,9 +232,10 @@ def solve(rig, controls):
     for j in range(3):
         key = f"Tail{j+1}"
         pt = pivot + trunk @ (b[key] - PIVOT)
-        set_joint(
-            key, pt, R(26 * air + max(pitch - 55 * air, 0) * 0.62 - 7 * crouch, -(j - 1) * 19 * c["tail"])
-        )
+        pitch_tail = 26 * air + max(pitch - 55 * air, 0) * 0.62 - 7 * crouch
+        if flare:
+            pitch_tail -= 32 * pulse(c["t"], 0.17, 0.57, 1.08)
+        set_joint(key, pt, R(pitch_tail, -(j - 1) * 19 * c["tail"]))
     for side, s in SIDES:
         suffix = "_" + side
         child("Eye" + suffix)
@@ -265,11 +269,15 @@ def solve(rig, controls):
         ]:
             k = key + suffix
             set_joint(k, start, align(b[nxt + suffix] - b[k], finish - start))
-        set_joint("Foot" + suffix, foot, R(55 * tuck - 17 * flare))
+        # Uncurl and level the pads just before the toes take weight.
+        reach = flare * (1 - ease(c["t"], 0.92, 1.175))
+        set_joint("Foot" + suffix, foot, R(55 * tuck - 17 * reach))
         for j in range(4):
             direction = -1 if j == 3 else 1
-            child(f"Toe{j+1}" + suffix, R(direction * (18 * tuck - 9 * flare), s * (1 - j) * 7 * flare))
-            child(f"Claw{j+1}" + suffix, R(direction * (39 * tuck + 6 * flare)))
+            curl = flare * (1 - ease(c["t"], 0.935 + 0.012 * j, 1.135 + 0.01 * j))
+            flex = 18 * tuck + [15, 8, 18, 24][j] * curl
+            child(f"Toe{j+1}" + suffix, R(direction * flex, s * (1 - j) * 7 * reach))
+            child(f"Claw{j+1}" + suffix, R(direction * (39 * tuck + [29, 23, 33, 18][j] * curl)))
         # Retarget the arm chain and the rigid vane frames in shoulder space.
         shoulder = b["Shoulder" + suffix]
         anchor = pivot + trunk @ (shoulder - PIVOT)
@@ -318,6 +326,13 @@ def animate(rig):
         spikes = np.linalg.norm(np.diff(world, n=2, axis=0), axis=2)
         i, j = np.unravel_index(spikes.argmax(), spikes.shape)
         print(name, round(spikes.max() * 1000, 3), "mm at", round((i + 1) / 60, 3), rig.names[j])
+        if name in ("blink", "third-lid-blink"):
+            # These are overlays. Exclude the standing IK solution even
+            # for a consumer playing the tracks without a runtime mask.
+            for j, key in enumerate(rig.names):
+                if "Lid" not in key:
+                    p[:, j] = rig.points[j] - rig.points[rig.parents[j]]
+                    q[:, j] = [0, 0, 0, 1]
         rig.animation(name, p, q)
     # Backwards compatibility for callers using the old landing name.
     landing = next(a for a in rig.doc["animations"] if a["name"] == "flare-and-land")

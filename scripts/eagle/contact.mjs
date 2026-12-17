@@ -5,6 +5,7 @@ import * as T from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { VisitDirector } from '../../src/scene/vulture-visit.mjs';
 import { eagleActor } from './actor.mjs';
+import contacts from '../../src/scene/eagle-sound-contacts.json' with { type: 'json' };
 const file=fs.readFileSync('assets/own/eagle.glb');
 const n=file.readUInt32LE(12);
 const doc=JSON.parse(file.subarray(20,20+n));
@@ -17,6 +18,10 @@ doc.materials.forEach(mat=>{
 file.fill(32,20,20+n);
 file.write(JSON.stringify(doc),20);
 const gltf=await new GLTFLoader().parseAsync(file.buffer.slice(file.byteOffset,file.byteOffset+file.length),'');
+for (const clip of gltf.animations.filter(c=>c.name.endsWith('blink'))) {
+  if(!clip.tracks.length || clip.tracks.some(t=>!/^(Upper|Lower|Third)Lid_/.test(t.name)))
+    throw Error('Non-lid channel in '+clip.name);
+}
 const actor=eagleActor(gltf,{});
 const v=(...p)=>new T.Vector3(...p);
 const camera=new T.PerspectiveCamera(58,16/9,.03,80);
@@ -52,9 +57,43 @@ const angle=T.MathUtils.radToDeg(rot.angleTo(rot2));
 console.log('Breath excursion in mm', {drift,breath}, 'skull rotation in degrees',angle);
 if (breath<3||drift>=1.5||angle>.4) throw Error('Head stabilisation failed');
 for(let i=0;i<180;i++) step({phase:'land',phaseElapsed:i/60});
-const contact=actor.motion.bones.Toe2_L.getWorldPosition(v()).y-height;
-console.log('Landing puffs', puffs, 'planted toe in mm',contact*1000);
-if(puffs.length!==2||contact>=0||contact<-.01) throw Error('Landing contact failed');
+function groundCheck(name) {
+  actor.root.updateMatrixWorld(true);
+  const node=actor.root.getObjectByName(name);
+  const points=node.geometry.attributes.position;
+  let low=Infinity, below=0;
+  const xyz=v();
+  for(let i=0;i<points.count;i++) {
+    const y=node.getVertexPosition(i,xyz).applyMatrix4(node.matrixWorld).y-height;
+    low=Math.min(low,y);
+    if (y<0) below++;
+  }
+  console.log(name, 'low in mm',low*1000, 'buried',below,'of',points.count);
+  if (low>0 || low<-.009 || below>points.count*.3) throw Error(name+' failed ground contact');
+}
+console.log('Landing puffs', puffs);
+// stage.time includes the first tick, when the land clip is at zero.
+if(puffs.length!==2 || puffs.some(p=>Math.abs(p.y-height)>1e-5 || Math.abs(p.at-1/60-contacts.land)>1/60))
+  throw Error('Landing contact failed');
+groundCheck('Scutes');
+groundCheck('Talon');
+const {Foot_L,Foot_R,LowerLid_L}=actor.motion.bones;
+const plants=[Foot_L,Foot_R].map(foot=>[foot,foot.getWorldPosition(v())]);
+let blinking=0;
+for(let i=180;i<=330;i++){
+  step({phase:'land',phaseElapsed:i/60});
+  for(const [foot,plant] of plants) {
+    if(plant.distanceTo(foot.getWorldPosition(v()))>.0002) throw Error('Bow displaced '+foot.name);
+  }
+  if(LowerLid_L.quaternion.angleTo(new T.Quaternion())>.003) blinking++;
+}
+console.log('Bow blink frames at 60 Hz',blinking);
+if(blinking<16||blinking>20) throw Error('Stretched or missing blink');
+for(let i=331;i<=570;i++) step({phase:'land',phaseElapsed:i/60});
+if(puffs.length!==4) throw Error('Missing hop contact');
+console.log('After hop');
+groundCheck('Scutes');
+groundCheck('Talon');
 for(const phase of ['stare_2','stare_1']){
   for(let i=0;i<120;i++) step({phase,phaseElapsed:1+i/60});
   const frames=[];

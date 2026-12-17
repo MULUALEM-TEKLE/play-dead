@@ -41,11 +41,14 @@ def maps(folder):
     )
     fleck = np.maximum(0, np.cos(a * 71 + np.sin(a * 43) * 2 + r * 9)) ** 6
     gold = np.exp(-(((r - 0.47) / 0.16) ** 2))
-    iris = [1 - 0.04 * gold, 0.919 - 0.16 * gold, 0.616 - 0.28 * gold]
+    iris = [1 - 0.04 * gold, 0.901 - 0.19 * gold, 0.547 - 0.29 * gold]
     iris = np.stack(iris, 2) * (0.93 + fibers + noise - 0.17 * fleck)[:, :, None]
     iris *= (0.53 + 0.47 * np.clip((r - 0.37) * 11, 0, 1))[:, :, None]
     iris *= (0.11 + 0.89 * np.clip((0.995 - r) * 9, 0, 1))[:, :, None]
-    iris *= (0.96 - 0.42 * np.clip(-y - 0.02, 0, 1))[:, :, None]
+    brow = np.clip((-y - 0.045 + 0.18 * x) / 0.53, 0, 1)
+    iris *= (1 - 0.69 * brow**1.45)[:, :, None]
+    lacuna = np.maximum(0, np.sin(a * 39 + 3.1 * np.sin(17 * a + r * 10)) - 0.55)
+    iris *= (1 - lacuna * np.exp(-((r - 0.59) / 0.16) ** 2) * 0.54)[..., None]
     write(folder / "Iris.jpg", iris)
 
     # Root at v=0. Concave barbs, a raised central rachis, worn tips and
@@ -75,7 +78,12 @@ def maps(folder):
         - 0.21 * (1 - y) ** 2
         + 0.055 * np.sin(y * 6)
     )
-    light = np.stack([vane, vane, vane, alpha], 2)
+    # The white plumage sits on a white mantle. Keep the shaft subtle
+    # and the barbs pale to the root, including the shadowed half-vane.
+    floss = np.sin(317 * w + 4 * x) + 0.52 * np.sin(541 * w - x)
+    white = 0.952 + 0.032 * fringe + 0.031 * floss + 0.029 * shaft
+    white += 0.041 * s**4 - 0.026 * (x < 0) + grain
+    light = np.stack([white, white * 0.988, white * 0.958, alpha], 2)
     # Retain low-frequency variation after the atlas is mipmapped down to
     # a couple of dozen pixels per feather. The scalloped tawny margin on
     # each covert continues the pattern of the original mantle.

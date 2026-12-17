@@ -34,9 +34,24 @@ function dress(node,light,flush) {
   node.frustumCulled=false;
   node.castShadow=node.receiveShadow=!mat.transparent;
   if (mat.map) mat.map.anisotropy=8;
+  if (mat.name==='Pupil') {
+    // The optical highlight belongs to the cornea alone.
+    mat.roughness=1;
+    mat.envMapIntensity=0;
+  }
   if (mat.name==='Iris') {
     mat.emissiveMap=mat.map;
-    mat.emissive.setScalar(.23);
+    mat.emissive.setScalar(.135);
+  }
+  if (mat.name==='OrbitalSkin') {
+    mat.onBeforeCompile=shader=>{
+      shader.vertexShader='varying vec3 lidPoint;\n'+shader.vertexShader.replace(
+        '#include <begin_vertex>','#include <begin_vertex>\n lidPoint=position;');
+      shader.fragmentShader='varying vec3 lidPoint;\n'+shader.fragmentShader.replace(
+        '#include <color_fragment>',`#include <color_fragment>
+        float pores=fract(52.982*fract(dot(floor(lidPoint*4200.),vec3(.069,.0058,.072))));
+        diffuseColor.rgb *= .72+.46*pores+.11*sin(2550.*lidPoint.z+sin(lidPoint.y*600.));`);
+    };
   }
   if (mat.name==='Nictitans') {
     node.renderOrder=2;
@@ -53,9 +68,12 @@ function dress(node,light,flush) {
         vec3 reflected = inverseTransformDirection(reflect(-viewRay,normal),viewMatrix);
         float sky = smoothstep(-.1,.38,reflected.y);
         vec3 glass = textureCube(winter,reflected,0.5).rgb;
-        float spark = pow(max(dot(reflected,normalize(vec3(.24,.57,.79))),0.),160.);
-        outgoingLight = glass*(.27+.54*sky)+vec3(1.7,1.52,1.33)*spark;
-        diffuseColor.a = .115+.21*sky+.53*spark;
+        // One reflection of the bright sky opening. Fall off at the
+        // limbus so an oblique glimpse never exposes a blue sidewall.
+        float wet = smoothstep(.27,.83,dot(viewRay,normal));
+        float spark = pow(max(dot(reflect(-viewRay,normal),normalize(vec3(-.32,.29,.91))),0.),255.) * wet;
+        outgoingLight = glass*(.17+.48*sky)+vec3(4.9,4.6,4.2)*spark;
+        diffuseColor.a = .018+wet*(.021+.141*sky)+.95*spark;
         #include <opaque_fragment>`);
     };
   }
@@ -72,7 +90,26 @@ function dress(node,light,flush) {
       float grain=fract(52.982*fract(dot(floor(p*3100.),vec3(.069,.0058,.072))))-.5;
       ${skin ? `
       float cheek = 1.-smoothstep(.006,.048,length((p.yz-vec2(.801,.226))*vec2(1.16,.94)));
-      float bill = smoothstep(.263,.34,p.z)*smoothstep(.72,.778,p.y);
+      // The fine white feathers beneath the hinge cross several UV seams.
+      // Soften the baked scales here and comb short barbs down the cheek.
+      float jaw=smoothstep(.248,.278,p.z)*(1.-smoothstep(.292,.315,p.z))
+        *smoothstep(.752,.773,p.y)*(1.-smoothstep(.780,.793,p.y));
+      float comb=abs(p.x)*1900.+p.y*620.+1.2*sin(322.*p.z+111.*abs(p.x));
+      vec3 barb=vec3(.819,.79,.725)*(.95+.044*sin(comb)+.042*grain);
+      diffuseColor.rgb=mix(diffuseColor.rgb,barb,.90*jaw);
+      // The painted keratin, cere and commissure islands are warmer
+      // than the adjacent ivory. Follow those borders through jaw motion.
+      float gold = smoothstep(.12,.46,diffuseColor.r-diffuseColor.b);
+      float bill = gold*smoothstep(.253,.269,p.z)*smoothstep(.724,.748,p.y);
+      float ridge = smoothstep(.335,.37,p.z)*(1.-smoothstep(.002,.014,abs(p.x-.001)));
+      float cere = (1.-smoothstep(.346,.357,p.z-.49*(p.y-.829)))*smoothstep(.802,.819,p.y);
+      float wear = sin(1900.*p.y+520.*p.z+1.8*sin(390.*p.z))*sin(283.*p.x+260.*p.z);
+      // Soften the reprojected UV borders in the deep part of the naris.
+      float u=(p.z-.3365)/.0089;
+      float v=(p.y-.826-.0044*u+.00065*u*u)/.0033;
+      float opening=length(vec2(u,v/clamp(1.+.21*u,.7,1.3)));
+      float pit=1.-smoothstep(.71,1.04,opening);
+      diffuseColor.rgb=mix(diffuseColor.rgb,vec3(.023,.005,.002)*(1.+.4*grain),pit);
       float white = smoothstep(.69,.75,p.y)*(1.-bill)*(1.-smoothstep(.225,.26,p.z));
       diffuseColor.rgb = mix(diffuseColor.rgb,vec3(.77,.74,.69),white*(1.-smoothstep(.025,.19,diffuseColor.r)));
       // Warm reflected light in the white throat below the shaded bill.
@@ -81,13 +118,23 @@ function dress(node,light,flush) {
       diffuseColor.rgb *= mix(vec3(1.),vec3(1.37,1.08,.82),ivory);
       diffuseColor.rgb *= 1.+grain*(.081+.084*bill);
       diffuseColor.rgb *= mix(vec3(1.),vec3(1.08,.32,.28),cheek*flush);
-      diffuseColor.rgb *= mix(vec3(1.),vec3(1.04,.92,.72),bill);
+      diffuseColor.rgb *= mix(vec3(1.),vec3(1.24,1.03,.57),bill);
+      // Above the gape the soft cere carries a broken, warm highlight.
+      float lip=smoothstep(.91,1.22,opening)*(1.-smoothstep(1.22,1.58,opening));
+      diffuseColor.rgb *= 1.+.16*lip+.055*bill*wear;
+      float hinge=1.-smoothstep(.001,.006,abs(p.z-.352-.49*(p.y-.829)));
+      diffuseColor.rgb=mix(diffuseColor.rgb,vec3(.97,.445,.018),.31*hinge*cere*bill*(1.-pit));
       ` : `
       float scale = sin(p.y*1090.+p.z*65.+3.4*sin(160.*p.x));
       diffuseColor.rgb *= .89+.08*scale+.19*grain;
       `}`);
-    if (skin) shader.fragmentShader=shader.fragmentShader.replace('#include <roughnessmap_fragment>',
-      '#include <roughnessmap_fragment>\n roughnessFactor -= .43*bill;');
+    if (skin) shader.fragmentShader=shader.fragmentShader
+      .replace('#include <roughnessmap_fragment>',`#include <roughnessmap_fragment>
+        roughnessFactor = mix(roughnessFactor,.31+.18*cere-.12*ridge+.071*wear+.089*grain,bill);`)
+      .replace('#include <opaque_fragment>',`
+        float wrap = pow(1.-clamp(dot(normal,normalize(vViewPosition)),0.,1.),3.);
+        outgoingLight += vec3(.111,.054,.008)*bill*(.18+.34*cere+wrap)*(.91+.18*wear);
+        #include <opaque_fragment>`);
   };
 }
 
@@ -103,15 +150,24 @@ function down(mesh,light,puff) {
     const d=Math.hypot(y-.836,z-.261);
     const orbit=ease(d,.017,.031);
     const cere=1-ease(z-.85*Math.max(0,y-.85),.246,.292);
-    const mask=ease(y,.59,.65)*orbit*cere;
+    const contour=ease(Math.abs(x),.041,.103);
+    const mask=ease(y,.59,.65)*orbit*cere*(.13+.87*contour);
     const ruff=1-ease(y,.688,.821);
-    const length=.004+.013*ruff+.004*(1-ease(z,.13,.24));
+    const length=.003+.011*ruff*(.3+.7*contour)+.003*(1-ease(z,.13,.24));
     outerSkin[i]=Number(mask>.01);
     furParamsArr.set([.73*mask,length,.1,.48],i*4);
     furCombArr.set([(2.5-1.5*ruff)*x,-.23-1.6*ruff,-1+.88*ruff],i*3);
   }
   const coat=buildBearStrands(mesh,{outerSkin,weldedNormals:n.array,furParamsArr,furCombArr,
     hasAuthoredMask:false},light,{isHeadMesh:true,rootsPerM2:176000,widthScale:.72,singleTriangle:true,puff});
+  // Down is white to the base. Keep the longer backlit filaments at
+  // the contour while letting the painted vanes carry the interior.
+  const material=coat.mesh.material;
+  material.vertexShader=material.vertexShader
+    .replace('mix(0.19,1.17,t)', 'mix(.82,1.09,t)')
+    .replace('vec3 pigment = textureLod(uCoat, aUV, 0.65).rgb;',
+      'vec3 pigment = max(vec3(.56,.55,.53),textureLod(uCoat, aUV, .65).rgb);')
+    .replace('float scatter = edge', 'float scatter = t * edge');
   mesh.parent.add(coat.mesh);
   return coat.stats;
 }
@@ -220,9 +276,9 @@ export function eagleActor(gltf,light) {
       skull.rotateY(rad((left?-2.78:-.8)*peck));
       sample(clips.blush,age-.27,fluster,/^(Hackle|Ruff|UpperLid|LowerLid)/);
     }
-    const blink=bump(2.42,2.52,2.71)+bump(5.04,5.13,5.29)+bump(9.22,9.34,9.54);
-    if(blink>0) sample(clips.blink,.13,blink);
-    if(visit.membrane>0) sample(clips.third,.13,visit.membrane);
+    const blinkAge=visit.blinkAge??(t-(t<4?2.42:t<8?5.04:9.22));
+    if(blinkAge>=0 && blinkAge<.32) sample(clips.blink,blinkAge,1,/^(Upper|Lower)Lid_/);
+    if(visit.membrane>0) sample(clips.third,.13,visit.membrane,/^ThirdLid_/);
     // Small ocular refixations sit inside the two long head holds.
     const seek=(ease(t,6.08,6.093)-ease(t,6.19,6.203))
       -(ease(t,6.82,6.827)-ease(t,6.921,6.928));
