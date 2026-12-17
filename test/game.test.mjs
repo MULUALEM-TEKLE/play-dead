@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { BearRoundEngine, ROUND_PHASES as P, isPulseReadingValid } from '../src/game/bear-round.mjs';
+import { BearRoundEngine, ROUND_PHASES as P, isPulseReadingValid, talkCalibration } from '../src/game/bear-round.mjs';
 import { SimulatedSignalSource } from '../src/signal/simulated-source.mjs';
 import { SmartSpectraSignalMapper } from '../src/signal/sdk-mapper.mjs';
 import { HOLD_GRACE_SEC } from '../src/signal/signal-types.mjs';
@@ -30,6 +30,8 @@ test('both holds discard the full lag and activity window, including a partial f
     assert.equal(engine.breathViolationSec,0);
     s.breath.activity = 1;
     engine.step(0.2,s);
+    engine.step(0.2,s);
+    assert.equal(engine.outcome,null);
     engine.step(0.2,s);
     assert.equal(engine.phase,P.FAIL_OFFENDED);
   }
@@ -86,7 +88,7 @@ test('same tune record shape, early failure has insufficient evidence on replay'
   };
   const rows = Array.from({length:7},(_,i)=>({...row,tMs:100*i,event:i===0?'phase_change':'sample'}));
   rows.push({...row,tMs:645,event:'judgement',judgement:{outcome:'fail'}});
-  assert.deepEqual(replayJudgements(rows),{changed:1,results:[{phase:'sniff_1',before:'fail',after:'waiting'}]});
+  assert.deepEqual(replayJudgements(rows),{talkReliable:false,changed:1,results:[{phase:'sniff_1',before:'fail',after:'waiting'}]});
 });
 
 test('blink packets preserve a complete short blink, ignore an unstable detection and avoid double counts', () => {
@@ -218,4 +220,88 @@ test('ground heights use triangle interpolation and both kinds of prints clear o
   trail.reset();
   assert.ok(map.every(v=>v===128));
   trail.dispose();
+});
+
+function holdEngine(phase, baseline = {}) {
+  const engine = new BearRoundEngine();
+  engine.startRound({ pulseBpm:71, breathThreshold:0.435, ...baseline });
+  engine.phase = phase;
+  engine.phaseElapsed = HOLD_GRACE_SEC;
+  return engine;
+}
+
+test('breath fails only above the margin for 0.5 s; the exhale flag and one spike never fail', () => {
+  const s = input();
+  // Camera test 3: exhale flag with activity under the threshold failed a sniff.
+  let engine = holdEngine(P.SNIFF_1);
+  Object.assign(s.breath,{ activity:0.404, exhaling:true });
+  for (let i=0; i<20; i++) engine.step(0.1,s);
+  assert.equal(engine.outcome,null);
+  // At the threshold, or just over it but under 1.1×, never fails.
+  engine = holdEngine(P.SNIFF_1);
+  Object.assign(s.breath,{ activity:0.46, exhaling:false });
+  for (let i=0; i<20; i++) engine.step(0.1,s);
+  assert.equal(engine.outcome,null);
+  // Spikes over 1.1× that drop under the threshold between them never add up.
+  engine = holdEngine(P.SNIFF_1);
+  for (let i=0; i<20; i++) {
+    s.breath.activity = i % 4 < 3 ? 0.6 : 0.3;
+    engine.step(0.1,s);
+  }
+  assert.equal(engine.outcome,null);
+  // A sustained breath over 1.1× for 0.5 s fails.
+  engine = holdEngine(P.SNIFF_2);
+  s.breath.activity = 0.6;
+  for (let i=0; i<4; i++) engine.step(0.1,s);
+  assert.equal(engine.outcome,null);
+  engine.step(0.1,s);
+  assert.equal(engine.outcome,'failed');
+  assert.match(engine.causeOfLife,/breathed/);
+});
+
+test('talk calibration: unreliable talk only warns; reliable talk warns once, then fails after 0.8 s', () => {
+  assert.equal(talkCalibration({ talkHits:80, talkFrames:100, calmHits:19, calmFrames:100 }).reliable,false);
+  assert.equal(talkCalibration({ talkHits:0, talkFrames:50, calmHits:7, calmFrames:100 }).reliable,false);
+  assert.equal(talkCalibration({ talkHits:74, talkFrames:100, calmHits:5, calmFrames:100 }).reliable,true);
+  assert.equal(talkCalibration({}).reliable,false);
+  const s = input();
+  s.face.talk = { detected:true, quality:90 };
+  s.breath.activity = 0;
+  let engine = holdEngine(P.CHEST_LISTEN, { talkReliable:false, breathOnlyMode:true });
+  for (let i=0; i<30; i++) engine.step(0.1,s);
+  assert.equal(engine.outcome,null);
+  assert.ok(engine.drainEvents().some(e=>e.reason==='shh_talk'));
+  engine = holdEngine(P.SNIFF_1, { talkReliable:true });
+  for (let i=0; i<7; i++) engine.step(0.1,s);
+  assert.equal(engine.getSnapshot(s).shh,false);
+  engine.step(0.1,s);
+  assert.equal(engine.outcome,null);
+  assert.equal(engine.getSnapshot(s).shh,true);
+  for (let i=0; i<8; i++) engine.step(0.1,s);
+  assert.equal(engine.outcome,'failed');
+  assert.match(engine.causeOfLife,/talked/);
+});
+
+test('warm-up sets talk reliability from talk-step and calm-step hit rates', () => {
+  const engine = new BearRoundEngine();
+  engine.warmup.talkFrames = 50; engine.warmup.talkDetectedCount = 0;
+  engine.warmup.calmFrames = 300; engine.warmup.calmTalkHits = 23;
+  engine._finalizeBreathCalibrationFromWarmup();
+  assert.equal(engine.baseline.talkReliable,false);
+  engine.warmup.talkDetectedCount = 40; engine.warmup.calmTalkHits = 10;
+  engine._finalizeBreathCalibrationFromWarmup();
+  assert.equal(engine.baseline.talkReliable,true);
+});
+
+test('a chest listen stops waiting after 20 s of pulse pauses and goes on by breath only', () => {
+  const s = input();
+  s.face.talk = { detected:false, quality:90 };
+  s.pulseJudgingReady = false;
+  s.pulse = { ...s.pulse, stable:false, quality:0 };
+  const engine = holdEngine(P.CHEST_LISTEN);
+  for (let i=0; i<200 && !engine.listenBreathOnly; i++) engine.step(0.1,s);
+  assert.equal(engine.listenBreathOnly,true);
+  for (let i=0; i<150 && engine.phase===P.CHEST_LISTEN; i++) engine.step(0.1,s);
+  assert.equal(engine.phase,P.BREATHE_PAUSE_2);
+  assert.equal(engine.outcome,null);
 });

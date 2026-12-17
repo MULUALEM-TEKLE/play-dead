@@ -2,7 +2,7 @@
 // the player's response to the old verdict and cannot complete a new trial.
 import { readFileSync } from 'node:fs';
 import { pathToFileURL } from 'node:url';
-import { BearRoundEngine, ROUND_PHASES as P, getChannelReadiness } from '../src/game/bear-round.mjs';
+import { BearRoundEngine, ROUND_PHASES as P, getChannelReadiness, talkCalibration } from '../src/game/bear-round.mjs';
 
 function frame(row) {
   const { face, breath, pulse, quality, diagnostics } = row;
@@ -41,11 +41,31 @@ export function checkSecondSniff(rows) {
   };
 }
 
+const cause = reason => /talk/i.test(reason) ? 'talk' : /breath/i.test(reason) ? 'breath'
+  : /heart/i.test(reason) ? 'heart' : /smil/i.test(reason) ? 'smile' : undefined;
+
+// Talk calibration from the log's start check and warm-up, with the same rule as the game.
+export function talkFromWarmup(rows) {
+  const c = { talkHits: 0, talkFrames: 0, calmHits: 0, calmFrames: 0 };
+  for (const r of rows) {
+    if (r.event !== 'sample' || !r.quality?.faceReady) continue;
+    if (r.phase !== P.TUNE_WARMUP && r.phase !== P.START_CHECK) continue;
+    if (r.askedFor === 'talk') { c.talkFrames++; if (r.face?.talk) c.talkHits++; }
+    else if (r.askedFor === 'breathe_normally' || r.askedFor === 'hold_breath') {
+      c.calmFrames++; if (r.face?.talk) c.calmHits++;
+    }
+  }
+  return talkCalibration(c);
+}
+
+// Pauses are not verdicts: the replay goes on through them and stops only at
+// a fail, pass or survived hold in the log.
 export function replayJudgements(rows) {
   const engine = new BearRoundEngine();
   engine.beginStartCheck();
+  const talkReliable = talkFromWarmup(rows).reliable;
   const results = [];
-  let active, lastTime, packets;
+  let active, lastTime, packets, talkWarned = false;
   for (const row of rows) {
     if (!row.quality) continue;
     const signal = frame(row);
@@ -53,25 +73,36 @@ export function replayJudgements(rows) {
         (row.phase === P.TUNE_WARMUP && ['breathe_normally', 'still_for_pulse'].includes(row.askedFor)))) {
       engine.step(0.1, signal);
     }
+    if (row.event === 'phase_change' && row.phase === P.APPROACH) talkWarned = false;
     if (row.event === 'phase_change' && [P.SNIFF_1, P.SNIFF_2, P.CHEST_LISTEN].includes(row.phase)) {
-      engine.startRound({ breathThreshold: row.breath.threshold });
+      if (active === row.phase) {
+        // The hold restarted after a pause: restart the new engine's hold too.
+        if (!engine.outcome) Object.assign(engine, { phase: active, phaseElapsed: 0, currentHoldWindowSec: 0 });
+        lastTime = row.tMs;
+        continue;
+      }
+      engine.startRound({ breathThreshold: row.breath.threshold, talkReliable });
+      engine.talkWarned = talkWarned;
       engine.phase = active = row.phase;
       lastTime = row.tMs;
       packets = new Map();
     }
-    if (!active || row.phase !== active) continue;
+    if (!active || (row.phase !== active && !row.phase?.startsWith(active))) continue;
     const elapsed = (row.tMs - lastTime) / 1000;
     lastTime = row.tMs;
-    if (engine.phase === active && elapsed > 0) engine.step(elapsed, signal);
+    if (row.phase === active && engine.phase === active && elapsed > 0) engine.step(elapsed, signal);
+    talkWarned = engine.talkWarned;
     if (active === P.CHEST_LISTEN) {
       packets.set(row.diagnostics.groupCounts.cardioPulseRate,
         [row.quality.pulseReady, getChannelReadiness(signal).pulseReady]);
     }
-    if (row.event !== 'judgement') continue;
+    if (row.event !== 'judgement' || row.judgement.outcome === 'pause_weak') continue;
     const before = row.judgement.outcome;
     const after = engine.outcome === 'failed' ? 'fail' : engine.phase === active ? 'waiting'
       : active === P.CHEST_LISTEN ? 'pass' : 'hold_survived';
     const result = { phase: active, before, after };
+    if (before === 'fail' && cause(row.judgement.reason)) result.beforeCause = cause(row.judgement.reason);
+    if (after === 'fail') result.afterCause = cause(engine.causeOfLife);
     if (packets.size) {
       result.packets = packets.size;
       result.acceptedBefore = [...packets.values()].filter(([old]) => old).length;
@@ -80,7 +111,7 @@ export function replayJudgements(rows) {
     results.push(result);
     active = null;
   }
-  return { changed: results.filter(r => r.before !== r.after).length, results };
+  return { talkReliable, changed: results.filter(r => r.before !== r.after).length, results };
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {

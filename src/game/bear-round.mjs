@@ -124,8 +124,17 @@ export const DEFAULT_CONFIG = Object.freeze({
 
   // Judging thresholds (breathActivityThreshold is calibrated from player's own calm breath)
   breathActivityThreshold: 0.42,
-  breathFailSustainSec: 0.35,
+  // A breath fail needs the activity to stay at or above margin × threshold
+  // for the whole sustain time. It resets only when activity drops below the
+  // threshold itself, so a single spike or the exhale flag never counts.
+  breathFailMargin: 1.1,
+  breathFailSustainSec: 0.5,
   faceFailSustainSec: 0.45,
+  // Talk needs a longer signal. The first one in a round is a warning.
+  talkFailSustainSec: 0.8,
+  shhShowSec: 1.6,
+  // After this much waiting for a pulse, one listen judges by breath only.
+  listenPulsePauseCapSec: 20,
   pulseHighDeltaBpm: 15,
   pulseCalmDeltaBpm: 8,
   pulseFailSustainSec: 3.0,
@@ -198,6 +207,18 @@ export function computeBreathThresholdFromWarmup(breatheSamples, holdSamples) {
   return Math.round(clamp(midpoint, 0.16, 0.72) * 1000) / 1000;
 }
 
+/**
+ * Decide whether talk detection can be trusted for this player.
+ * Calm hits come from the breathe and hold steps, talk hits from the talk step.
+ * Unknown (no talk step) is treated as unreliable: talk then only warns.
+ */
+export function talkCalibration({ talkHits = 0, talkFrames = 0, calmHits = 0, calmFrames = 0 } = {}) {
+  const talkRate = talkFrames > 0 ? talkHits / talkFrames : null;
+  const calmRate = calmFrames > 0 ? calmHits / calmFrames : null;
+  const reliable = talkRate !== null && calmRate !== null && talkRate >= 0.5 && calmRate <= 0.1;
+  return { talkRate, calmRate, reliable };
+}
+
 export class BearRoundEngine {
   constructor(config = {}) {
     this.config = { ...DEFAULT_CONFIG, ...config };
@@ -241,6 +262,7 @@ export class BearRoundEngine {
       chestOk: false,
       stillnessOk: false,
       faceOk: false,
+      talkReliable: false,
       guidanceLine: 'Sit in front of the screen so I can see your face and chest.',
     };
 
@@ -286,6 +308,9 @@ export class BearRoundEngine {
       holdMedian: null,
       smilePeak: 0,
       talkDetectedCount: 0,
+      talkFrames: 0,
+      calmTalkHits: 0,
+      calmFrames: 0,
       pulseStillSamples: [],
       pulseStillMedian: null,
       pulseStillFirstSec: null,
@@ -307,6 +332,10 @@ export class BearRoundEngine {
     this.smileViolationSec = 0;
     this.talkViolationSec = 0;
     this.pulseViolationSec = 0;
+    this.talkWarned = false;
+    this.shhSec = 0;
+    this.listenPulsePauseSec = 0;
+    this.listenBreathOnly = false;
 
     // Cumulative hold safety tracking (never > 8.0 s!)
     this.currentHoldWindowSec = 0;
@@ -379,6 +408,7 @@ export class BearRoundEngine {
       chestOk: false,
       stillnessOk: false,
       faceOk: false,
+      talkReliable: false,
       guidanceLine: 'Sit in front of the screen so I can see your face and chest.',
     };
     this._recordEvent({ type: 'phase_change', phase: this.phase, reason: 'start_check_begin' });
@@ -402,7 +432,9 @@ export class BearRoundEngine {
    * Begin the guided tune warm-up (40 s breath/face + 30 s pulse still check).
    */
   beginTuneWarmup() {
+    const { calmFrames, calmTalkHits } = this.warmup;
     this._resetWarmupState();
+    Object.assign(this.warmup, { calmFrames, calmTalkHits });
     this.warmup.active = true;
     this.phase = ROUND_PHASES.TUNE_WARMUP;
     this.phaseElapsed = 0;
@@ -564,6 +596,8 @@ export class BearRoundEngine {
     this.pulseViolationSec = 0;
     if (nextPhase === ROUND_PHASES.CHEST_LISTEN) {
       this.bearInterest = 1.0;
+      this.listenPulsePauseSec = 0;
+      this.listenBreathOnly = false;
     }
     this._recordEvent({ type: 'phase_change', phase: nextPhase, reason: 'transition' });
   }
@@ -606,6 +640,7 @@ export class BearRoundEngine {
   step(dtSec, signal) {
     const dt = clamp(dtSec, 0, 0.25);
     if (!signal) return this.getSnapshot(null);
+    this.shhSec = Math.max(0, this.shhSec - dt);
 
     if (this.phase === ROUND_PHASES.CONSENT || this.phase === ROUND_PHASES.RESULT) {
       return this.getSnapshot(signal);
@@ -693,8 +728,14 @@ export class BearRoundEngine {
     }
 
     if (this.phase === ROUND_PHASES.CHEST_LISTEN && this.reading && !this.baseline.breathOnlyMode &&
-        this.pulseAge >= PULSE_PAUSE_SEC - 1e-8) {
+        !this.listenBreathOnly && this.pulseAge >= PULSE_PAUSE_SEC - 1e-8) {
       this.pulseViolationSec = 0;
+      this.listenPulsePauseSec += dt;
+      if (this.listenPulsePauseSec >= this.config.listenPulsePauseCapSec) {
+        // ponytail: waiting longer only frustrates; this listen goes on by breath only.
+        this.listenBreathOnly = true;
+        this._recordEvent({ type: 'listen_breath_only', phase: this.phase, reason: 'pulse_wait_cap' });
+      }
       this._enterWeakPause({ ...signal, validation: {} }, 'Keep your head still. The bear is waiting for a pulse.', 60);
       return this.getSnapshot(signal);
     }
@@ -850,6 +891,11 @@ export class BearRoundEngine {
     this.baseline.totalCheckSec += dt;
 
     this.baseline.livePulseBpm = this.heldPulse;
+    // Calm frames for the talk calibration: any talk hit here is a false one.
+    if (faceReady) {
+      this.warmup.calmFrames += 1;
+      if (signal.face?.talk?.detected) this.warmup.calmTalkHits += 1;
+    }
     if (this.newPulse && val.stillnessOk !== false && !signal.face?.talk?.detected) {
       this.baseline.pulseSamples.push(signal.pulse.bpm);
       this.baseline.pulseBpm = median(this.baseline.pulseSamples);
@@ -965,6 +1011,11 @@ export class BearRoundEngine {
     this.warmup.totalElapsedSec += dt;
     this.phaseElapsed = this.warmup.stepElapsedSec;
 
+    if (step.kind === 'breathe' || step.kind === 'hold') {
+      this.warmup.calmFrames += 1;
+      if (signal.face?.talk?.detected) this.warmup.calmTalkHits += 1;
+    }
+
     const settledInStep = this.warmup.stepElapsedSec >= (step.kind === 'hold' ? HOLD_GRACE_SEC : 1);
     const calmPulse = this.newPulse && signal.validation?.stillnessOk !== false && !signal.face?.talk?.detected;
     if (step.kind === 'breathe' && settledInStep && Number.isFinite(signal.breath?.activity)) {
@@ -975,8 +1026,9 @@ export class BearRoundEngine {
       if (signal.face.smile.score > this.warmup.smilePeak) {
         this.warmup.smilePeak = Math.round(signal.face.smile.score * 1000) / 1000;
       }
-    } else if (step.kind === 'talk' && signal.face?.talk?.detected) {
-      this.warmup.talkDetectedCount += 1;
+    } else if (step.kind === 'talk') {
+      this.warmup.talkFrames += 1;
+      if (signal.face?.talk?.detected) this.warmup.talkDetectedCount += 1;
     } else if (step.kind === 'pulse_still') {
       if (signal.validation?.ok) {
         this.warmup.pulseStillCleanOkSec += dt;
@@ -1051,6 +1103,12 @@ export class BearRoundEngine {
     this.baseline.breathThreshold = calThreshold;
     this.baseline.calmBreathActivity = this.warmup.breatheMedian;
     this.baseline.thresholdSource = 'tune_warmup';
+    this.baseline.talkReliable = talkCalibration({
+      talkHits: this.warmup.talkDetectedCount,
+      talkFrames: this.warmup.talkFrames,
+      calmHits: this.warmup.calmTalkHits,
+      calmFrames: this.warmup.calmFrames,
+    }).reliable;
   }
 
   _stepHoldSniff(dt, signal, plannedDurationSec, nextPhase) {
@@ -1068,21 +1126,20 @@ export class BearRoundEngine {
 
     const threshold = this.getActiveBreathThreshold();
     const activity = signal.breath?.activity ?? 0;
-    const breathing = Boolean(signal.breath?.exhaling) || activity >= threshold;
 
     // Do not integrate any part of the window that predates the hold.
     const observed = Math.min(dt, Math.max(0, this.phaseElapsed - HOLD_GRACE_SEC));
-    if (breathing) {
+    if (activity >= threshold * this.config.breathFailMargin) {
       this.breathViolationSec += observed;
-      if (this.breathViolationSec >= this.config.breathFailSustainSec) {
+      if (this.breathViolationSec >= this.config.breathFailSustainSec - 1e-9) {
         this._triggerFail('breathed on the bear.', {
           metricValue: Math.round(activity * 1000) / 1000,
           threshold,
         });
         return;
       }
-    } else {
-      this.breathViolationSec = Math.max(0, this.breathViolationSec - dt * 1.5);
+    } else if (activity < threshold) {
+      this.breathViolationSec = 0;
     }
 
     this._checkFaceGiveaways(dt, signal);
@@ -1115,7 +1172,7 @@ export class BearRoundEngine {
           return;
         }
       }
-    } else if (!this.baseline.breathOnlyMode) {
+    } else if (!this.baseline.breathOnlyMode && !this.listenBreathOnly) {
       // Wait for new evidence. No interest drain or accumulated penalty.
       this.pulseViolationSec = 0;
       return;
@@ -1151,15 +1208,22 @@ export class BearRoundEngine {
 
     if (face.talk?.detected && face.talk.quality >= 50) {
       this.talkViolationSec += dt;
-      if (this.talkViolationSec >= this.config.faceFailSustainSec) {
-        this._triggerFail('talked to the bear.', {
-          metricValue: 1,
-          threshold: 1,
-        });
-        return true;
+      if (this.talkViolationSec >= this.config.talkFailSustainSec - 1e-9) {
+        this.talkViolationSec = 0;
+        // Unreliable talk detection never fails; the first real talk only warns.
+        if (this.baseline.talkReliable && this.talkWarned) {
+          this._triggerFail('talked to the bear.', {
+            metricValue: 1,
+            threshold: 1,
+          });
+          return true;
+        }
+        this.talkWarned = true;
+        this.shhSec = this.config.shhShowSec;
+        this._recordEvent({ type: 'warning', phase: this.phase, reason: 'shh_talk' });
       }
     } else {
-      this.talkViolationSec = Math.max(0, this.talkViolationSec - dt * 1.5);
+      this.talkViolationSec = 0;
     }
 
     return false;
@@ -1327,7 +1391,7 @@ export class BearRoundEngine {
 
   getSnapshot(signal) {
     const prompt = this.getPromptInfo();
-    const waitingForPulse = !this.baseline.breathOnlyMode && this.reading &&
+    const waitingForPulse = !this.baseline.breathOnlyMode && !this.listenBreathOnly && this.reading &&
       (this.phase === ROUND_PHASES.CHEST_LISTEN_WARN || this.phase === ROUND_PHASES.CHEST_LISTEN);
     if (waitingForPulse && getChannelReadiness(signal).faceReady) {
       prompt.headline = this.heldPulse == null ? 'No pulse reading' : this.pausedWeakSignal ? 'Reading paused' : 'Reading…';
@@ -1410,6 +1474,9 @@ export class BearRoundEngine {
       failedStare: this.failedStare,
       staresSurvived: this.staresSurvived,
       waitingForPulse,
+      shh: this.shhSec > 0,
+      talkReliable: this.baseline.talkReliable,
+      listenBreathOnly: this.listenBreathOnly,
       reading: this.reading,
       displayPulse: this.baseline.breathOnlyMode ? null : this.heldPulse,
       outcome: this.outcome,
