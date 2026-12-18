@@ -17,7 +17,7 @@ Mulualem Tekle made Play Dead. The [MIT licence](../LICENSE) covers original cod
 | `gravelly_sand_diff.webp` | [Gravelly Sand](https://polyhaven.com/a/gravelly_sand), Dario Barresi | Poly Haven CC0 |
 | `marble_cliff_05_diff.webp` and `marble_cliff_05_nor_gl.webp` | [Marble Cliff 05](https://polyhaven.com/a/marble_cliff_05), Amal Kumar | Poly Haven CC0 |
 | `rock_boulder_dry_diff.webp` and `rock_boulder_dry_nor_gl.webp` | [Rock Boulder Dry](https://polyhaven.com/a/rock_boulder_dry), Dimitrios Savva and Rico Cilliers | Poly Haven CC0 |
-| Interface, icons, framing guide, simulated silhouette and fonts | Original CSS, inline SVG and Canvas. System stacks use Apple system UI, BlinkMacSystemFont, SF Pro Text, Helvetica Neue, Georgia, Iowan Old Style, Palatino Linotype, SFMono-Regular, Menlo and generic serif, sans-serif, ui-monospace or monospace fallbacks. | MIT code. Fonts are supplied and licensed by the user’s system. No font files are bundled. |
+| Interface, icons, framing guide, simulated silhouette and fonts | Original CSS, inline SVG and Canvas. System stacks use Apple system UI, BlinkMacSystemFont, SF Pro Text, Helvetica Neue, Georgia, Iowan Old Style, Palatino Linotype, SFMono-Regular, Menlo and generic serif, sans-serif, ui-monospace or monospace fallbacks. | MIT code. Fonts are supplied and licensed by the user’s system. The optional contact sheets use macOS Helvetica Neue and Arial Bold. No font files are bundled. |
 | [Three gameplay stills](stills/) | Original simulated captures of the bear sniff, touchdown and eagle inspection. No camera images. | Rights reserved subject to the artwork credits above, including Sierra Water by Rehan, CC BY 4.0. |
 
 The seven Poly Haven maps in [the valley folder](../assets/valley/) came through [Sierra Water’s asset credits](../licenses/sierra-water-CREDITS.md), transcoded to WebP. Its other demo content is not bundled.
@@ -60,6 +60,6 @@ The [source ledger](../assets/sound/SOURCES.md) gives the prompt and three reque
 
 ## Software
 
-[Three.js](https://github.com/mrdoob/three/blob/dev/LICENSE), [Electron](https://github.com/electron/electron/blob/main/LICENSE) and [esbuild](https://github.com/evanw/esbuild/blob/main/LICENSE.md) use MIT licences.
+[Three.js](https://github.com/mrdoob/three.js/blob/r175/LICENSE), [Electron](https://github.com/electron/electron/blob/main/LICENSE) and [esbuild](https://github.com/evanw/esbuild/blob/main/LICENSE.md) use MIT licences.
 
 [@smartspectra/node-sdk 3.5.0](https://www.npmjs.com/package/@smartspectra/node-sdk/v/3.5.0) is proprietary to Presage Security, Inc. Its npm licence field points to the package’s LICENSE and [Presage terms, Part D](https://presagetech.com/legal/terms-of-service). Section 29 permits integrating the SDK and distributing it as part of an app subject to those terms. This repository declares a dependency. Each install fetches the package from npm. No SDK binaries, model cache, credentials, trademark rights or standalone SDK redistribution rights are included. See the [live play terms and privacy notice](../README.md#privacy-and-consent).

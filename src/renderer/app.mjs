@@ -429,11 +429,14 @@ async function startWithCamera() {
     return;
   }
   liveConsent.disabled = true;
+  // Keep a pending system permission request from racing a switch to the keyboard.
+  els.btnStartSimulated.disabled = true;
   els.btnStartCamera.disabled = true;
   els.btnStartCamera.textContent = 'Starting Camera...';
   const res = await api.startLiveCamera().catch(() => ({
     ok: false, error: 'The camera service did not respond. Try again or play in simulated mode.',
   }));
+  els.btnStartSimulated.disabled = false;
   if (attempt !== cameraAttempt) return;
   if (!res || !res.ok) {
     resetLiveConsent();
@@ -576,7 +579,9 @@ function syncScreens(snap) {
   updateModeBadges(Boolean(snap.signal?.cameraActive));
 
   if (isCheck) {
-    setTextIfChanged($('source-note'), activeSourceKind === 'sdk'
+    const simulated = activeSourceKind === 'simulated';
+    setTextIfChanged($('title-start-check'), simulated ? 'Keyboard practice' : 'Get comfy in front of the camera');
+    setTextIfChanged($('source-note'), !simulated
       ? 'Live camera · Images stay on this Mac. Presage shares measurements with Anthropic for AI Insights.'
       : 'Simulated signals · This is a drawing. The camera is off.');
     const b = snap.baseline;
@@ -594,13 +599,15 @@ function syncScreens(snap) {
     setCheckClass(els.svgHeadGroup, b.faceOk && b.distanceOk);
     setCheckClass(els.svgChestGroup, b.chestOk);
 
-    const firstFix = !b.lightOk ? 'Too dark: face a lamp or window'
+    const firstFix = simulated ? 'Setting up simulated signals…'
+      : !b.lightOk ? 'Too dark: face a lamp or window'
       : !framed ? 'Move back a little'
       : !b.stillnessOk ? 'Hold still a moment'
       : 'Finding your pulse... keep still';
-    setTextIfChanged(els.checkHintBar, b.ready
-      ? b.pulseBpm !== null ? `Got you. Your calm heart: ${b.pulseBpm} bpm.` : 'Got you. Breath only today.'
-      : firstFix);
+    const readyHint = b.pulseBpm === null ? 'Ready for breath-only play.'
+      : simulated ? `Ready. Simulated pulse: ${b.pulseBpm} bpm.`
+      : `Got you. Your calm heart: ${b.pulseBpm} bpm.`;
+    setTextIfChanged(els.checkHintBar, b.ready ? readyHint : firstFix);
 
     // Numbers live behind "details".
     const shownPulse = b.livePulseBpm ?? b.pulseBpm;

@@ -84,6 +84,11 @@ body {
   pointer-events: none;
 }
 
+/* Keep Stop Camera reachable through the setup and result overlays. */
+body:not(.playing) .top-hud:has(#btn-stop-camera:not(.hidden)) {
+  z-index: 35;
+}
+
 .hud-left,
 .hud-right {
   display: flex;
