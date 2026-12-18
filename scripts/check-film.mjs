@@ -39,8 +39,8 @@ function check(label, width, height, crop) {
     const [w, h] = crop;
     const args = ['-threads', '3', '-i', file, '-filter_complex_threads', '2',
       '-filter_complex', '[0:v]split[v][b];[b]crop=' + crop.join(':') + ',format=gray[badge]',
-      '-map', '[v]', '-fps_mode', 'passthrough', '-f', 'framemd5', 'pipe:1',
-      '-map', '[badge]', '-fps_mode', 'passthrough', '-f', 'rawvideo', badge];
+      '-map', '[v]', '-threads:v', '1', '-fps_mode', 'passthrough', '-f', 'framemd5', 'pipe:1',
+      '-map', '[badge]', '-threads:v', '1', '-fps_mode', 'passthrough', '-f', 'rawvideo', badge];
     const lines = run('ffmpeg', args).split('\n');
     assert(lines.includes('#tb 0: 1/60'));
     const records = lines.filter(line => line.startsWith('0,')).map(line => line.split(','));
@@ -48,21 +48,31 @@ function check(label, width, height, crop) {
     const pixels = readFileSync(badge);
     const size = w * h;
     assert.equal(pixels.length, size * records.length);
-    let maxChange = 0;
+    // Compare the lettering by normalized correlation. Encoding can change
+    // luminance or contrast, especially around small type in the 720p copy.
+    let minCorrelation = 1;
     for (const [i, [, , pts, duration]] of records.entries()) {
       assert.equal(Number(pts), i);
       assert.equal(Number(duration), 1);
-      let sum = 0;
-      for (let j = 0; j < size; j++) sum += Math.abs(pixels[i * size + j] - pixels[j]);
-      maxChange = Math.max(maxChange, sum / size);
+      let x = 0, y = 0, xx = 0, yy = 0, xy = 0;
+      for (let j = 0; j < size; j++) {
+        const a = pixels[j], b = pixels[i * size + j];
+        x += a;
+        y += b;
+        xx += a * a;
+        yy += b * b;
+        xy += a * b;
+      }
+      const norm = Math.sqrt((xx - x * x / size) * (yy - y * y / size));
+      minCorrelation = Math.min(minCorrelation, (xy - x * y / size) / norm);
     }
     console.log('Unique', unique.size + '/' + records.length, 'PTS 0..' + (records.length - 1),
-      'step 1/60, max badge change', maxChange.toFixed(3), '/ 255');
+      'step 1/60, minimum badge correlation', minCorrelation.toFixed(4));
     assert.equal(records.length, Number(video.nb_frames));
     assert.equal(unique.size, records.length);
     if (simulated) {
       assert.equal(records.length, JSON.parse(readFileSync(prefix + '.json')).frames);
-      assert(maxChange < 8);
+      assert(minCorrelation > 0.9);
     }
     return records.length;
   } finally {
