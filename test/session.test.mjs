@@ -88,8 +88,15 @@ test('session file allowlist strips extra fields and rejects reordered or trunca
   data.samples[0].validation.hint = 'sensitive';
   data.samples[1].face.landmarks = ['sensitive'];
   data.samples[2].pulse.bpm = 'sensitive';
+  data.samples[3].breath.traceValue = 0.375;
+  data.samples[4].breath.traceValue = -87;
+  data.samples[5].pulse.traceValue = 0.5;
   data.session = 'sensitive';
-  assert.ok(!JSON.stringify(cleanSession(data)).includes('sensitive'));
+  const cleaned = cleanSession(data);
+  assert.ok(!JSON.stringify(cleaned).includes('sensitive'));
+  assert.equal(cleaned.samples[3].breath.traceValue, 0.375);
+  assert.equal(cleaned.samples[4].breath.traceValue, -1);
+  assert.ok(!('traceValue' in cleaned.samples[5].pulse));
   assert.throws(() => replaySession({ ...data, ticks: data.ticks + 1 }));
   data.samples[4].tick = 0;
   assert.throws(() => cleanSession(data));

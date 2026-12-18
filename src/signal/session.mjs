@@ -20,6 +20,9 @@ function sample(frame, tick) {
     diagnostics: { groupCounts: { cardioPulseRate: number(frame.diagnostics?.groupCounts?.cardioPulseRate) } },
     breath: {
       rateBpm: number(breath.rateBpm), activity: number(breath.activity),
+      // The chest drives the player's eye and jacket. Retain only the
+      // bounded displacement the scene uses, with no pulse waveform.
+      traceValue: Number.isFinite(breath.traceValue) ? Math.max(-1, Math.min(1, breath.traceValue)) : null,
       exhaling: !!breath.exhaling, holding: !!breath.holding,
       quality: number(breath.quality), stable: !!breath.stable,
     },
