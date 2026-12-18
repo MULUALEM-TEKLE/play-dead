@@ -171,7 +171,7 @@ test('translateSdkError gives plain-English guidance for permission, network, ke
   assert.match(translateSdkError('PERMISSION_DENIED'), /System Settings/i);
   assert.match(translateSdkError(5, 'network down'), /internet/i);
   assert.match(translateSdkError(2, 'invalid key'), /refused the API key/i);
-  assert.match(translateSdkError(4, 'no credits'), /quota or credits/i);
+  assert.match(translateSdkError(4, 'no credits'), /no credits left/i);
   assert.match(translateSdkError(7, 'busy'), /camera could not open/i);
 });
 

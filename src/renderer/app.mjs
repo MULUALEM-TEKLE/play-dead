@@ -59,7 +59,6 @@ const els = {
   keyStatusRow: $('key-status-row'),
   consentError: $('consent-error'),
   consentErrorMsg: $('consent-error-msg'),
-  btnConsentFallbackSim: $('btn-consent-fallback-sim'),
   btnStartCamera: $('btn-start-camera'),
   btnStartSimulated: $('btn-start-simulated'),
 
@@ -230,6 +229,7 @@ function recordFrameTiming(dtMs) {
 }
 
 function showConsentError(msg) {
+  els.keyStatusRow.classList.toggle('hidden', Boolean(msg));
   if (!msg) {
     els.consentError.classList.add('hidden');
     els.consentErrorMsg.textContent = '';
@@ -390,7 +390,10 @@ function flushTuneLogs(dtSec, snap) {
   }
 }
 
+let cameraAttempt = 0;
+
 async function stopCameraAndReturnToConsent() {
+  cameraAttempt++;
   hideGlobalSdkError();
   simSource.stop();
   await endTuneFileIfActive();
@@ -406,6 +409,7 @@ async function stopCameraAndReturnToConsent() {
 }
 
 async function startWithCamera() {
+  const attempt = ++cameraAttempt;
   sound.unlockFromGesture();
   showConsentError('');
   hideGlobalSdkError();
@@ -415,7 +419,10 @@ async function startWithCamera() {
   }
   els.btnStartCamera.disabled = true;
   els.btnStartCamera.textContent = 'Starting Camera...';
-  const res = await api.startLiveCamera();
+  const res = await api.startLiveCamera().catch(() => ({
+    ok: false, error: 'The camera service did not respond. Try again or play in simulated mode.',
+  }));
+  if (attempt !== cameraAttempt) return;
   if (!res || !res.ok) {
     els.btnStartCamera.disabled = !bootConfig.hasApiKey || bootConfig.forceSimulated;
     els.btnStartCamera.textContent = 'Consent & Start with Camera';
@@ -427,11 +434,13 @@ async function startWithCamera() {
   activeSourceKind = 'sdk';
   latestSdkFrame = createEmptySignalFrame('sdk', Date.now());
   await beginTuneFileIfEnabled('sdk');
+  if (attempt !== cameraAttempt) return;
   engine.beginStartCheck();
   updateModeBadges(true);
 }
 
 async function startSimulated() {
+  cameraAttempt++;
   sound.unlockFromGesture();
   showConsentError('');
   hideGlobalSdkError();
@@ -744,7 +753,6 @@ function syncScreens(snap) {
 // Wire buttons
 els.btnStartCamera.addEventListener('click', startWithCamera);
 els.btnStartSimulated.addEventListener('click', startSimulated);
-els.btnConsentFallbackSim.addEventListener('click', startSimulated);
 els.btnErrorSimulated.addEventListener('click', startSimulated);
 els.btnErrorConsent.addEventListener('click', stopCameraAndReturnToConsent);
 els.btnBeginRound.addEventListener('click', advanceFromStartCheck);
@@ -888,16 +896,20 @@ if (api) {
     const msg =
       err?.message ||
       'The camera or SmartSpectra SDK stopped unexpectedly. Switch to Simulated mode or try again.';
-    if (activeSourceKind === 'sdk') {
-      await api.stopLiveCamera().catch(() => {});
-    }
-    if (engine.phase === ROUND_PHASES.CONSENT) {
+    if (engine.phase === ROUND_PHASES.CONSENT || engine.phase === ROUND_PHASES.START_CHECK) {
+      // Model downloads can fail after start() returned. Surface the same
+      // actionable banner as a synchronous failure, above the existing buttons.
+      cameraAttempt++;
+      engine.returnToConsent();
+      syncScreens(engine.getSnapshot(latestSdkFrame));
+      showConsentError(msg);
       els.btnStartCamera.disabled = !bootConfig.hasApiKey || bootConfig.forceSimulated;
       els.btnStartCamera.textContent = 'Consent & Start with Camera';
-      showConsentError(msg);
+      await endTuneFileIfActive();
     } else {
       showGlobalSdkError(msg);
     }
+    if (activeSourceKind === 'sdk') await api.stopLiveCamera().catch(() => {});
   });
   api.onCameraState((state) => {
     updateModeBadges(Boolean(state?.active));

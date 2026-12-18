@@ -7,7 +7,43 @@ import { SimulatedSignalSource } from '../src/signal/simulated-source.mjs';
 import { PULSE_WINDOW_SECONDS } from '../src/signal/signal-types.mjs';
 
 const require = createRequire(import.meta.url);
-const { MainSdkBridge, sanitizeErrorMessage } = require('../src/main/sdk-bridge.cjs');
+const { MainSdkBridge, sanitizeErrorMessage, translateSdkError } = require('../src/main/sdk-bridge.cjs');
+
+test('a model HTTP 402 stops the SDK and survives a following terminal error', async () => {
+  const reason = 'Your Presage key has no credits left. Add credits at physiology.presagetech.com, or play in simulated mode.';
+  const listeners = {}, errors = [], teardown = [];
+  const core = {
+    breathingMetrics: [], cardioMetrics: [], faceMetrics: [],
+    CameraSelection: {}, SmartSpectraLogLevel: {}, ProcessingStatus: { kStarting: 2, kRunning: 3 },
+    SmartSpectraSDK: class {
+      static availableCameras() { return []; }
+      on(name, handler) { listeners[name] = handler; }
+      useCamera() {}
+      start() { listeners.processingStatus(2); }
+      async stopAsync() { teardown.push('stop'); }
+      async destroy() { teardown.push('destroy'); }
+    },
+  };
+  const bridge = new MainSdkBridge('stub-only', () => ({ core }));
+  try {
+    const result = await bridge.startCameraSession({ onError: e => errors.push(e) });
+    assert.equal(result.ok, true);
+    listeners.error(5, 'phasic-bp-inference metadata: HTTP 402 for API key stub-only', true);
+    listeners.processingStatus(5);
+    listeners.error(8, 'SmartSpectra reached a terminal state', false);
+    assert.equal(bridge.active, false);
+    assert.equal(bridge.emitTimer, null);
+    assert.deepEqual(errors.map(e => e.message), [reason]);
+    assert.ok(!JSON.stringify(errors).includes('stub-only'));
+    assert.equal(translateSdkError(2, 'expressions-inference: Insufficient credits'), reason);
+    assert.equal(translateSdkError(4), reason);
+    assert.equal(translateSdkError(402), reason);
+    await bridge._stoppingPromise;
+    assert.deepEqual(teardown, ['stop', 'destroy']);
+  } finally {
+    await bridge.shutdown();
+  }
+});
 
 test('simulated source and SDK mapper emit identical SignalFrame top-level contract', () => {
   const sim = new SimulatedSignalSource();

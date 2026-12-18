@@ -53,7 +53,8 @@ class MainSdkBridge {
     this.mirrorCb({ width: MIRROR_W, height: MIRROR_H, data: out });
   }
 
-  constructor(apiKey) {
+  constructor(apiKey, loadSdk = getSdkPackage) {
+    this._loadSdk = loadSdk;
     // Keep the secret strictly private via getterless WeakMap / closure or non-enumerable private slot.
     let secretKey = typeof apiKey === 'string' && apiKey.trim().length > 0 ? apiKey.trim() : null;
 
@@ -127,7 +128,18 @@ class MainSdkBridge {
     return this.mapper;
   }
 
-  async startCameraSession({ onFrame, onError, onCameraState, onDiagnosticEvent, requestMacPermission }) {
+  async startCameraSession(options) {
+    try {
+      return await this._startCameraSession(options);
+    } catch (err) {
+      // Permission requests, binding setup and the SDK constructor can also throw.
+      const detail = sanitizeErrorMessage(err?.message || String(err), this._readKeyForSdkOnly());
+      await this.stopCameraSession();
+      return { ok: false, errorCode: err?.code ?? 'START_FAILED', error: translateSdkError(err?.code, detail) };
+    }
+  }
+
+  async _startCameraSession({ onFrame, onError, onCameraState, onDiagnosticEvent, requestMacPermission }) {
     if (this._stoppingPromise) {
       await this._stoppingPromise;
     }
@@ -154,7 +166,7 @@ class MainSdkBridge {
       }
     }
 
-    const { core, messages } = getSdkPackage();
+    const { core, messages } = this._loadSdk();
     const mapper = await this._ensureMapper();
     mapper.reset();
     mapper.setCameraActive(true, Date.now());
@@ -216,8 +228,11 @@ class MainSdkBridge {
     }
 
     let lastRawValidationCode = null;
+    let starting = true, startFailure = null;
+    let startedProcessing = false;
 
     sdk.on('processingStatus', (status) => {
+      if (this.sdk !== sdk) return;
       const statusNames = {
         0: 'uninitialized',
         1: 'idle',
@@ -228,6 +243,14 @@ class MainSdkBridge {
       };
       const label = statusNames[status] || 'unknown';
       const isRunning = status === core.ProcessingStatus.kRunning;
+      if (isRunning || status === core.ProcessingStatus.kStarting) startedProcessing = true;
+      if (label === 'error' || (label === 'idle' && startedProcessing)) {
+        // The native status and detailed error arrive on separate callbacks.
+        // Allow the actual reason to win, but never leave Start Check hanging.
+        setTimeout(() => {
+          if (this.sdk === sdk) reportError('TERMINAL', 'SmartSpectra stopped processing.', false);
+        }, 250);
+      }
       mapper.setCameraActive(isRunning || status === core.ProcessingStatus.kStarting, Date.now());
       if (this.onDiagnosticEventCb) {
         this.onDiagnosticEventCb({
@@ -270,6 +293,7 @@ class MainSdkBridge {
     });
 
     sdk.on('metrics', (buf) => {
+      if (this.sdk !== sdk) return;
       try {
         const decoded = messages.decodeMetrics(buf);
         mapper.onMetrics(decoded, Date.now());
@@ -293,7 +317,8 @@ class MainSdkBridge {
       }
     });
 
-    sdk.on('error', (code, message, retryable) => {
+    const reportError = (code, message, retryable) => {
+      if (this.sdk !== sdk) return;
       // Never leak key text if an upstream error string ever echoed anything sensitive.
       const safeRaw = sanitizeErrorMessage(message, this._readKeyForSdkOnly());
       const friendly = translateSdkError(code, safeRaw);
@@ -307,33 +332,27 @@ class MainSdkBridge {
           retryable: Boolean(retryable),
         });
       }
-      if (this.onErrorCb) {
-        this.onErrorCb({
-          code,
-          message: friendly,
-          rawDetail: safeRaw,
-          retryable: Boolean(retryable),
-        });
+      if (starting) {
+        startFailure ??= { ok: false, errorCode: code, error: friendly };
+        return;
       }
-    });
+      // Disarm the session before a subsequent terminal event can mask the
+      // original failure. Never block the UI on native camera teardown.
+      void this.stopCameraSession();
+      onError?.({ code, message: friendly, rawDetail: safeRaw, retryable: Boolean(retryable) });
+    };
+    sdk.on('error', reportError);
 
     try {
       sdk.useCamera(core.CameraSelection.default, requestedCamera);
-      sdk.start();
+      if (!startFailure) sdk.start();
     } catch (err) {
-      const safeRaw = sanitizeErrorMessage(err?.message || String(err), this._readKeyForSdkOnly());
-      const friendly = translateSdkError(err?.code, safeRaw);
-      if (this.onDiagnosticEventCb) {
-        this.onDiagnosticEventCb({
-          event: 'sdk_error',
-          source: 'sdk',
-          errorCode: err?.code ?? 'START_FAILED',
-          errorMessage: safeRaw,
-          retryable: Boolean(err?.retryable),
-        });
-      }
+      reportError(err?.code ?? err?.status ?? 'START_FAILED', err?.message || String(err), err?.retryable);
+    }
+    starting = false;
+    if (startFailure) {
       await this.stopCameraSession();
-      return { ok: false, errorCode: err?.code ?? 'START_FAILED', error: friendly };
+      return startFailure;
     }
 
     this.active = true;
@@ -412,6 +431,11 @@ function sanitizeErrorMessage(message, secretKey) {
 function translateSdkError(code, rawMessage = '') {
   const lower = String(rawMessage || '').toLowerCase();
 
+  // A model metadata failure may be wrapped as a network or auth error.
+  if (code === 4 || Number(code) === 402 || /\b402\b|insufficient\s+credits/.test(lower)) {
+    return 'Your Presage key has no credits left. Add credits at physiology.presagetech.com, or play in simulated mode.';
+  }
+
   if (
     code === 'PERMISSION_DENIED' ||
     lower.includes('permission') ||
@@ -429,7 +453,7 @@ function translateSdkError(code, rawMessage = '') {
     return 'Presage refused the API key in Keychain (presage-api-key). Check that the key is valid at physiology.presagetech.com, update it in Keychain, and restart. Or switch to Simulated mode.';
   }
 
-  if (code === 4 || lower.includes('credit') || lower.includes('quota') || lower.includes('exhausted') || lower.includes('402')) {
+  if (lower.includes('credit') || lower.includes('quota') || lower.includes('exhausted')) {
     return 'Your Presage account quota or credits are used up. Check your plan at physiology.presagetech.com, or switch to Simulated mode.';
   }
 
