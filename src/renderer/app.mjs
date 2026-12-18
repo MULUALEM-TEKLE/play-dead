@@ -392,6 +392,17 @@ function flushTuneLogs(dtSec, snap) {
 
 let cameraAttempt = 0;
 
+const liveConsent = $('live-consent');
+function resetLiveConsent() {
+  liveConsent.checked = false;
+  liveConsent.disabled = false;
+  els.btnStartCamera.disabled = true;
+  els.btnStartCamera.textContent = 'Consent & Start with Camera';
+}
+liveConsent.addEventListener('change', () => {
+  els.btnStartCamera.disabled = !liveConsent.checked || !bootConfig.hasApiKey || bootConfig.forceSimulated;
+});
+
 async function stopCameraAndReturnToConsent() {
   cameraAttempt++;
   hideGlobalSdkError();
@@ -403,12 +414,12 @@ async function stopCameraAndReturnToConsent() {
   activeSourceKind = 'simulated';
   latestSdkFrame = createEmptySignalFrame('sdk', Date.now());
   engine.returnToConsent();
-  els.btnStartCamera.disabled = !bootConfig.hasApiKey || bootConfig.forceSimulated;
-  els.btnStartCamera.textContent = 'Consent & Start with Camera';
+  resetLiveConsent();
   syncScreens(engine.getSnapshot(latestSdkFrame));
 }
 
 async function startWithCamera() {
+  if (!liveConsent.checked || !bootConfig.hasApiKey || bootConfig.forceSimulated) return;
   const attempt = ++cameraAttempt;
   sound.unlockFromGesture();
   showConsentError('');
@@ -417,15 +428,18 @@ async function startWithCamera() {
     showConsentError('Electron bridge is not available. Switch to Simulated mode.');
     return;
   }
+  liveConsent.disabled = true;
+  // Keep a pending system permission request from racing a switch to the keyboard.
+  els.btnStartSimulated.disabled = true;
   els.btnStartCamera.disabled = true;
   els.btnStartCamera.textContent = 'Starting Camera...';
   const res = await api.startLiveCamera().catch(() => ({
     ok: false, error: 'The camera service did not respond. Try again or play in simulated mode.',
   }));
+  els.btnStartSimulated.disabled = false;
   if (attempt !== cameraAttempt) return;
   if (!res || !res.ok) {
-    els.btnStartCamera.disabled = !bootConfig.hasApiKey || bootConfig.forceSimulated;
-    els.btnStartCamera.textContent = 'Consent & Start with Camera';
+    resetLiveConsent();
     showConsentError(
       res?.error || 'Could not start live camera. Check camera permission or switch to Simulated mode.',
     );
@@ -441,6 +455,7 @@ async function startWithCamera() {
 
 async function startSimulated() {
   cameraAttempt++;
+  resetLiveConsent();
   sound.unlockFromGesture();
   showConsentError('');
   hideGlobalSdkError();
@@ -564,6 +579,11 @@ function syncScreens(snap) {
   updateModeBadges(Boolean(snap.signal?.cameraActive));
 
   if (isCheck) {
+    const simulated = activeSourceKind === 'simulated';
+    setTextIfChanged($('title-start-check'), simulated ? 'Keyboard practice' : 'Get comfy in front of the camera');
+    setTextIfChanged($('source-note'), !simulated
+      ? 'Live camera · Images stay on this Mac. Presage shares measurements with Anthropic for AI Insights.'
+      : 'Simulated signals · This is a drawing. The camera is off.');
     const b = snap.baseline;
     const sig = snap.signal;
     const framed = b.distanceOk && b.chestOk;
@@ -579,13 +599,15 @@ function syncScreens(snap) {
     setCheckClass(els.svgHeadGroup, b.faceOk && b.distanceOk);
     setCheckClass(els.svgChestGroup, b.chestOk);
 
-    const firstFix = !b.lightOk ? 'Too dark: face a lamp or window'
+    const firstFix = simulated ? 'Setting up simulated signals…'
+      : !b.lightOk ? 'Too dark: face a lamp or window'
       : !framed ? 'Move back a little'
       : !b.stillnessOk ? 'Hold still a moment'
       : 'Finding your pulse... keep still';
-    setTextIfChanged(els.checkHintBar, b.ready
-      ? b.pulseBpm !== null ? `Got you. Your calm heart: ${b.pulseBpm} bpm.` : 'Got you. Breath only today.'
-      : firstFix);
+    const readyHint = b.pulseBpm === null ? 'Ready for breath-only play.'
+      : simulated ? `Ready. Simulated pulse: ${b.pulseBpm} bpm.`
+      : `Got you. Your calm heart: ${b.pulseBpm} bpm.`;
+    setTextIfChanged(els.checkHintBar, b.ready ? readyHint : firstFix);
 
     // Numbers live behind "details".
     const shownPulse = b.livePulseBpm ?? b.pulseBpm;
@@ -671,7 +693,7 @@ function syncScreens(snap) {
       els.warmupDoneSummary.textContent = `Breath cutoff set to ${snap.baseline.breathThreshold.toFixed(2)} from breathe (${w.breatheMedian ?? '--'}) and holds (${w.holdMedian ?? '--'}).${pulseNote}`;
     }
     const shortTunePath = tuneFilePath ? tuneFilePath.replace(/^.*\/_\/tune\//, '_/tune/') : '';
-    els.warmupLogPath.textContent = shortTunePath ? `Saving numbers only to: ${shortTunePath}` : '';
+    els.warmupLogPath.textContent = shortTunePath ? `Saving tune data to: ${shortTunePath}` : '';
     els.btnWarmupStartBear.disabled = !w.done;
     els.warmupPracticeRow.classList.toggle('hidden', !w.done);
   }
@@ -903,8 +925,7 @@ if (api) {
       engine.returnToConsent();
       syncScreens(engine.getSnapshot(latestSdkFrame));
       showConsentError(msg);
-      els.btnStartCamera.disabled = !bootConfig.hasApiKey || bootConfig.forceSimulated;
-      els.btnStartCamera.textContent = 'Consent & Start with Camera';
+      resetLiveConsent();
       await endTuneFileIfActive();
     } else {
       showGlobalSdkError(msg);
@@ -1195,12 +1216,13 @@ async function boot() {
   els.tuneConsentNotice.classList.toggle('hidden', !bootConfig.tuneMode);
 
   if (bootConfig.hasApiKey && !bootConfig.forceSimulated) {
-    els.keyStatusRow.textContent = `Presage API key found in macOS Keychain (presage-api-key). SmartSpectra SDK v${bootConfig.sdkVersion} ready with telemetry off. Camera remains off until you click start.`;
-    els.btnStartCamera.disabled = false;
+    els.keyStatusRow.textContent = `Presage key found in Keychain · SmartSpectra SDK ${bootConfig.sdkVersion} · Camera off`;
+    $('live-confirmation').classList.remove('hidden');
+    resetLiveConsent();
   } else {
     els.keyStatusRow.textContent = bootConfig.forceSimulated
       ? 'Started in Simulated mode (Keychain skipped). Play with the keyboard.'
-      : 'No Presage API key found in macOS Keychain (presage-api-key). Starting in Simulated mode — add your key to Keychain to enable Live Camera.';
+      : 'Play with the keyboard. For live play on Apple silicon, add presage-api-key in Keychain Access and restart.';
     els.btnStartCamera.disabled = true;
   }
 

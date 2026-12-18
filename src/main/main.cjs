@@ -362,7 +362,7 @@ ipcMain.handle('playdead:startLiveCamera', async () => {
   });
 });
 
-// The mirror picture goes only to this window's screen while "Show me" is on.
+// The mirror picture goes only to this window for setup, framing help or "Show me".
 ipcMain.on('playdead:setMirror', (_event, on) => {
   sdkBridge?.setMirror(on ? frame => {
     if (mainWindow && !mainWindow.isDestroyed()) mainWindow.webContents.send('playdead:mirrorFrame', frame);

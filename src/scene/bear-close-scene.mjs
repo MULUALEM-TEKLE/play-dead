@@ -286,7 +286,7 @@ export class BearCloseScene {
       breathEnabled: true,
     };
 
-    // Low golden winter sun from behind and one side (+X, +Y, -Z) so the brown-bear
+    // Low golden winter sun from behind and one side (+X, +Y, -Z) so the brown bear
     // fur halo blazes warm amber-gold while cool icy-blue snow fill wraps the face!
     this.sharedUniforms = {
       uTime: { value: 0 },

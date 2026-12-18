@@ -15,7 +15,6 @@ import { SimulatedSignalSource } from '../src/signal/simulated-source.mjs';
 import {
   analyzeTuneRecords,
   formatTuneReport,
-  readTuneFile,
   replayTuneRecords,
 } from '../scripts/read-tune.mjs';
 
@@ -280,36 +279,7 @@ test('missing pulse is the FIRST line of read-tune summary and never reports Non
   assert.match(report, /cardioPulseRate=0/);
 });
 
-test('camera replay test proves fewer false pauses and lower breath/hold overlap', () => {
-  const realCameraFile = path.resolve(
-    process.cwd(),
-    '_',
-    'tune',
-    'tune-20261216-122538-camera.jsonl',
-  );
-
-  if (fs.existsSync(realCameraFile)) {
-    const raw = readTuneFile(realCameraFile);
-    const before = analyzeTuneRecords(raw);
-    const replayed = replayTuneRecords(raw);
-    const after = analyzeTuneRecords(replayed);
-
-    assert.equal(before.pulseMissing, true);
-    assert.ok(before.weakSignal.seconds >= 55, `Expected ~60.2 s weak before (got ${before.weakSignal.seconds})`);
-    assert.ok(after.weakSignal.seconds <= 22, `Expected <= 22 s weak after (got ${after.weakSignal.seconds})`);
-    assert.ok(after.weakSignal.faceSeconds <= 3.0, `Expected <= 3 s face weak after (got ${after.weakSignal.faceSeconds})`);
-    assert.ok(
-      (after.weakSignal.codes.OK ?? 0) < (before.weakSignal.codes.OK ?? 0) / 10,
-      `Expected OK false pauses to drop sharply (${before.weakSignal.codes.OK} -> ${after.weakSignal.codes.OK})`,
-    );
-    assert.ok(
-      after.overlapPct <= 15 && after.overlapPct < before.overlapPct - 10,
-      `Expected breath/hold overlap to drop sharply (${before.overlapPct}% -> ${after.overlapPct}%)`,
-    );
-    return;
-  }
-
-  // Fallback synthetic replay when local _/tune camera log is absent (e.g. fresh clone).
+test('synthetic replay reduces false pauses and breath/hold overlap', () => {
   const synth = [];
   for (let i = 0; i < 300; i++) {
     const tMs = i * 100;

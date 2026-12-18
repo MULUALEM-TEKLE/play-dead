@@ -24,4 +24,4 @@ The reference depicts an alert, adult North American bald eagle on level snow, p
 
 The Blender pipeline straightens the original pose, protects the face on reduction, splits the jaw, builds new articulated feet, eyes and eyelids, and adds grouped flight feathers, white tail feathers and hackles. The leading edge uses colour reprojected from this eagle's own shoulder. The iris and vane textures are procedural. The shared writer and rasterizer come from the Play Dead bear pipeline. The in-game fringe uses the project's skinned strand renderer.
 
-No WildMesh geometry, images, textures or clips went into this asset. No AnimaJS code or models were used. The runtime entry is `assets/own/eagle.glb`. Keep the old private development bird out of any distribution.
+The finished model is in `assets/own/eagle.glb`.

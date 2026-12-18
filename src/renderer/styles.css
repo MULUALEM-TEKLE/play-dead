@@ -84,6 +84,11 @@ body {
   pointer-events: none;
 }
 
+/* Keep Stop Camera reachable through the setup and result overlays. */
+body:not(.playing) .top-hud:has(#btn-stop-camera:not(.hidden)) {
+  z-index: 35;
+}
+
 .hud-left,
 .hud-right {
   display: flex;
@@ -539,6 +544,35 @@ kbd {
   margin: 0 0 18px;
   font-size: 16px;
   color: var(--ink-soft);
+}
+
+.consent-card {
+  max-width: 900px;
+  max-height: 100%;
+  overflow-y: auto;
+}
+
+.live-details, .live-confirmation {
+  display: block;
+  margin-bottom: 12px;
+  font-size: 13px;
+  line-height: 1.5;
+  color: var(--pine);
+}
+
+.live-details summary, .live-confirmation {
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.live-details p {
+  color: var(--ink);
+  user-select: text;
+}
+
+.live-confirmation input {
+  accent-color: var(--pine);
+  vertical-align: middle;
 }
 
 .notice-grid {

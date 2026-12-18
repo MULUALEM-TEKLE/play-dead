@@ -286,7 +286,7 @@ class MainSdkBridge {
     });
 
     // Metadata goes to the mapper. Pixels go only to the on-screen mirror,
-    // downscaled, when the player turns "Show me" on. Never logged or stored.
+    // downscaled for setup, framing help or "Show me". Never logged or stored.
     sdk.on('videoOutput', (buf, width, height, stride, pixelFormat) => {
       mapper.onVideoFrameMeta(width, height);
       if (this.mirrorCb) this._sendMirror(buf, width, height, stride, pixelFormat);

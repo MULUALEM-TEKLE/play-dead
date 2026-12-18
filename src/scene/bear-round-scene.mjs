@@ -105,7 +105,7 @@ export class BearRoundScene extends BearCloseScene {
         this.scene.add(actor.root);
         this.visit = new VisitDirector(actor,this);
       } catch {
-        console.warn('Skipping unreadable local vulture.');
+        console.warn('Skipping unreadable bald eagle.');
       }
     }
     this._initRound();
