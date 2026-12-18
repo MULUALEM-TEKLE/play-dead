@@ -3,8 +3,10 @@ import { SoundEngine, loadSoundBank } from '../src/audio/sound-engine.mjs';
 import { ROUND_PHASES as P } from '../src/game/bear-round.mjs';
 
 export function installRoundCapture({ advance, engine, simSource, stage, startSimulated, stopCameraAndReturnToConsent, stepMode }) {
-  let frame, lose, events, phases, previous, finished;
+  let frame, lose, events, phases, previous, finished, startTime;
   let fps = 30, consentFrames = 0;
+  let weakTicks = 0;
+  const practice = { breath: 3, pulse: 2, smile: 1, weak: 1 };
   // Freeze before the first RAF. A slow host must not add idle time to a take.
   stepMode(true);
   // A visible QA window may receive focus during its long recording.
@@ -17,9 +19,18 @@ export function installRoundCapture({ advance, engine, simSource, stage, startSi
   }
   function keys() {
     const t = engine.phaseElapsed;
-    simSource.setKeyState('Space', engine.isHoldPhase() && !(lose === 'bear' && engine.phase === P.SNIFF_2 && t > 4.65));
+    const release = (lose === 'bear' || lose === 'breath') && engine.phase === P.SNIFF_2 && t > 4.65;
+    simSource.setKeyState('Space', engine.isHoldPhase() && !release);
+    simSource.setKeyState('KeyS', lose === 'smile' && engine.phase === P.SNIFF_1 && t >= 2.1);
+    if (lose === 'pulse' && engine.phase === P.CHEST_LISTEN_WARN) simSource.setTargetPulse(104);
+    if (lose === 'weak') {
+      const pause = engine.phase === P.SNIFF_1_WARN && t >= 0.95 && weakTicks < 180;
+      if (pause) weakTicks++;
+      simSource.setChestMissing(pause);
+    }
     const blink = (engine.phase === P.STARE_1 || engine.phase === P.STARE_2) &&
-      ((t > 1.65 && t < 1.75) || (lose === 'bird' && engine.phase === P.STARE_2 && t > 3 && t < 3.10));
+      ((t > 1.65 && t < 1.75) || (lose === 'bird' && engine.phase === P.STARE_2 && t > 3 && t < 3.10) ||
+        (lose === 'blink' && engine.phase === P.STARE_1 && t > 3 && t < 3.10));
     simSource.setKeyState('KeyB', blink);
   }
   window.roundQA = {
@@ -87,6 +98,8 @@ export function installRoundCapture({ advance, engine, simSource, stage, startSi
       }
       lose = fail;
       frame = 0;
+      startTime = stage.time;
+      weakTicks = 0;
       finished = 0;
       events = [];
       phases = [];
@@ -102,7 +115,8 @@ export function installRoundCapture({ advance, engine, simSource, stage, startSi
         }
         if (engine.phase === P.START_CHECK && engine.baseline.totalCheckSec >= (consentFrames ? 4 : 3.5)) {
           if (!engine.baseline.ready) throw new Error('No simulated baseline');
-          engine.startRound();
+          if (practice[lose]) engine.jumpToPracticePart(practice[lose]);
+          else engine.startRound();
         }
         keys();
         const cues = advance(1 / 60, i === count * ticks - 1);
@@ -128,7 +142,9 @@ export function installRoundCapture({ advance, engine, simSource, stage, startSi
         }
       }
       await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
-      return { frame, done: finished >= 150, phase: engine.phase, metrics: stage.lastMetrics,
+      const recovered = lose === 'weak' && engine.phase === P.BREATHE_PAUSE_1 && engine.phaseElapsed >= 2.5;
+      return { frame, done: finished >= 150 || recovered, phase: engine.phase, metrics: stage.lastMetrics,
+        clock: stage.time - startTime, roundElapsed: engine.roundElapsed, paused: engine.pausedWeakSignal,
         elapsed:engine.phaseElapsed, outcome:engine.outcome, cause:engine.causeOfLife, holds:engine.holdsSurvived, stares:engine.staresSurvived,
         swipeHit:Boolean(stage.attackSwipe?.hit) };
     },

@@ -9,7 +9,9 @@ const { setTimeout: delay } = require('node:timers/promises');
 module.exports = async function captureDemo(win, file, route) {
   const wc = win.webContents;
   const js = code => wc.executeJavaScript(code);
-  if (!['won', 'bear', 'proof', 'cmp'].includes(route) || !wc.isAudioMuted() ||
+  const uhd = process.env.PLAY_DEAD_UHD === '1';
+  const routes = uhd ? ['won', 'breath', 'pulse', 'smile', 'weak', 'blink', 'proof', 'replay'] : ['won', 'bear', 'proof', 'cmp'];
+  if (!routes.includes(route) || !wc.isAudioMuted() ||
       process.env.PLAY_DEAD_NO_KEYCHAIN !== '1' || !await js('roundQA.hasVulture'))
     throw new Error('Need a muted, forced-simulated two-visitor demo');
   const proof = route === 'proof';
@@ -23,6 +25,7 @@ module.exports = async function captureDemo(win, file, route) {
     #vitals-strip .vital-label, #sim-legend, #timer-pill { font-size: 15px; }
     *:not(#attack-canvas) { transition: none !important; }
   `);
+  if (uhd) await wc.insertCSS('body { zoom: 2; }');
   await js('roundQA.prepare(' + JSON.stringify(route) + ', true)');
   const renderer = await js(`(() => {
     const gl = document.querySelector('#stage-canvas').getContext('webgl2');
@@ -30,6 +33,7 @@ module.exports = async function captureDemo(win, file, route) {
   })()`);
   console.log(renderer);
   if (/swiftshader|llvmpipe/i.test(renderer)) throw new Error('Software renderer');
+  if (uhd) return require('./capture-uhd.cjs')(wc, file, route, renderer);
   if (route === 'cmp') {
     for (let i = 0; i < 82 * 4; i++) {
       const { phase, elapsed, frame } = await js('roundQA.take(15)');
