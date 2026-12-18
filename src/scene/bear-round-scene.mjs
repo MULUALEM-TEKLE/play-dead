@@ -28,6 +28,7 @@ const WALK_START_SEC = 2.6;
 const EYE = new THREE.Vector3(-0.135, 0.223, 1.206);
 const IDLE_GAZE = new THREE.Vector3(1.7, 2.9, -2.35);
 const PAW_SINK = 0.045; // a planted paw sinks 4.5 cm into the powder
+const PACKED_SNOW = 0.45; // the bear has already walked through deep snow
 const EXIT_FADE = 0.6;
 const STOP_FRAME = 31.5;
 const PAW_AXIS = new THREE.Vector3(1, 0, 0);
@@ -253,8 +254,7 @@ export class BearRoundScene extends BearCloseScene {
     this.bearRigRoot.rotation.y = 0;
     this._off = null;
     this._walkPrevT = null;
-    this._walked = 0;
-    this.sharedUniforms.uSnowSkin.value.setScalar(0);
+    this.sharedUniforms.uSnowSkin.value.setScalar(PACKED_SNOW);
     this._setCoatDensity(this.walkDistance);
     this.poseSampler.play('walk', 0);
     this.poseSampler.sample(0);
@@ -312,6 +312,7 @@ export class BearRoundScene extends BearCloseScene {
       this.env.resetSteam();
       this.bearRigRoot.rotation.y = 0;
       this._off = null;
+      this.sharedUniforms.uSnowSkin.value.setScalar(PACKED_SNOW);
       this.poseSampler.play('leanIn', 0);
       this.poseSampler.sample(0);
       s.gaze.set(0, 0.66, 0.5);
@@ -653,20 +654,12 @@ export class BearRoundScene extends BearCloseScene {
     this.bearRigRoot.position.y = 0;
     this._runPhase(phase, snap?.phaseElapsed ?? 0);
     this._groundPose();
-    // Snow builds up on the paws with every metre walked.
-    const r = this.bearRigRoot.position;
-    const step = Math.hypot(r.x - (this._lastX ?? r.x), r.z - (this._lastZ ?? r.z));
-    if (step < 0.2) this._walked = (this._walked ?? 0) + step;
-    this._lastX = r.x; this._lastZ = r.z;
-    const powder = this.sharedUniforms.uSnowSkin.value;
-    const amount = Math.min(0.45, 0.045 * this._walked);
-    for (let i = 0; i < this._paws.length; i++) {
-      const p = this._paws[i];
-      const contact = 1 - THREE.MathUtils.smoothstep(p.liftNow, 0.001, 0.048);
-      // Loose powder brushes off in the swing. A raised striking paw sheds it.
-      const shed = this.baseKey === 'attack' && !p.hind;
-      const target = shed ? 0 : amount * (0.53 + 0.47 * contact);
-      powder.setComponent(i, approach(powder.getComponent(i), target, shed ? 8 : 3, dt));
+    // The same packed snow covers the skin and fur throughout the walk and
+    // turn. Only a strike shakes it loose from the forepaws.
+    if (this.baseKey === 'attack') {
+      const powder = this.sharedUniforms.uSnowSkin.value;
+      powder.x = approach(powder.x, 0, 8, dt);
+      powder.y = approach(powder.y, 0, 8, dt);
     }
 
     const sig = snap?.signal;

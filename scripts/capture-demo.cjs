@@ -9,7 +9,7 @@ const { setTimeout: delay } = require('node:timers/promises');
 module.exports = async function captureDemo(win, file, route) {
   const wc = win.webContents;
   const js = code => wc.executeJavaScript(code);
-  if (!['won', 'bear', 'proof'].includes(route) || !wc.isAudioMuted() ||
+  if (!['won', 'bear', 'proof', 'cmp'].includes(route) || !wc.isAudioMuted() ||
       process.env.PLAY_DEAD_NO_KEYCHAIN !== '1' || !await js('roundQA.hasVulture'))
     throw new Error('Need a muted, forced-simulated two-visitor demo');
   const proof = route === 'proof';
@@ -30,6 +30,17 @@ module.exports = async function captureDemo(win, file, route) {
   })()`);
   console.log(renderer);
   if (/swiftshader|llvmpipe/i.test(renderer)) throw new Error('Software renderer');
+  if (route === 'cmp') {
+    for (let i = 0; i < 82 * 4; i++) {
+      const { phase, elapsed, frame } = await js('roundQA.take(15)');
+      if ((phase === 'approach' && elapsed > 13 && elapsed < 16) ||
+          (phase === 'victory_depart' && elapsed > 1.6 && elapsed < 5.5)) {
+        console.log(phase, frame, elapsed, await js('roundQA.comparePaws()'));
+        fs.writeFileSync(file(phase + '-' + frame + '.png'), (await wc.capturePage()).toPNG());
+      }
+    }
+    return;
+  }
   const encoder = spawn('ffmpeg', ['-hide_banner', '-loglevel', 'error', '-n',
     '-f', 'rawvideo', '-pixel_format', 'bgra', '-video_size', '1920x1080', '-framerate', '60', '-i', '-',
     '-c:v', 'libx264rgb', '-threads', '3', '-preset', 'ultrafast', '-crf', '0', file(route + '.mkv')],

@@ -52,6 +52,8 @@ test('the bear plants its last approach and first exit steps in world space at 4
       pawContacts: CONTACTS.contacts.map(() => new THREE.Vector3()),
     };
     scene._initRound();
+    const arrivalSnow = scene.sharedUniforms.uSnowSkin.value.toArray();
+    assert.ok(arrivalSnow.every(amount => amount > 0 && amount === arrivalSnow[0]));
     scene.bearRigRoot.visible = true;
     scene.bearRigRoot.position.set(0,0,0);
     const stopPlants = new Map(), previous = new Map();
@@ -103,6 +105,7 @@ test('the bear plants its last approach and first exit steps in world space at 4
     // The right forepaw is still bearing weight when the incoming loop
     // crosses a touchdown from its previous cycle. Never stamp it twice.
     assert.equal(marks.length, 5);
+    assert.deepEqual(scene.sharedUniforms.uSnowSkin.value.toArray(), arrivalSnow);
     assert.deepEqual(scene._cues.filter(c => c.type === 'step').map(c => c.paw), [2, 0, 3, 1, 2]);
   }
 });

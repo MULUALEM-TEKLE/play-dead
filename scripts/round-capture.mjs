@@ -25,6 +25,16 @@ export function installRoundCapture({ advance, engine, simSource, stage, startSi
   window.roundQA = {
     hasVulture: Boolean(stage.visit),
     returnToConsent: stopCameraAndReturnToConsent,
+    async comparePaws() {
+      // Keep the same lens and player eye at both marks. Look just above
+      // the trail and clear the jacket so the feet stay in frame.
+      stage.camera.position.set(-0.135, 0.223, 1.206);
+      stage.camera.lookAt(0, 0.40, -0.5);
+      stage.jacket.visible = false;
+      stage.env.draw(stage.time, null, false);
+      await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+      return stage.sharedUniforms.uSnowSkin.value.toArray();
+    },
     async measure(fail) {
       lose = fail;
       stepMode(false);
