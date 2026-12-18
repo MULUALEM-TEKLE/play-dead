@@ -47,6 +47,8 @@ const CAPTURE_WIDTH = Number(readArgValue('--width', 'PLAY_DEAD_WIDTH')) || 0;
 const CAPTURE_HEIGHT = Number(readArgValue('--height', 'PLAY_DEAD_HEIGHT')) || 0;
 const ROUND_CAPTURE = process.env.PLAY_DEAD_ROUND_CAPTURE === '1' &&
   FORCE_SIMULATED && MUTE_AUDIO && !TUNE_MODE;
+const RECORD_SESSION = argv.includes('--record-session') && !FORCE_SIMULATED &&
+  !TUNE_MODE && SCENE_MODE === 'bear-round';
 const HEADLESS_HIDDEN = argv.includes('--hidden') || process.env.PLAY_DEAD_HIDDEN === '1';
 
 // Register secure standard scheme before app.whenReady() so fetch() works cleanly without file://.
@@ -299,12 +301,36 @@ ipcMain.handle('playdead:getBootConfig', () => {
     tuneMode: TUNE_MODE,
     sceneMode: SCENE_MODE,
     roundCapture: ROUND_CAPTURE,
+    recordSession: RECORD_SESSION,
     hasOwnBear: Boolean(resolveOwnBearPath()),
     captureSize:
       CAPTURE_WIDTH > 0 && CAPTURE_HEIGHT > 0
         ? { width: CAPTURE_WIDTH, height: CAPTURE_HEIGHT }
         : null,
   };
+});
+
+function isGamePage(event) {
+  return event.sender === mainWindow?.webContents &&
+    event.senderFrame?.url === 'playdead://app/src/renderer/index.html';
+}
+
+ipcMain.handle('playdead:saveSession', async (event, data) => {
+  if (!RECORD_SESSION || !isGamePage(event)) return false;
+  try {
+    const { saveSession } = await import('./session-files.mjs');
+    await saveSession(data);
+    return true;
+  } catch {
+    return false;
+  }
+});
+
+ipcMain.handle('playdead:loadSession', async event => {
+  if (!ROUND_CAPTURE || !isGamePage(event) ||
+      process.env.PLAY_DEAD_DEMO !== 'replay' || !process.env.PLAY_DEAD_SESSION) return null;
+  const { loadSession } = await import('./session-files.mjs');
+  return (await loadSession(process.env.PLAY_DEAD_SESSION)).data;
 });
 
 ipcMain.handle('playdead:startTuneRun', (_event, source) => {

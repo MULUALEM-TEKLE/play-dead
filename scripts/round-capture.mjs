@@ -2,7 +2,7 @@
 import { SoundEngine, loadSoundBank } from '../src/audio/sound-engine.mjs';
 import { ROUND_PHASES as P } from '../src/game/bear-round.mjs';
 
-export function installRoundCapture({ advance, engine, simSource, stage, startSimulated, stopCameraAndReturnToConsent, stepMode }) {
+export function installRoundCapture({ advance, engine, simSource, stage, startSimulated, startReplay, stopCameraAndReturnToConsent, stepMode }) {
   let frame, lose, events, phases, previous, finished, startTime;
   let fps = 30, consentFrames = 0;
   let weakTicks = 0;
@@ -93,6 +93,7 @@ export function installRoundCapture({ advance, engine, simSource, stage, startSi
         if (engine.phase !== P.CONSENT) throw new Error('Demo must start at consent');
         // Keep the game's actual badge above every card, including consent.
         document.body.append(document.getElementById('mode-badge'));
+        if (fail === 'replay') await startReplay();
       } else {
         await startSimulated();
       }
@@ -109,16 +110,16 @@ export function installRoundCapture({ advance, engine, simSource, stage, startSi
       const ticks = 60 / fps;
       for (let i = 0; i < count * ticks; i++) {
         const index = frame + i / ticks;
-        if (index === consentFrames) {
+        if (lose !== 'replay' && index === consentFrames) {
           if (consentFrames) await startSimulated();
           if (engine.phase !== P.START_CHECK) throw new Error('Start interrupted by '+engine.phase);
         }
-        if (engine.phase === P.START_CHECK && engine.baseline.totalCheckSec >= (consentFrames ? 4 : 3.5)) {
+        if (lose !== 'replay' && engine.phase === P.START_CHECK && engine.baseline.totalCheckSec >= (consentFrames ? 4 : 3.5)) {
           if (!engine.baseline.ready) throw new Error('No simulated baseline');
           if (practice[lose]) engine.jumpToPracticePart(practice[lose]);
           else engine.startRound();
         }
-        keys();
+        if (lose !== 'replay') keys();
         const cues = advance(1 / 60, i === count * ticks - 1);
         const at = index / fps;
         for (const cue of cues) events.push({ at, cue });
@@ -127,7 +128,7 @@ export function installRoundCapture({ advance, engine, simSource, stage, startSi
           phases.push({ at, phase: previous });
         }
         if (engine.phase === P.RESULT) finished++;
-        if (engine.phase === P.CHEST_LISTEN && engine.phaseElapsed > 14)
+        if (lose !== 'replay' && engine.phase === P.CHEST_LISTEN && engine.phaseElapsed > 14)
           throw new Error('Unexpected simulated pulse wait '+JSON.stringify({ phases,
             ready:engine.baseline.ready, calibrated:engine.baseline.pulseBpm!=null, reading:engine.reading }));
       }

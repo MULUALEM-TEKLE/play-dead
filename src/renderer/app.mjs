@@ -12,6 +12,7 @@ import { AttackDirector } from '../game/attack.mjs';
 import { AttackOverlay } from './attack-overlay.mjs';
 import { Mirror } from './mirror.mjs';
 import { SimulatedSignalSource } from '../signal/simulated-source.mjs';
+import { MAX_TICKS, SESSION_HZ, SessionRecorder, SessionReplay } from '../signal/session.mjs';
 import { createEmptySignalFrame } from '../signal/signal-types.mjs';
 import { TheatreStage } from '../scene/theatre-stage.mjs';
 import { BearCloseScene } from '../scene/bear-close-scene.mjs';
@@ -149,6 +150,12 @@ $('btn-show-me').addEventListener('click', toggleShowMeInPlay);
 // Start Check: mirror on by default. Play: off by default, a small corner
 // mirror when on, and always while the game pauses for "move back".
 function syncMirror(snap, isCheck, isPlay) {
+  if (activeSourceKind === 'replay') {
+    $('mirror-canvas').classList.add('hidden');
+    $('toggle-show-me').parentElement.classList.add('hidden');
+    $('corner-mirror').classList.add('hidden');
+    return;
+  }
   const moveBack = isPlay && snap.pausedWeakSignal && /move back/i.test(snap.weakSignalHint || '');
   const corner = isPlay && (showMeInPlay || moveBack);
   const inCheck = isCheck && showMeInCheck;
@@ -167,7 +174,29 @@ function syncMirror(snap, isCheck, isPlay) {
   if (inCheck || corner) mirror.placeholder(roundStepped ? simSource.elapsedSec : performance.now() / 1000);
 }
 
-let activeSourceKind = 'simulated'; // 'sdk' | 'simulated'
+let activeSourceKind = 'simulated'; // 'sdk' | 'simulated' | 'replay'
+let recording = null, replay = null;
+let recordingTicks = 0, saveStatus = '';
+
+function beginCameraCheck() {
+  engine.beginStartCheck();
+  saveStatus = '';
+  if (bootConfig.recordSession && activeSourceKind === 'sdk' && stage.visit) {
+    recording = new SessionRecorder();
+    recordingTicks = 0;
+  }
+}
+
+async function finishRecording() {
+  const current = recording;
+  recording = null;
+  saveStatus = 'Saving private signals…';
+  const saved = await api.saveSession(current.data).catch(() => false);
+  if (!recording && engine.phase === ROUND_PHASES.RESULT) {
+    saveStatus = saved ? 'Private signals saved in _/private/. Recheck to record again.'
+      : 'Recording could not be saved. Check disk space and permissions.';
+  }
+}
 let latestSdkFrame = createEmptySignalFrame('sdk', Date.now());
 let lastSnapshot = engine.getSnapshot(latestSdkFrame);
 let bootConfig = {
@@ -256,15 +285,16 @@ function updateMuteUi() {
 
 function updateModeBadges(cameraActive) {
   const isSim = activeSourceKind === 'simulated';
-  const badgeText = isSim ? 'SIMULATED' : cameraActive ? 'LIVE CAMERA • ON' : 'LIVE CAMERA • STARTING';
+  const badgeText = replay ? 'RECORDED SIGNALS • CAMERA OFF' : isSim ? 'SIMULATED'
+    : cameraActive ? 'LIVE CAMERA • ON' : 'LIVE CAMERA • STARTING';
   for (const el of [els.modeBadge, els.checkModePill]) {
     const style = `pill ${isSim ? 'pill-sim' : 'pill-live'}`;
     setTextIfChanged(el, badgeText);
     if (el.className !== style) el.className = style;
   }
 
-  els.tuneBadge.classList.toggle('hidden', !bootConfig.tuneMode);
-  els.btnStopCamera.classList.toggle('hidden', isSim);
+  els.tuneBadge.classList.toggle('hidden', !bootConfig.tuneMode && !recording);
+  els.btnStopCamera.classList.toggle('hidden', isSim || Boolean(replay));
   els.simLegend.classList.toggle('hidden', !isSim);
 }
 
@@ -404,6 +434,7 @@ liveConsent.addEventListener('change', () => {
 });
 
 async function stopCameraAndReturnToConsent() {
+  recording = null;
   cameraAttempt++;
   hideGlobalSdkError();
   simSource.stop();
@@ -449,11 +480,13 @@ async function startWithCamera() {
   latestSdkFrame = createEmptySignalFrame('sdk', Date.now());
   await beginTuneFileIfEnabled('sdk');
   if (attempt !== cameraAttempt) return;
-  engine.beginStartCheck();
+  beginCameraCheck();
   updateModeBadges(true);
 }
 
 async function startSimulated() {
+  recording = null;
+  saveStatus = '';
   cameraAttempt++;
   resetLiveConsent();
   sound.unlockFromGesture();
@@ -476,6 +509,7 @@ function advanceFromStartCheck() {
   if (bootConfig.tuneMode) {
     engine.beginTuneWarmup();
   } else {
+    recording?.startRound(engine.baseline.breathOnlyMode);
     engine.startRound();
   }
 }
@@ -503,11 +537,15 @@ function canUsePracticeShortcuts() {
 
 function jumpToPractice(partNumber) {
   if (!canUsePracticeShortcuts()) return false;
+  recording = null;
+  saveStatus = '';
   sound.unlockFromGesture();
   return engine.jumpToPracticePart(partNumber);
 }
 
 function retryBearRound() {
+  recording = null;
+  saveStatus = '';
   sound.unlockFromGesture();
   engine.retryRound();
   attack.reset();
@@ -580,8 +618,8 @@ function syncScreens(snap) {
 
   if (isCheck) {
     const simulated = activeSourceKind === 'simulated';
-    setTextIfChanged($('title-start-check'), simulated ? 'Keyboard practice' : 'Get comfy in front of the camera');
-    setTextIfChanged($('source-note'), !simulated
+    setTextIfChanged($('title-start-check'), replay ? 'Recorded Start Check' : simulated ? 'Keyboard practice' : 'Get comfy in front of the camera');
+    setTextIfChanged($('source-note'), replay ? 'Recorded signals · No camera images were saved.' : !simulated
       ? 'Live camera · Images stay on this Mac. Presage shares measurements with Anthropic for AI Insights.'
       : 'Simulated signals · This is a drawing. The camera is off.');
     const b = snap.baseline;
@@ -737,7 +775,10 @@ function syncScreens(snap) {
     $('last-stat').textContent = snap.visiting ? 'Stares Survived' : 'Longest Hold';
     els.resMaxHold.textContent = snap.visiting ? `${snap.staresSurvived} / 2` : `${snap.maxObservedHoldSec.toFixed(1)} s`;
 
-    if (bootConfig.tuneMode && tuneFilePath) {
+    if (saveStatus) {
+      els.resultTunePath.classList.remove('hidden');
+      els.resultTunePath.textContent = saveStatus;
+    } else if (bootConfig.tuneMode && tuneFilePath) {
       els.resultTunePath.classList.remove('hidden');
       const shortTunePath = tuneFilePath.replace(/^.*\/_\/tune\//, '_/tune/');
       els.resultTunePath.textContent = `Tune log saved: ${shortTunePath}`;
@@ -791,9 +832,7 @@ els.btnRetryHud.addEventListener('click', retryBearRound);
 els.btnResultP1.addEventListener('click', () => jumpToPractice(1));
 els.btnResultP2.addEventListener('click', () => jumpToPractice(2));
 els.btnResultP3.addEventListener('click', () => jumpToPractice(3));
-els.btnRecheck.addEventListener('click', () => {
-  engine.beginStartCheck();
-});
+els.btnRecheck.addEventListener('click', beginCameraCheck);
 els.btnResultConsent.addEventListener('click', stopCameraAndReturnToConsent);
 els.btnMute.addEventListener('click', () => {
   sound.setMuted(!sound.muted);
@@ -915,6 +954,7 @@ if (api) {
     latestSdkFrame = frame;
   });
   api.onSdkError(async (err) => {
+    recording = null;
     const msg =
       err?.message ||
       'The camera or SmartSpectra SDK stopped unexpectedly. Switch to Simulated mode or try again.';
@@ -1076,18 +1116,35 @@ function tick(now) {
 
   if (!roundStepped) {
     recordFrameTiming(dtMs);
-    advance(Math.min(Math.max(dtMs / 1000, 0.001), 0.1));
+    const dt = Math.min(Math.max(dtMs / 1000, 0.001), 0.1);
+    if (recording) {
+      // Judge the exact ticks we save, even if the screen refreshes at 120 or 30 Hz.
+      recordingTicks += dt * SESSION_HZ;
+      while (recordingTicks >= 1) {
+        recordingTicks--;
+        advance(1 / SESSION_HZ, recordingTicks < 1);
+      }
+    } else advance(dt);
   }
   requestAnimationFrame(tick);
 }
 
 let roundStepped = false;
 function advance(dtSec, draw = true) {
-  const signal =
-    activeSourceKind === 'simulated' ? simSource.step(dtSec,
+  if (replay && engine.phase !== ROUND_PHASES.RESULT) latestSdkFrame = replay.next();
+  const signal = activeSourceKind === 'simulated' ? simSource.step(dtSec,
       roundStepped ? (simSource.elapsedSec + dtSec) * 1000 : Date.now()) : latestSdkFrame;
 
+  if (recording && recording.data.ticks === MAX_TICKS) {
+    recording = null;
+    saveStatus = 'Recording time limit reached. Recheck to start a new recording.';
+  }
+  recording?.capture(signal);
   lastSnapshot = engine.step(dtSec, signal);
+  if (lastSnapshot.phase === ROUND_PHASES.RESULT) {
+    if (recording) void finishRecording();
+    if (replay && replay.tick !== replay.data.ticks) throw new Error('Replay ended early');
+  }
   flushTuneLogs(dtSec, lastSnapshot);
   stage.update(dtSec, lastSnapshot, draw);
   const cues = stage.drainCues?.();
@@ -1200,6 +1257,11 @@ async function boot() {
       if (__ROUND_CAPTURE__ && bootConfig.roundCapture) {
         const { installRoundCapture } = await import('../../scripts/round-capture.mjs');
         installRoundCapture({ advance, engine, simSource, stage, startSimulated, stopCameraAndReturnToConsent,
+          startReplay: async () => {
+            replay = new SessionReplay(await api.loadSession(), engine);
+            activeSourceKind = 'replay';
+            updateModeBadges(false);
+          },
           stepMode: enabled => { roundStepped = enabled; } });
       }
     } else {
@@ -1213,7 +1275,13 @@ async function boot() {
   if (!stage) stage = new TheatreStage(els.canvas);
   attackOverlay.warm(bootConfig.captureSize?.width || innerWidth, bootConfig.captureSize?.height || innerHeight);
 
-  els.tuneConsentNotice.classList.toggle('hidden', !bootConfig.tuneMode);
+  els.tuneConsentNotice.classList.toggle('hidden', !bootConfig.tuneMode && !bootConfig.recordSession);
+  if (bootConfig.recordSession) {
+    els.tuneBadge.textContent = 'RECORDING SIGNALS';
+    els.tuneConsentNotice.textContent = stage.visit
+      ? 'Recording mode saves live game readings and timing privately in _/private/ until you delete them. No images or audio. Complete a full round from Start Check. Esc, practice or retry discards an unfinished take.'
+      : 'Recording unavailable. Load the bear and eagle before recording.';
+  }
 
   if (bootConfig.hasApiKey && !bootConfig.forceSimulated) {
     els.keyStatusRow.textContent = `Presage key found in Keychain · SmartSpectra SDK ${bootConfig.sdkVersion} · Camera off`;

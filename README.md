@@ -57,6 +57,8 @@ The **SIMULATED** badge and drawn silhouette identify keyboard play. For a quick
 
 **Storage and deletion.** Normal play holds readings in memory and saves no session recordings or signal history. Quit to clear session memory. Volume is saved locally. Optional `pnpm run tune` writes timestamps, signal samples, diagnostic fields and decisions under `_/tune/` until you delete those files. It excludes pictures, face coordinates and keys. Treat these files as private.
 
+For an optional [4K replay](docs/VIDEO.md), `pnpm run record:session` saves live game readings, signal quality and timing under `_/private/` after a completed round. It saves no images or microphone audio. The replay movie under `_/shots/` displays readings. Keep both folders private and delete the files when finished.
+
 Presage keeps Insights requests and responses while your account is active and deletes them within 60 days of account closure. Usage records and logs may last 365 days, security and audit archives seven years, and backups 90 days. De-identified or aggregated data may be kept indefinitely. Legal exceptions apply. Email [Presage support](mailto:support@presagetech.com) for access or deletion. Removing a Keychain item does not delete server records.
 
 ## Code and terms

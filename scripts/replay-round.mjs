@@ -1,7 +1,11 @@
-// Replay only recorded inspection intervals. Later samples already show
-// the player's response to the old verdict and cannot complete a new trial.
+// --render uses a complete private signal recording. The older tune-log
+// analysis only re-judges individual inspection intervals.
 import { readFileSync } from 'node:fs';
 import { pathToFileURL } from 'node:url';
+import { renderFilm } from './render-film.mjs';
+import { SessionReplay, SESSION_HZ } from '../src/signal/session.mjs';
+import { loadSession } from '../src/main/session-files.mjs';
+import { REAL_BEAR_TIMING } from '../src/scene/bear-round-scene.mjs';
 import { BearRoundEngine, ROUND_PHASES as P, getChannelReadiness, talkCalibration } from '../src/game/bear-round.mjs';
 
 function frame(row) {
@@ -114,7 +118,36 @@ export function replayJudgements(rows) {
   return { talkReliable, changed: results.filter(r => r.before !== r.after).length, results };
 }
 
+// The owner recording is a full game trace. Unlike tune logs, it has every
+// judged tick, including the baseline, lost-signal intervals and the eagle.
+export function replaySession(data) {
+  const engine = new BearRoundEngine({ ...REAL_BEAR_TIMING, hasVulture: true });
+  const replay = new SessionReplay(data, engine);
+  while (engine.phase !== P.RESULT) engine.step(1 / SESSION_HZ, replay.next());
+  if (replay.tick !== data.ticks) throw new Error('Session length mismatch');
+  return engine;
+}
+
+async function renderSession(name) {
+  const session = await loadSession(name);
+  replaySession(session.data);
+  const stamp = new Date().toISOString().replace(/[:.]/g, '-');
+  await renderFilm('replay', '_/shots/' + stamp + '-session', session.name);
+}
+
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
-  const rows = readFileSync(process.argv[2], 'utf8').trim().split('\n').map(line => JSON.parse(line));
-  console.log(JSON.stringify({...replayJudgements(rows),secondSniff:checkSecondSniff(rows)}, null, 2));
+  if (process.argv[2] === '--render') {
+    await renderSession(process.argv[3]).catch(() => {
+      console.error('Cannot render. Check for a complete recording in _/private/.');
+      process.exitCode = 1;
+    });
+  } else {
+    try {
+      const rows = readFileSync(process.argv[2], 'utf8').trim().split('\n').map(line => JSON.parse(line));
+      console.log(JSON.stringify({...replayJudgements(rows),secondSniff:checkSecondSniff(rows)}, null, 2));
+    } catch {
+      console.error('Expected a tune log. Use --render for a private session.');
+      process.exitCode = 1;
+    }
+  }
 }

@@ -13,6 +13,8 @@ const { contextBridge, ipcRenderer } = require('electron');
 contextBridge.exposeInMainWorld('playDeadApi', Object.freeze({
   visit: () => ipcRenderer.invoke('playdead:visit'),
   getBootConfig: () => ipcRenderer.invoke('playdead:getBootConfig'),
+  saveSession: data => ipcRenderer.invoke('playdead:saveSession', data),
+  loadSession: () => ipcRenderer.invoke('playdead:loadSession'),
   startLiveCamera: () => ipcRenderer.invoke('playdead:startLiveCamera'),
   stopLiveCamera: () => ipcRenderer.invoke('playdead:stopLiveCamera'),
   startTuneRun: (source) => ipcRenderer.invoke('playdead:startTuneRun', source),

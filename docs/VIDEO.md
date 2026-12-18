@@ -1,5 +1,27 @@
 # Play Dead · camera shoot and edit
 
+## Record a private round and render it at 4K60
+
+Run these from the project root on the capture Mac with pnpm, FFmpeg, the owned bear and eagle, and the owner's existing Keychain setup.
+
+```sh
+pnpm run record:session
+pnpm run render:session
+```
+
+1. Run the first command for live play. Leave simulated-only environment overrides unset. Read the recording notice and the live privacy terms. Live play uses credits and Presage's automatic AI Insights processing. The camera stays off until you consent. Check for **RECORDING SIGNALS**, finish Start Check, press Enter and play through the result. Wait for **Private signals saved** before quitting. Esc stops the camera. Recheck starts another take. Practice, retry, a camera error or Esc discards an unfinished take. The limit is 9 minutes 50 seconds from Start Check.
+2. Run the second command after the game closes. It replays the newest completed take without the camera or Keychain. To choose an older take, append just its `round-….json` filename. The command waits for the one-minute load to drop below 12. It writes `session-4k.mp4` and `session-720p.mp4` under a new `_/shots/<timestamp>-session/` directory. Both commands mute the speakers. The renderer mixes the game's own stereo audio offline.
+
+The opt-in recording contains game readings, signal quality, pulse packet and blink counters, and relative timing in 60 Hz ticks. It stores no images, face points, microphone sound, SDK messages or keys. Keep `_/private/` local and delete recordings when done. Both that directory and `_/shots/` are ignored by Git. The movie shows the recorded readings. Review before sharing, and label it as an offline replay of a real session. It starts at Start Check, carries the recorded waits and pauses through the verdict and shows **RECORDED SIGNALS • CAMERA OFF**. It cannot show the live mirror.
+
+## Continuous simulated backups
+
+Run `PLAY_DEAD_NO_KEYCHAIN=1 node scripts/render-film.mjs _/shots/my-takes` to record all six takes in a fresh directory, or append one or more routes (`won`, `breath`, `pulse`, `smile`, `weak`, `blink`). Each starts at consent, with **SIMULATED** throughout. Win and blink include the whole valley flight. The shorter takes use the game's built-in practice starts. Weak signal pauses judging and then recovers.
+
+Run `node scripts/check-film.mjs _/shots/my-takes/sim-won` for each filename prefix to check both sizes. It verifies decoded frame hashes and presentation times, audio peak and duration, native dimensions and rate, and compares the badge area against the first frame. The capture also rejects stale frames and clock jumps as it runs.
+
+## Optional live screen recording
+
 **Lead with a live take by the owner alone.** The [official rules](https://dev.to/page/presage-2026-12-09-contest-rules) require the integration and a live Presage signal visibly affecting play. Embed or link the video in the DEV post. Hosting the game is optional. The timing below is an editing target.
 
 ## One 15-minute session

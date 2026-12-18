@@ -10,6 +10,8 @@
     "build": "pnpm run build:renderer",
     "start": "pnpm run build && electron .",
     "start:muted": "pnpm run build && electron . --mute-audio",
+    "record:session": "pnpm run start:muted --record-session",
+    "render:session": "node scripts/replay-round.mjs --render",
     "start:bear-close": "pnpm run build && electron . --scene bear-close --mute-audio",
     "start:valley": "pnpm run build && electron . --scene valley --mute-audio",
     "tune": "pnpm run build && electron . --tune",
