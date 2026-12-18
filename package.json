@@ -10,8 +10,6 @@
     "build": "pnpm run build:renderer",
     "start": "pnpm run build && electron .",
     "start:muted": "pnpm run build && electron . --mute-audio",
-    "start:vulture": "electron scripts/vulture/preview.cjs --mute-audio",
-    "capture:vulture": "electron scripts/vulture/preview.cjs --mute-audio --capture",
     "start:bear-close": "pnpm run build && electron . --scene bear-close --mute-audio",
     "start:valley": "pnpm run build && electron . --scene valley --mute-audio",
     "tune": "pnpm run build && electron . --tune",

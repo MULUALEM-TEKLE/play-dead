@@ -37,7 +37,6 @@ function findTreeGenDir() {
   const candidates = [
     explicit,
     path.join(REPO_ROOT, '_', 'vendor', 'ProcThreeTree'),
-    '/Users/xar/Library/Application Support/orca/agy-sessions/590a51c515016f5566384136fce7bfca/brain/bdf37dbd-9137-427d-9cd5-844096b5f6b9/scratch/vendor/ProcThreeTree',
   ].filter(Boolean);
   for (const dir of candidates) {
     if (fs.existsSync(path.join(dir, 'src', 'index.js'))) {

@@ -325,11 +325,11 @@ export function analyzeBearSurface(skinnedMesh, rig, options = {}) {
         furMask *= smoothstep(zMinFilter - 0.05, zMinFilter + 0.07, wp.z);
       }
 
-      // Map authored 0..1 coat ramp onto real winter brown-bear coat depth:
+      // Map authored 0..1 coat ramp onto real winter brown bear coat depth:
       //   0.000 (nose, lips, lids) -> 0.0 mm (strictly bare!)
       //   0.055 (velvet muzzle)    -> ~6.8 mm (short crisp muzzle fur)
       //   0.155 (forehead/crown)   -> ~20 mm (plush winter brow & crown)
-      //   0.260 (full cheeks)      -> ~27 mm (fluffy round brown-bear cheeks)
+      //   0.260 (full cheeks)      -> ~27 mm (fluffy round brown bear cheeks)
       //   0.350 (fuzzy ears)       -> ~28 mm (soft backlit winter ear halo)
       //   0.750..1.000 (neck/ruff) -> ~45..56 mm (long shaggy winter neck & shoulders)
       let shaped;

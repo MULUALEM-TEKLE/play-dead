@@ -541,6 +541,35 @@ kbd {
   color: var(--ink-soft);
 }
 
+.consent-card {
+  max-width: 900px;
+  max-height: 100%;
+  overflow-y: auto;
+}
+
+.live-details, .live-confirmation {
+  display: block;
+  margin-bottom: 12px;
+  font-size: 13px;
+  line-height: 1.5;
+  color: var(--pine);
+}
+
+.live-details summary, .live-confirmation {
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.live-details p {
+  color: var(--ink);
+  user-select: text;
+}
+
+.live-confirmation input {
+  accent-color: var(--pine);
+  vertical-align: middle;
+}
+
 .notice-grid {
   display: grid;
   grid-template-columns: 1fr 1fr;

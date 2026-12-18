@@ -6,7 +6,7 @@ From the repo root, run
 
 ```sh
 scripts/bear/build.sh \
-  ../pd-bear/_/art/bear/rig-rigged_character_glb_url.glb \
+  _/art/bear/rig-rigged_character_glb_url.glb \
   _/game \
   "_/shots/$(date +%Y%m%d-%H%M)-bear-rig"
 ```

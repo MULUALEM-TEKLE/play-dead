@@ -5,7 +5,7 @@
  * Exposes ONLY sanitized signal events, camera start/stop controls, and
  * tune-mode numeric logging (active only when started with --tune).
  * Never exposes the Presage API key. Camera pictures reach the page only as
- * small mirror frames while the player turns "Show me" on; they are drawn, never stored.
+ * small mirror frames for setup, framing help or "Show me"; they are drawn, never stored.
  */
 
 const { contextBridge, ipcRenderer } = require('electron');

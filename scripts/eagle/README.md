@@ -1,6 +1,6 @@
 # Bald eagle
 
-Run these commands from the repository root. The game reads the finished `assets/own/eagle.glb` directly. No Blender, Meshy account or network is needed for play. For a checkout missing this file, extract the supplied `eagle-runtime.zip` at the root. It contains only the finished model and its source note.
+Run these commands from the repository root. The game reads the finished `assets/own/eagle.glb` directly. Rendering the eagle needs no Blender, Meshy account or network access.
 
 ## Rebuild
 

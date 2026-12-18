@@ -2,16 +2,20 @@ node_modules/
 _/
 dist/
 .env*
+*.jsonl
+*.log
+reference/
+references/
+ref/
+refs/
 .DS_Store
 
 # Local builds and source rigs stay private. Only the finished owned models ship.
 assets/own/*
-# Our own bald eagle (Meshy model we own) is committed; see EAGLE-SOURCES.md.
-!assets/own/eagle*.glb
 !assets/own/EAGLE-SOURCES.md
 
 # Licensed animal assets and keys (never commit or push)
-assets/licensed/
+assets/licensed
 *.key
 a1.bin
 index.bin
@@ -19,4 +23,4 @@ index.bin
 *.fbx
 *.blend
 !assets/own/bear.glb
-!assets/own/eagle*.glb
+!assets/own/eagle.glb

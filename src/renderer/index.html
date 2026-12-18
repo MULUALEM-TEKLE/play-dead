@@ -124,35 +124,45 @@
       <p class="tagline" id="tagline">A bear thinks you are dead. Keep it that way. You win by doing nothing.</p>
 
       <div id="tune-consent-notice" class="tune-notice-box hidden" role="note">
-        <strong>Tune Mode Active:</strong> This run saves numbers only on this Mac in <code>_/tune/</code> (one JSON Lines file per run) to help tune breath and pulse judging. It never saves pictures, video frames, face points, or your API key. Normal <code>pnpm start</code> writes nothing.
+        <strong>Tune mode is on.</strong> This also saves timestamps, signal values, diagnostics and decisions locally in <code>_/tune/</code> until you delete the files. No images, face points or keys. For normal play, restart with <code>pnpm start</code>.
       </div>
 
       <div class="notice-grid">
         <div class="notice-box">
-          <h2>Camera &amp; Data</h2>
+          <h2>Camera off until you consent</h2>
           <ul>
-            <li>The camera is <strong>off by default</strong>. Its light turns on only in live play.</li>
-            <li>Press <strong>Esc</strong> or click <strong>Stop Camera</strong> to stop it at once.</li>
-            <li>You never see a camera image on screen. Normal play saves no signals or pictures.</li>
-            <li>SmartSpectra SDK telemetry is <strong>turned off</strong>.</li>
-            <li>What the SDK still sends: your API key and subscription check to Presage over TLS when a live session starts. All signal math runs on your Mac. No video and no vitals leave your Mac.</li>
+            <li>Live play uses pulse, breathing, blinks, smiles and mouth movement. Images stay on this Mac. A mirror helps you line up. Normal play saves no pictures or readings.</li>
+            <li>Each live start uses account credits. SmartSpectra authenticates with Presage, fetches model metadata and reports usage. Technical telemetry is off.</li>
+            <li><strong>AI Insights are automatic.</strong> Presage stores measurements including pulse and breathing rate and shares them with Anthropic for analysis. Only simulated play avoids this.</li>
           </ul>
         </div>
 
         <div class="notice-box">
-          <h2>Safety &amp; Wellness Notice</h2>
+          <h2>Play at your own pace</h2>
           <ul>
-            <li><strong>Do not play</strong> if holding your breath is not safe for you.</li>
-            <li>Stop whenever you want. No breath hold is ever longer than <strong>8 seconds</strong>, with clear pauses to breathe.</li>
-            <li>Pulse readings average the last <strong>12 seconds</strong>. The bear check is built around that delay and compares only to your own calm baseline.</li>
-            <li>General wellness and entertainment only. Not a medical device; no medical claims.</li>
+            <li><strong>Live play is for adults (18+) only.</strong> Play alone in frame. Choose simulated play if a breath hold might be unsafe or uncomfortable. Use Space and breathe normally.</li>
+            <li>Hold only while comfortable. The longest hold cue is 7 seconds. Stop at any time with <strong>Esc</strong> or <strong>Stop Camera</strong>, even on the results screen.</li>
+            <li>Pulse averages 12 seconds, so changes take time to show up. The bear compares it with your calm reading. For entertainment only.</li>
           </ul>
         </div>
       </div>
 
+      <details class="live-details">
+        <summary>Live play terms, data retention and deletion</summary>
+        <p>Presage receives account credentials, device and session identifiers, SDK version, IP address, usage counts and timing. It checks the subscription and requests model metadata (phasic-bp-inference and expressions-inference). Video and facial landmarks stay on device. The local mirror appears during setup, when you choose Show me and for framing help.</p>
+        <p>Presage processes readings such as pulse, breathing rate and heart rate variability in the US. AI Insights cannot be switched off in live play. The game sends no prompts and ignores the analysis. Presage keeps Insights requests and results while your account is active and deletes them within 60 days of closure. Usage logs can last 365 days, security records seven years and backups 90 days. Legal exceptions apply. De-identified data may be kept indefinitely.</p>
+        <p>Request deletion at support@presagetech.com. See the SmartSpectra SDK Privacy Policy at presagetech.com/legal/privacy-policy and the links in the README.</p>
+        <p>Play Dead’s terms govern the game. To the extent permitted by law, Presage disclaims all warranties and liability for its technology. Do not reverse engineer Presage technology or use it for diagnosis or treatment. Direct game questions and requests to the project maintainer.</p>
+      </details>
+
       <div id="key-status-row" class="key-status-row">
         Preparing the snow and visitors…
       </div>
+
+      <label id="live-confirmation" class="live-confirmation hidden">
+        <input id="live-consent" type="checkbox" />
+        I’m 18+ and agree to live camera processing, measurement sharing and AI Insights.
+      </label>
 
       <div id="consent-error" class="error-banner hidden" role="alert">
         <strong>Camera could not start</strong>
@@ -229,7 +239,7 @@
         <button id="btn-back-consent" class="btn btn-ghost" type="button">Back</button>
       </div>
       <p id="sc-ready-note" class="sc-note">First, 30 calm seconds so we know your normal</p>
-      <p class="sc-consent">Your camera picture stays on this Mac. Only your pulse and breath numbers are used.</p>
+      <p id="source-note" class="sc-consent">Simulated signals. Camera off.</p>
 
       <details class="sc-details">
         <summary>details</summary>

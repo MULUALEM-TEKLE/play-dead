@@ -6,6 +6,7 @@ import path from 'node:path';
 import test from 'node:test';
 import { checkLicensedAssets, classifyForbiddenPath } from '../scripts/check-licensed-assets.mjs';
 
+const RESTRICTED = 'assets/licensed';
 const REPO_ROOT = path.resolve(new URL('..', import.meta.url).pathname);
 const GUARD_SCRIPT = path.join(REPO_ROOT, 'scripts', 'check-licensed-assets.mjs');
 const HOOK_SOURCE = path.join(REPO_ROOT, '.githooks', 'pre-push');
@@ -38,12 +39,16 @@ function makeTempRepo() {
   return dir;
 }
 
-test('gitignore covers assets/licensed/, *.key, and packed animal files in every folder', () => {
+test('gitignore covers restricted assets, secrets, logs and private references', () => {
   const samples = [
-    'assets/licensed/anything.txt',
-    'assets/licensed/animals/a1.bin',
+    `${RESTRICTED}/anything.txt`,
+    `${RESTRICTED}/animals/a1.bin`,
     'secret.key',
-    'nested/dir/animals.key',
+    'backup.jsonl',
+    'private.log',
+    'nested/.env.local',
+    'reference/photo.png',
+    'nested/dir/test.key',
     'a1.bin',
     'index.bin',
     'public/animals/a1.bin',
@@ -60,9 +65,14 @@ test('gitignore covers assets/licensed/, *.key, and packed animal files in every
   }
 });
 
-test('classifyForbiddenPath catches every banned extension, packed file, key, and assets/licensed path', () => {
+test('classifyForbiddenPath catches every banned extension, packed file, key, and restricted asset path', () => {
   const bad = [
     'bear.glb',
+    'backup.jsonl',
+    'private.log',
+    'nested/.env.local',
+    'reference/photo.png',
+    'assets/own/eagle-source.glb',
     'nested/bear.GLB',
     '_/shots/preview.jpg',
     '_/tune/metrics.jsonl',
@@ -72,10 +82,10 @@ test('classifyForbiddenPath catches every banned extension, packed file, key, an
     'sub/a1.bin',
     'index.bin',
     'dist/animals/index.bin',
-    'animals.key',
+    'test.key',
     '.animal.key',
-    'assets/licensed/readme.txt',
-    'assets/licensed/sub/data.json',
+    `${RESTRICTED}/readme.txt`,
+    `${RESTRICTED}/sub/data.json`,
     'assets/own/bear-source.glb',
   ];
   for (const p of bad) {
@@ -113,42 +123,37 @@ test('asset guard refuses fake forbidden files in the working tree and staged in
     git(dir, ['rm', '--cached', 'assets/own/bear-source.glb']);
     assert.equal(checkLicensedAssets({ cwd: dir }).ok, true);
 
-    // Ignored local packed file in assets/licensed/ is allowed while untracked...
+    // Ignored local packed file is allowed while untracked...
     fs.mkdirSync(path.join(dir, 'assets', 'licensed', 'animals'), { recursive: true });
     fs.writeFileSync(path.join(dir, 'assets', 'licensed', 'animals', 'a1.bin'), 'enc');
     fs.writeFileSync(path.join(dir, 'local.key'), '0'.repeat(64));
     assert.equal(checkLicensedAssets({ cwd: dir }).ok, true);
 
-    const bird = 'assets/licensed/buzzard-stylized.glb';
-    fs.writeFileSync(path.join(dir, bird), 'fake local file');
-    assert.equal(checkLicensedAssets({ cwd: dir }).ok, true);
-    git(dir, ['add', '-f', bird]);
-    assert.ok(checkLicensedAssets({ cwd: dir }).violations.some(v => v.path === bird));
-    git(dir, ['rm', '--cached', bird]);
-
     // ...but force-staging any of them is immediately refused!
-    git(dir, ['add', '-f', 'assets/licensed/animals/a1.bin', 'local.key']);
+    git(dir, ['add', '-f', `${RESTRICTED}/animals/a1.bin`, 'local.key']);
     res = checkLicensedAssets({ cwd: dir });
     assert.equal(res.ok, false);
-    assert.ok(res.violations.some((v) => v.path === 'assets/licensed/animals/a1.bin'));
+    assert.ok(res.violations.some((v) => v.path === `${RESTRICTED}/animals/a1.bin`));
     assert.ok(res.violations.some((v) => v.path === 'local.key'));
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
   }
 });
 
+// Exercise the hook with Git's stdin format without creating a remote.
+function runHook(dir) {
+  const tip = git(dir, ['rev-parse', 'HEAD']).trim();
+  return spawnSync('sh', [HOOK_SOURCE], {
+    cwd: dir,
+    encoding: 'utf8',
+    input: 'refs/heads/main ' + tip + ' refs/heads/main ' + '0'.repeat(40) + '\n',
+  });
+}
+
 test('git pre-push hook refuses pushing a commit with a fake forbidden file (even if later deleted)', () => {
-  const remoteDir = fs.mkdtempSync(path.join(os.tmpdir(), 'play-dead-remote-'));
   const dir = makeTempRepo();
   try {
-    git(remoteDir, ['init', '--bare', '-b', 'main']);
-    git(dir, ['remote', 'add', 'origin', remoteDir]);
-    const hookTarget = path.join(dir, '.git', 'hooks', 'pre-push');
-    fs.copyFileSync(HOOK_SOURCE, hookTarget);
-    fs.chmodSync(hookTarget, 0o755);
-
-    // Clean initial push succeeds.
-    git(dir, ['push', '-u', 'origin', 'main']);
+    assert.equal(runHook(dir).status, 0);
 
     // Commit a fake index.bin, then delete it in a second commit: pre-push MUST still refuse!
     fs.writeFileSync(path.join(dir, 'index.bin'), 'fake packed index');
@@ -157,38 +162,28 @@ test('git pre-push hook refuses pushing a commit with a fake forbidden file (eve
     git(dir, ['rm', 'index.bin']);
     git(dir, ['commit', '-m', 'remove fake index.bin']);
 
-    const pushRes = spawnSync('git', ['push', 'origin', 'main'], {
-      cwd: dir,
-      encoding: 'utf8',
-    });
+    const pushRes = runHook(dir);
     assert.notEqual(pushRes.status, 0, 'pre-push hook must refuse push containing forbidden commit');
     assert.match(pushRes.stderr, /asset-guard|Refused/i);
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
-    fs.rmSync(remoteDir, { recursive: true, force: true });
   }
 });
 
-test('our own bear and eagle GLBs may be committed and pushed; WildMesh and other models stay refused', () => {
-  const remoteDir = fs.mkdtempSync(path.join(os.tmpdir(), 'play-dead-remote-'));
+test('our own bear and eagle GLBs may be committed and pushed; other models stay refused', () => {
   const dir = makeTempRepo();
   try {
-    git(remoteDir, ['init', '--bare', '-b', 'main']);
-    git(dir, ['remote', 'add', 'origin', remoteDir]);
-    const hookTarget = path.join(dir, '.git', 'hooks', 'pre-push');
-    fs.copyFileSync(HOOK_SOURCE, hookTarget);
-    fs.chmodSync(hookTarget, 0o755);
-    git(dir, ['push', '-u', 'origin', 'main']);
+    assert.equal(runHook(dir).status, 0);
 
     assert.equal(classifyForbiddenPath('assets/own/eagle.glb'), null);
-    for (const p of ['assets/own/bear-source.glb', 'assets/own/sub/eagle.glb', 'eagle.glb', 'assets/licensed/eagle.glb',
-      'assets/licensed/buzzard-stylized.glb', 'assets/own/eagle.fbx']) {
+    for (const p of ['assets/own/bear-source.glb', 'assets/own/sub/eagle.glb', 'eagle.glb', `${RESTRICTED}/eagle.glb`,
+      `${RESTRICTED}/sample.glb`, 'assets/own/eagle.fbx']) {
       assert.ok(classifyForbiddenPath(p), `expected ${p} to stay forbidden`);
     }
 
     assert.equal(classifyForbiddenPath('assets/own/bear.glb'), null);
     assert.ok(classifyForbiddenPath('assets/own/sub/bear.glb'));
-    assert.ok(classifyForbiddenPath('assets/licensed/bear.glb'));
+    assert.ok(classifyForbiddenPath(`${RESTRICTED}/bear.glb`));
     // Both finished animals and the eagle source record are not ignored: a plain add stages them, and they push.
     fs.mkdirSync(path.join(dir, 'assets', 'own'), { recursive: true });
     fs.writeFileSync(path.join(dir, 'assets', 'own', 'bear.glb'), 'own bear');
@@ -199,23 +194,22 @@ test('our own bear and eagle GLBs may be committed and pushed; WildMesh and othe
       ['assets/own/EAGLE-SOURCES.md', 'assets/own/bear.glb', 'assets/own/eagle.glb']);
     git(dir, ['commit', '-m', 'add our bear and eagle']);
     assert.equal(checkLicensedAssets({ cwd: dir }).ok, true);
-    git(dir, ['push', 'origin', 'main']);
+    assert.equal(runHook(dir).status, 0);
 
-    // The WildMesh bird and the bear source stay ignored on disk and refused when forced in.
+    // The unapproved bird and the bear source stay ignored on disk and refused when forced in.
     fs.mkdirSync(path.join(dir, 'assets', 'licensed'), { recursive: true });
-    const bird = 'assets/licensed/buzzard-stylized.glb';
-    fs.writeFileSync(path.join(dir, bird), 'wildmesh');
+    const bird = `${RESTRICTED}/sample.glb`;
+    fs.writeFileSync(path.join(dir, bird), 'unapproved');
     fs.writeFileSync(path.join(dir, 'assets', 'own', 'bear-source.glb'), 'own bear');
     git(dir, ['add', 'assets']);
     assert.equal(git(dir, ['diff', '--cached', '--name-only']).trim(), '');
     git(dir, ['add', '-f', bird]);
-    git(dir, ['commit', '-m', 'force the wildmesh bird']);
+    git(dir, ['commit', '-m', 'force the unapproved bird']);
     const res = checkLicensedAssets({ cwd: dir });
     assert.ok(res.violations.some(v => v.path === bird));
-    const push = spawnSync('git', ['push', 'origin', 'main'], { cwd: dir, encoding: 'utf8' });
-    assert.notEqual(push.status, 0, 'pre-push hook must refuse the WildMesh bird');
+    const push = runHook(dir);
+    assert.notEqual(push.status, 0, 'pre-push hook must refuse the unapproved bird');
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
-    fs.rmSync(remoteDir, { recursive: true, force: true });
   }
 });
