@@ -8,17 +8,22 @@ import { replaySession } from '../scripts/replay-round.mjs';
 
 // Simulate IPC updates at 30 Hz. Feed the original signal objects directly
 // into the live judge and compare against replay after a JSON round trip.
-function record(outcome) {
+function record(outcome, breathOnly = false) {
   const engine = new BearRoundEngine({ ...REAL_BEAR_TIMING, hasVulture: true });
   const source = new SimulatedSignalSource();
   const recorder = new SessionRecorder();
   source.start();
   engine.beginStartCheck();
   let message, lostTicks = 0;
-  for (let tick = 0; tick < 10000 && engine.phase !== P.RESULT; tick++) {
-    if (tick === 240) {
+  const start = breathOnly ? 46 * 60 : 240;
+  for (let tick = 0; tick < start + 10000 && engine.phase !== P.RESULT; tick++) {
+    if (tick === start) {
+      if (breathOnly) {
+        assert.ok(engine.baseline.pulseTimedOut);
+        engine.enableBreathOnlyMode();
+      }
       assert.ok(engine.baseline.ready);
-      recorder.startRound(false);
+      recorder.startRound(engine.baseline.breathOnlyMode);
       engine.startRound();
     }
     if (tick % 2 === 0) {
@@ -33,6 +38,10 @@ function record(outcome) {
         ((t > 1 && t < 1.2) || (t > 2 && t < 2.2)));
       if (outcome === 'pulse' && phase === P.CHEST_LISTEN_WARN) source.setTargetPulse(105);
       message = source.step(1 / 30, tick * 1000 / 60);
+      if (breathOnly) {
+        message.pulse.bpm = null;
+        message.pulseJudgingReady = false;
+      }
       message.source = 'sdk';
       message.cameraActive = true;
       message.validation.rawSdkHint = 'sensitive';
@@ -64,6 +73,15 @@ for (const [outcome, cause] of Object.entries({
     assert.deepEqual(replay.drainEvents(), engine.drainEvents());
   });
 }
+
+test('private replay preserves the 45-second pulse timeout and breath-only choice', () => {
+  const { data, engine } = record('win', true);
+  const replay = replaySession(data);
+  assert.equal(replay.baseline.pulseBpm, null);
+  assert.equal(replay.baseline.breathOnlyMode, true);
+  assert.equal(replay.outcome, 'passed');
+  assert.deepEqual(replay.drainEvents(), engine.drainEvents());
+});
 
 test('session file allowlist strips extra fields and rejects reordered or truncated ticks', () => {
   const { data } = record('smile');
