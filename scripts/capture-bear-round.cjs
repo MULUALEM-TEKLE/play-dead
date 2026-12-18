@@ -35,6 +35,12 @@ module.exports = async function capture(win, app) {
   console.log('Saving to',dir);
   const file = name => path.join(dir,name);
   const save = (name,data) => fs.writeFileSync(file(name+'.json'),JSON.stringify(data,null,2));
+  if (process.env.PLAY_DEAD_DEMO) {
+    await require('./capture-demo.cjs')(win, file, process.env.PLAY_DEAD_DEMO);
+    if (errors.length) throw new Error('Renderer errors during capture');
+    app.quit();
+    return;
+  }
   if (!win.isVisible() || win.getContentSize().join()!=='1920,1080' || !wc.isAudioMuted())
     throw new Error('Need a visible muted 1920×1080 window');
   const bird = await js('roundQA.hasVulture');

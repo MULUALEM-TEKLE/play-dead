@@ -1,10 +1,12 @@
 // Available only in a forced-simulated, muted, non-tune QA window.
-import { SoundEngine } from '../src/audio/sound-engine.mjs';
+import { SoundEngine, loadSoundBank } from '../src/audio/sound-engine.mjs';
 import { ROUND_PHASES as P } from '../src/game/bear-round.mjs';
 
 export function installRoundCapture({ advance, engine, simSource, stage, startSimulated, stopCameraAndReturnToConsent, stepMode }) {
   let frame, lose, events, phases, previous, finished;
-  const fps = 30;
+  let fps = 30, consentFrames = 0;
+  // Freeze before the first RAF. A slow host must not add idle time to a take.
+  stepMode(true);
   // A visible QA window may receive focus during its long recording.
   // Only the driver should press game keys. Keep system shortcuts available.
   for (const type of ['keydown', 'keyup', 'click']) {
@@ -61,10 +63,18 @@ export function installRoundCapture({ advance, engine, simSource, stage, startSi
         framesMs: frames.map(ms => +ms.toFixed(2)),
       };
     },
-    async prepare(fail) {
+    async prepare(fail, demo = false) {
       stepMode(true);
-      await startSimulated();
-      if (engine.phase !== P.START_CHECK) throw new Error('Expected fresh start check');
+      await loadSoundBank();
+      fps = demo ? 60 : 30;
+      consentFrames = demo ? 4 * fps : 0;
+      if (demo) {
+        if (engine.phase !== P.CONSENT) throw new Error('Demo must start at consent');
+        // Keep the game's actual badge above every card, including consent.
+        document.body.append(document.getElementById('mode-badge'));
+      } else {
+        await startSimulated();
+      }
       lose = fail;
       frame = 0;
       finished = 0;
@@ -73,15 +83,20 @@ export function installRoundCapture({ advance, engine, simSource, stage, startSi
       previous = null;
     },
     async take(count = 1) {
-      for (let i = 0; i < count * 2; i++) {
-        if (!frame && !i && engine.phase !== P.START_CHECK) throw new Error('Start interrupted by '+engine.phase);
-        if (engine.phase === P.START_CHECK && engine.baseline.totalCheckSec >= 3.5) {
+      const ticks = 60 / fps;
+      for (let i = 0; i < count * ticks; i++) {
+        const index = frame + i / ticks;
+        if (index === consentFrames) {
+          if (consentFrames) await startSimulated();
+          if (engine.phase !== P.START_CHECK) throw new Error('Start interrupted by '+engine.phase);
+        }
+        if (engine.phase === P.START_CHECK && engine.baseline.totalCheckSec >= (consentFrames ? 4 : 3.5)) {
           if (!engine.baseline.ready) throw new Error('No simulated baseline');
           engine.startRound();
         }
         keys();
-        const cues = advance(1 / 60, i === count * 2 - 1);
-        const at = (frame + i / 2) / fps;
+        const cues = advance(1 / 60, i === count * ticks - 1);
+        const at = index / fps;
         for (const cue of cues) events.push({ at, cue });
         if (previous !== engine.phase) {
           previous = engine.phase;
@@ -93,16 +108,28 @@ export function installRoundCapture({ advance, engine, simSource, stage, startSi
             ready:engine.baseline.ready, calibrated:engine.baseline.pulseBpm!=null, reading:engine.reading }));
       }
       frame += count;
+      if (consentFrames) {
+        // The caught card and red overlay fade on the frame clock too.
+        for (const animation of document.getAnimations()) {
+          if (animation.playState !== 'paused') {
+            animation.pause();
+            animation.currentTime = 0;
+          } else animation.currentTime += 1000 / fps;
+        }
+      }
       await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
       return { frame, done: finished >= 150, phase: engine.phase, metrics: stage.lastMetrics,
         elapsed:engine.phaseElapsed, outcome:engine.outcome, cause:engine.causeOfLife, holds:engine.holdsSurvived, stares:engine.staresSurvived,
         swipeHit:Boolean(stage.attackSwipe?.hit) };
     },
     async finish(exportPcm = true) {
-      const audio = await SoundEngine.renderOffline(events, frame / fps);
+      const seed = 656;
+      let s = seed;
+      const rand = () => (s = s * 16807 % 2147483647) / 2147483647;
+      const audio = await SoundEngine.renderOffline(events, frame / fps, 48000, { rand });
       // The bear's steps alone through the same chain, to time each against its contact frame.
       const steps = events.filter(e => e.cue.type === 'step' && e.cue.who !== 'eagle');
-      const stem = exportPcm ? await SoundEngine.renderOffline(steps, frame / fps, 48000, { world: false }) : null;
+      const stem = exportPcm && !consentFrames ? await SoundEngine.renderOffline(steps, frame / fps, 48000, { world: false }) : null;
       const samples = new Int16Array(audio.length * 2);
       let peak = 0;
       for (let c = 0; c < 2; c++) {
@@ -118,12 +145,12 @@ export function installRoundCapture({ advance, engine, simSource, stage, startSi
       for (let i = 0; i < bytes.length; i += 24576) {
         pcm += btoa(String.fromCharCode(...bytes.subarray(i, i + 24576)));
       }
-      const stemBytes = new Uint8Array(Float32Array.from(stem.getChannelData(0)).buffer);
+      const stemBytes = stem ? new Uint8Array(Float32Array.from(stem.getChannelData(0)).buffer) : [];
       let stepsPcm = '';
       for (let i = 0; i < stemBytes.length; i += 24576) {
         stepsPcm += btoa(String.fromCharCode(...stemBytes.subarray(i, i + 24576)));
       }
-      return { fps, frame, phases, events, peak, pcm, stepsPcm, outcome: engine.outcome, cause: engine.causeOfLife };
+      return { fps, frame, seed, phases, events, peak, pcm, stepsPcm, outcome: engine.outcome, cause: engine.causeOfLife };
     },
   };
 }

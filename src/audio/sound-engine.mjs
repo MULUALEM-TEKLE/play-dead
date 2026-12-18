@@ -103,7 +103,8 @@ function worldSchedule(seconds, seed = 7) {
 const WORLD = worldSchedule(3600);
 
 export class SoundEngine {
-  constructor({ muted = false, volume = 1 } = {}) {
+  constructor({ muted = false, volume = 1, rand = Math.random } = {}) {
+    this.rand = rand;
     this.muted = Boolean(muted);
     this.volume = volume;
     this.ctx = null;
@@ -233,12 +234,12 @@ export class SoundEngine {
       const all = bank['bear-step'];
       const half = Math.floor(all.length / 2);
       const side = cue.paw % 2;
-      const bag = (this.bags['step' + side] ??= new Bag(half));
+      const bag = (this.bags['step' + side] ??= new Bag(half, this.rand));
       return all[side * half + bag.next()];
     }
     const list = keys.flatMap(k => bank[k] || []);
     if (!list.length) return null;
-    const bag = (this.bags[type] ??= new Bag(list.length));
+    const bag = (this.bags[type] ??= new Bag(list.length, this.rand));
     return list[bag.next()];
   }
 
@@ -264,7 +265,7 @@ export class SoundEngine {
     const spec = CUES[type];
     const buffer = bank && this._take(type, spec.keys, cue);
     if (!buffer) return;
-    const jitter = () => 1 + (Math.random() * 2 - 1) * 0.04;
+    const jitter = () => 1 + (this.rand() * 2 - 1) * 0.04;
     const src = this.ctx.createBufferSource();
     src.buffer = buffer;
     src.playbackRate.value = jitter() * (cue.rate ?? 1);
@@ -287,7 +288,7 @@ export class SoundEngine {
     src.buffer = this.noise;
     const filter = ctx.createBiquadFilter();
     filter.type = 'bandpass';
-    const pitch = 0.93 + 0.14 * Math.random();
+    const pitch = 0.93 + 0.14 * this.rand();
     filter.frequency.setValueAtTime(from * pitch, at);
     filter.frequency.exponentialRampToValueAtTime(to * pitch, at + length);
     filter.Q.value = q;
@@ -298,7 +299,7 @@ export class SoundEngine {
     const stereo = ctx.createStereoPanner();
     stereo.pan.value = pan;
     src.connect(filter).connect(gain).connect(stereo).connect(this.fxBus);
-    src.start(at, Math.random() * (2 - length), length);
+    src.start(at, this.rand() * (2 - length), length);
   }
 
   playCue(cue, now = this.ctx.currentTime) {
@@ -376,10 +377,10 @@ export class SoundEngine {
 
   // The very same sources and chain, routed only to a buffer for QA.
   // `world: false` leaves out the wind, river and world events (a clean stem for QA).
-  static async renderOffline(events, duration, sampleRate = 48000, { world = true } = {}) {
+  static async renderOffline(events, duration, sampleRate = 48000, { world = true, rand } = {}) {
     await loadSoundBank();
     const ctx = new OfflineAudioContext(2, Math.ceil(duration * sampleRate), sampleRate);
-    const engine = new SoundEngine();
+    const engine = new SoundEngine({ rand });
     engine._connect(ctx);
     if (world) {
       engine._startAmbience(0);

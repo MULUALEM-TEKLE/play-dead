@@ -165,7 +165,7 @@ function syncMirror(snap, isCheck, isPlay) {
     api?.setMirror?.(want);
     if (!want) mirror.stop();
   }
-  if (inCheck || corner) mirror.placeholder(performance.now() / 1000);
+  if (inCheck || corner) mirror.placeholder(roundStepped ? simSource.elapsedSec : performance.now() / 1000);
 }
 
 let activeSourceKind = 'simulated'; // 'sdk' | 'simulated'
@@ -1051,7 +1051,8 @@ function tick(now) {
 let roundStepped = false;
 function advance(dtSec, draw = true) {
   const signal =
-    activeSourceKind === 'simulated' ? simSource.step(dtSec, Date.now()) : latestSdkFrame;
+    activeSourceKind === 'simulated' ? simSource.step(dtSec,
+      roundStepped ? (simSource.elapsedSec + dtSec) * 1000 : Date.now()) : latestSdkFrame;
 
   lastSnapshot = engine.step(dtSec, signal);
   flushTuneLogs(dtSec, lastSnapshot);
