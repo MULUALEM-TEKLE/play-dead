@@ -10,6 +10,7 @@ export async function riverPlace(stage, eye, renderer, width, height, pixelRatio
   await valley.load({ renderer, width, height, pixelRatio });
   const { trail } = valley.terrain;
   const { scene, camera, sharedUniforms, sunLight } = stage;
+  const eyeWorld = trail.origin.clone().add(eye);
   scene.fog = valley.scene.fog;
   scene.environment = valley.scene.environment;
   sharedUniforms.uSunDir = valley.sharedUniforms.uSunDir;
@@ -27,7 +28,7 @@ export async function riverPlace(stage, eye, renderer, width, height, pixelRatio
   probe.updateCoordinateSystem();
   const hide = [valley.atmo.group, valley.forest.heroes, valley.props.understory, valley.terrain.shoreIceGroup];
   for (const [i, cam] of probe.children.entries()) {
-    cam.position.copy(trail.origin).add(eye);
+    cam.position.copy(eyeWorld);
     cam.updateMatrixWorld(true);
     valley.forest.cull(cam);
     valley.atmo.update(cam,resolution,false);
@@ -114,6 +115,17 @@ export async function riverPlace(stage, eye, renderer, width, height, pixelRatio
       if (fly != null) {
         valley.time = t;
         valley.setView({ view:'fly', flyProgress:fly, renderNow:false });
+        // Descend into the same clearing and tilt up before handing the view
+        // to the fixed eye. Match its position, orientation and field of view.
+        if (fly > 0.65) {
+          const u = T.MathUtils.smootherstep(fly, 0.65, 1);
+          const lens = valley.camera;
+          lens.position.lerp(eyeWorld, u);
+          lens.quaternion.slerp(camera.quaternion, u);
+          lens.fov = T.MathUtils.lerp(lens.fov, camera.fov, u);
+          lens.updateProjectionMatrix();
+          lens.updateMatrixWorld(true);
+        }
         valley._render();
       } else {
         blur.value = 0.52+1.86*(1-T.MathUtils.smoothstep(stage.poseState.focusDist,0.36,2.6));
