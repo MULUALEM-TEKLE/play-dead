@@ -1,7 +1,6 @@
 'use strict';
 
-// Until the tutorial is available, open the written steps. Replace this URL
-// with the YouTube link and run "pnpm run sync:howto" to refresh both posts.
-const HOWTO_URL = 'https://github.com/MULUALEM-TEKLE/play-dead#set-your-key';
+// After changing the video, run "pnpm run sync:howto" to update both guides.
+const HOWTO_URL = 'https://youtu.be/2e3uIYd32zE';
 
 module.exports = { HOWTO_URL };

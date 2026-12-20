@@ -35,7 +35,7 @@ for live play, copy `.env.example` to `.env` next to `package.json`, add your ow
 
 [How it works / set your key][howto]
 
-[howto]: https://github.com/MULUALEM-TEKLE/play-dead#set-your-key
+[howto]: https://youtu.be/2e3uIYd32zE
 
 or pick Play Simulated, hold Space when the bear sniffs and tap B twice when the eagle looks at you if you wanna see what happens
 

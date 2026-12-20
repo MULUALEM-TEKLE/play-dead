@@ -21,7 +21,7 @@ Choose **Play Simulated (No Camera)**. You can play without an account, key or c
 
 [How it works / set your key][howto]
 
-[howto]: https://github.com/MULUALEM-TEKLE/play-dead#set-your-key
+[howto]: https://youtu.be/2e3uIYd32zE
 
 ## Play a round
 
