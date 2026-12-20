@@ -21,7 +21,7 @@ import path from 'node:path';
 import zlib from 'node:zlib';
 import { pathToFileURL } from 'node:url';
 
-const REPO_ROOT = path.resolve(new URL('..', import.meta.url).pathname);
+const REPO_ROOT = path.resolve(import.meta.dirname, '..');
 const OUT_DIR = path.join(REPO_ROOT, 'assets', 'own');
 
 function readArg(flag) {
@@ -311,7 +311,8 @@ async function main() {
   // Ensure TreeGen resolves our repo's single three@0.175.0
   const vendorModules = path.join(treeGenDir, 'node_modules');
   if (!fs.existsSync(vendorModules)) {
-    fs.symlinkSync(path.join(REPO_ROOT, 'node_modules'), vendorModules);
+    fs.symlinkSync(path.join(REPO_ROOT, 'node_modules'), vendorModules,
+      process.platform === 'win32' ? 'junction' : 'dir');
   }
 
   const treeGen = await import(pathToFileURL(path.join(treeGenDir, 'src', 'index.js')).href);

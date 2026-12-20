@@ -2,6 +2,7 @@ node_modules/
 _/
 dist/
 .env*
+!/.env.example
 *.jsonl
 *.log
 reference/

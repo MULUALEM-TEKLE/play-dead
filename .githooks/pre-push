@@ -1,5 +1,7 @@
-#!/bin/sh
-set -eu
+#!/usr/bin/env node
+const { spawnSync } = require('node:child_process');
+const { join } = require('node:path');
 
-REPO_ROOT="$(git rev-parse --show-toplevel)"
-exec node "$REPO_ROOT/scripts/check-licensed-assets.mjs" --pre-push
+const guard = join(process.cwd(), 'scripts', 'check-licensed-assets.mjs');
+const result = spawnSync(process.execPath, [guard, '--pre-push'], { stdio: 'inherit' });
+process.exitCode = result.status ?? 1;

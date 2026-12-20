@@ -3,8 +3,8 @@
 /**
  * Electron main process for Play Dead.
  *
- * - Reads `presage-api-key` from macOS Keychain ONCE at startup (never prints,
- *   writes, commits, or sends it to the renderer).
+ * - Reads the key once from macOS Keychain or the repository .env file.
+ *   Only presence and source are shared with the renderer.
  * - Serves the app folder and our own local bear (`assets/own/bear.glb`)
  *   through Electron's `protocol.handle` (`playdead://app/...`) so renderer
  *   `fetch` never relies on `file://` and never serves licensed models,
@@ -16,8 +16,10 @@
 
 const fs = require('fs');
 const path = require('path');
-const { app, BrowserWindow, ipcMain, protocol, systemPreferences } = require('electron');
-const { readPresageApiKeyFromKeychain } = require('./keychain.cjs');
+const { app, BrowserWindow, ipcMain, protocol, shell, systemPreferences } = require('electron');
+const { HOWTO_URL } = require('../howto.cjs');
+const { loadPresageKey } = require('./presage-key.cjs');
+const { requestCameraPermission } = require('./camera-permission.cjs');
 const { MainSdkBridge } = require('./sdk-bridge.cjs');
 const { TuneLogger } = require('./tune-logger.cjs');
 
@@ -79,22 +81,13 @@ function resolveOwnBearPath() {
 const MIME_BY_EXT = {
   '.html': 'text/html; charset=utf-8',
   '.js': 'text/javascript; charset=utf-8',
-  '.mjs': 'text/javascript; charset=utf-8',
-  '.cjs': 'text/javascript; charset=utf-8',
   '.css': 'text/css; charset=utf-8',
   '.json': 'application/json; charset=utf-8',
   '.map': 'application/json; charset=utf-8',
-  '.svg': 'image/svg+xml',
-  '.png': 'image/png',
-  '.jpg': 'image/jpeg',
+  '.ogg': 'audio/ogg',
   '.webp': 'image/webp',
-  '.wasm': 'application/wasm',
-  '.glb': 'model/gltf-binary',
-  '.bin': 'application/octet-stream',
 };
 
-const FORBIDDEN_SERVE_EXT_RE = /\.(glb|gltf|fbx|blend|key)$/i;
-const FORBIDDEN_PACKED_RE = /(?:^|\/)(?:a\d+\.bin|index\.bin)$/i;
 const OWN_GLB_URL_RE = /^\/(?:src\/renderer\/)?assets\/own\/([a-z0-9][a-z0-9._-]*\.glb)$/i;
 
 function resolveOwnGlbPath(fileName) {
@@ -147,26 +140,16 @@ function registerAppProtocol() {
       }
     }
 
-    if (FORBIDDEN_SERVE_EXT_RE.test(pathname) || FORBIDDEN_PACKED_RE.test(pathname)) {
-      return new Response('Forbidden asset type', { status: 403 });
-    }
-
-    // Map regular app assets under APP_ROOT.
-    const relPath = pathname === '/' ? 'src/renderer/index.html' : pathname.replace(/^\/+/, '');
-    const normalized = path.normalize(relPath);
-    if (
-      normalized.startsWith('..') ||
-      normalized.startsWith('.git') ||
-      normalized.startsWith('_') ||
-      normalized.startsWith(`assets${path.sep}licensed`)
-    ) {
+    // Allow only public URLs before converting to native paths. Never expose
+    // the repository root (.env, logs, etc.) or accept Windows path aliases.
+    if (pathname === '/') pathname = '/src/renderer/index.html';
+    if (!/^\/src\/renderer\/(index\.html|styles\.css)$/.test(pathname) &&
+        !/^\/dist\/renderer\.bundle\.js(\.map)?$/.test(pathname) &&
+        !/^\/assets\/sound\/(sounds\.json|[\w-]+\.ogg)$/.test(pathname) &&
+        !/^\/assets\/valley\/[\w-]+\.webp$/.test(pathname)) {
       return new Response('Forbidden', { status: 403 });
     }
-
-    const fullPath = path.resolve(APP_ROOT, normalized);
-    if (!fullPath.startsWith(APP_ROOT + path.sep)) {
-      return new Response('Forbidden', { status: 403 });
-    }
+    const fullPath = path.join(APP_ROOT, pathname);
 
     try {
       const stat = await fs.promises.stat(fullPath);
@@ -189,8 +172,10 @@ function registerAppProtocol() {
 }
 
 // Read the key once at startup in the main process only.
-const initialApiKey = FORCE_SIMULATED ? null : readPresageApiKeyFromKeychain();
-const sdkBridge = new MainSdkBridge(initialApiKey);
+const { sdkBridge, keySource } = (() => {
+  const { key, source } = loadPresageKey({ forceSimulated: FORCE_SIMULATED });
+  return { sdkBridge: new MainSdkBridge(key), keySource: source };
+})();
 const tuneLogger = new TuneLogger({ enabled: TUNE_MODE });
 
 let mainWindow = null;
@@ -225,8 +210,15 @@ function createWindow() {
     win.webContents.setAudioMuted(true);
   }
 
-  // Block popups and navigation away from the bundled page.
-  win.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
+  // Only the fixed setup link may leave the game, in the system browser.
+  win.webContents.setWindowOpenHandler(({ url }) => {
+    if (url === HOWTO_URL && HOWTO_URL.startsWith('https://')) {
+      shell.openExternal(HOWTO_URL).catch(() => {
+        console.warn('Could not open the setup guide. See the README for instructions.');
+      });
+    }
+    return { action: 'deny' };
+  });
   win.webContents.on('will-navigate', (event) => event.preventDefault());
 
   win.once('ready-to-show', () => {
@@ -293,6 +285,7 @@ ipcMain.handle('playdead:visit', async event => {
 ipcMain.handle('playdead:getBootConfig', () => {
   return {
     hasApiKey: sdkBridge.hasApiKey(),
+    keySource,
     sdkVersion: sdkBridge.getSdkVersion(),
     telemetryEnabled: false,
     platform: process.platform,
@@ -350,21 +343,15 @@ ipcMain.handle('playdead:endTuneRun', () => {
   return { active: false, filePath: fp };
 });
 
-ipcMain.handle('playdead:startLiveCamera', async () => {
-  if (FORCE_SIMULATED) {
+ipcMain.handle('playdead:startLiveCamera', async event => {
+  if (!isGamePage(event) || FORCE_SIMULATED) {
     return {
       ok: false,
-      error: 'App started in forced simulated mode.',
+      error: 'Live camera is unavailable in this window.',
     };
   }
   return sdkBridge.startCameraSession({
-    requestMacPermission: async () => {
-      if (process.platform !== 'darwin') return true;
-      const status = systemPreferences.getMediaAccessStatus('camera');
-      if (status === 'granted') return true;
-      if (status === 'denied' || status === 'restricted') return false;
-      return systemPreferences.askForMediaAccess('camera');
-    },
+    requestCameraPermission: () => requestCameraPermission(systemPreferences),
     onFrame: (frame) => {
       if (mainWindow && !mainWindow.isDestroyed()) {
         mainWindow.webContents.send('playdead:signalFrame', frame);

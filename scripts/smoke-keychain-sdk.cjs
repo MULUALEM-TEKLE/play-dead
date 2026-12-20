@@ -1,18 +1,18 @@
 'use strict';
 
 /**
- * Dry-run check of the macOS Keychain lookup and @smartspectra/node-sdk binding.
- * - Reads `presage-api-key` from Keychain only as a boolean presence check.
+ * Dry-run check of the app's key lookup and @smartspectra/node-sdk binding.
+ * - Reports only whether the lookup found a key.
  * - Never prints or stores the key.
  * - Constructs a stopped SmartSpectraSDK with enableTelemetry: false.
  * - Never opens the camera and never calls start().
  */
 
-const { readPresageApiKeyFromKeychain } = require('../src/main/keychain.cjs');
+const { loadPresageKey } = require('../src/main/presage-key.cjs');
 const { MainSdkBridge } = require('../src/main/sdk-bridge.cjs');
 
 async function main() {
-  const key = readPresageApiKeyFromKeychain();
+  const { key } = loadPresageKey({ forceSimulated: process.env.PLAY_DEAD_NO_KEYCHAIN === '1' });
   const bridge = new MainSdkBridge(key);
   const result = await bridge.verifySdkBindingWithoutCamera();
   await bridge.shutdown();
@@ -23,7 +23,7 @@ async function main() {
   }
 }
 
-main().catch((err) => {
-  console.error('SDK smoke check failed:', err?.message || err);
+main().catch(() => {
+  console.error('SDK smoke check failed.');
   process.exit(1);
 });

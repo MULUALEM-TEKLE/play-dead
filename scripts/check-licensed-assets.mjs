@@ -16,6 +16,7 @@
 import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 
 const ZERO_SHA = '0000000000000000000000000000000000000000';
 
@@ -30,7 +31,7 @@ export function classifyForbiddenPath(relPath) {
   const normalized = String(relPath).replace(/\\/g, '/').replace(/^\.\//, '');
   if (!normalized) return null;
   if (/(^|\/)(?:_|refs?|references?)\//i.test(normalized) || /\.(?:jsonl|log)$/i.test(normalized)) return 'private captures and diagnostics';
-  if (OWNED_MODEL_RE.test(normalized)) return null;
+  if (OWNED_MODEL_RE.test(normalized) || normalized === '.env.example') return null;
   if (RAW_MODEL_EXT_RE.test(normalized)) return 'raw 3D model (.glb/.fbx/.blend)';
   if (/(^|\/)\.env[^/]*$/i.test(normalized)) return 'environment file';
   if (KEY_EXT_RE.test(normalized)) return 'key file (*.key)';
@@ -39,9 +40,10 @@ export function classifyForbiddenPath(relPath) {
   return null;
 }
 
-function runGit(cwd, args) {
+function runGit(cwd, args, input) {
   return execFileSync('git', args, {
     cwd,
+    input,
     encoding: 'utf8',
     maxBuffer: 32 * 1024 * 1024,
   });
@@ -90,6 +92,25 @@ export function checkLicensedAssets({ cwd = process.cwd(), prePushStdin = '' } =
     violations.push({ where, path: relPath, reason });
   };
 
+  // Only the blank template may ship. Compare Git object IDs so even a key
+  // added and later removed is refused without printing any file content.
+  const example = '.env.example';
+  const blank = new Set(['\n', '\r\n'].map(eol =>
+    runGit(cwd, ['hash-object', '--stdin'], 'PRESAGE_API_KEY=' + eol).trim()));
+  const checkExample = (where, hash) => {
+    if (hash && !/^0+$/.test(hash) && !blank.has(hash)) {
+      record(where, example, 'template must contain only the empty PRESAGE_API_KEY assignment');
+    }
+  };
+  for (const line of runGit(cwd, ['ls-files', '--stage', '--', example]).split('\n')) {
+    checkExample('git-index', line.split(' ')[1]);
+  }
+  const checkExampleHistory = ref => {
+    const changes = runGit(cwd, ['log', '-m', '--full-history', '--format=', '--no-abbrev',
+      '--no-renames', '--raw', ref, '--', example]);
+    for (const line of changes.split('\n')) checkExample('commit-history', line.split(' ')[3]);
+  };
+
   // 1. Tracked + staged files in git index (catches force-added ignored files too).
   for (const p of parseNullList(runGit(cwd, ['ls-files', '-z']))) {
     const reason = classifyForbiddenPath(p);
@@ -134,6 +155,7 @@ export function checkLicensedAssets({ cwd = process.cwd(), prePushStdin = '' } =
       if (parts.length < 4) continue;
       const [, localSha, , remoteSha] = parts;
       if (!localSha || localSha === ZERO_SHA) continue;
+      checkExampleHistory(localSha);
 
       // Check full tree of the pushed tip.
       for (const p of parseNullList(runGit(cwd, ['ls-tree', '-r', '--name-only', '-z', localSha]))) {
@@ -161,6 +183,7 @@ export function checkLicensedAssets({ cwd = process.cwd(), prePushStdin = '' } =
       hasHead = false;
     }
     if (hasHead) {
+      checkExampleHistory('HEAD');
       for (const p of parseNullList(runGit(cwd, ['ls-tree', '-r', '--name-only', '-z', 'HEAD']))) {
         const reason = classifyForbiddenPath(p);
         if (reason) record('head-tree', p, reason);
@@ -185,7 +208,7 @@ async function readStdinIfHook(isPrePush) {
 }
 
 const isMain =
-  process.argv[1] && path.resolve(process.argv[1]) === path.resolve(new URL(import.meta.url).pathname);
+  process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url);
 
 if (isMain) {
   const isPrePush = process.argv.includes('--pre-push');

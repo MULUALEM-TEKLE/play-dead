@@ -167,7 +167,9 @@ test('TuneLogger writes nothing when disabled and strips images/landmarks/keys w
 });
 
 test('translateSdkError gives plain-English guidance for permission, network, key, and quota failures', () => {
-  assert.match(translateSdkError('PERMISSION_DENIED'), /System Settings/i);
+  assert.match(translateSdkError('PERMISSION_DENIED', '', 'darwin'), /System Settings/i);
+  assert.match(translateSdkError('PERMISSION_DENIED', '', 'win32'), /desktop apps/i);
+  assert.match(translateSdkError('PERMISSION_DENIED', '', 'linux'), /device permissions/i);
   assert.match(translateSdkError(5, 'network down'), /internet/i);
   assert.match(translateSdkError(2, 'invalid key'), /refused the API key/i);
   assert.match(translateSdkError(4, 'no credits'), /no credits left/i);

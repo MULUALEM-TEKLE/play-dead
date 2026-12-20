@@ -19,6 +19,7 @@ import { BearCloseScene } from '../scene/bear-close-scene.mjs';
 import { BearRoundScene, REAL_BEAR_TIMING } from '../scene/bear-round-scene.mjs';
 import { ValleyScene } from '../scene/valley-scene.mjs';
 import { SoundEngine, loadSoundBank } from '../audio/sound-engine.mjs';
+import { HOWTO_URL } from '../howto.cjs';
 
 const $ = (id) => document.getElementById(id);
 
@@ -620,7 +621,7 @@ function syncScreens(snap) {
     const simulated = activeSourceKind === 'simulated';
     setTextIfChanged($('title-start-check'), replay ? 'Recorded Start Check' : simulated ? 'Keyboard practice' : 'Get comfy in front of the camera');
     setTextIfChanged($('source-note'), replay ? 'Recorded signals · No camera images were saved.' : !simulated
-      ? 'Live camera · Images stay on this Mac. Presage shares measurements with Anthropic for AI Insights.'
+      ? 'Live camera · Images stay on this device. Presage shares measurements with Anthropic for AI Insights.'
       : 'Simulated signals · This is a drawing. The camera is off.');
     const b = snap.baseline;
     const sig = snap.signal;
@@ -1171,6 +1172,7 @@ function showFallbackLine(line) {
 }
 
 async function boot() {
+  $('howto').href = HOWTO_URL;
   if (api) {
     bootConfig = await api.getBootConfig();
   }
@@ -1284,13 +1286,15 @@ async function boot() {
   }
 
   if (bootConfig.hasApiKey && !bootConfig.forceSimulated) {
-    els.keyStatusRow.textContent = `Presage key found in Keychain · SmartSpectra SDK ${bootConfig.sdkVersion} · Camera off`;
+    const location = bootConfig.keySource === 'keychain' ? 'macOS Keychain' : '.env';
+    els.keyStatusRow.textContent = `Presage key found in ${location} · SmartSpectra SDK ${bootConfig.sdkVersion} · Camera off`;
     $('live-confirmation').classList.remove('hidden');
     resetLiveConsent();
   } else {
     els.keyStatusRow.textContent = bootConfig.forceSimulated
-      ? 'Started in Simulated mode (Keychain skipped). Play with the keyboard.'
-      : 'Play with the keyboard. For live play on Apple silicon, add presage-api-key in Keychain Access and restart.';
+      ? 'Key lookup skipped. Play with the keyboard.'
+      : 'For live play, set PRESAGE_API_KEY in .env next to package.json and restart.' +
+        (bootConfig.platform === 'darwin' ? ' We check Keychain for presage-api-key first.' : '');
     els.btnStartCamera.disabled = true;
   }
 

@@ -29,9 +29,13 @@ the 3 screenshots here are from a keyboard run, you’ll see SIMULATED in the co
 
 [Play Dead on GitHub](REPLACE_WITH_PUBLIC_REPO_URL)
 
-on an Apple silicon Mac, clone the repo, run `pnpm install` then `pnpm start`
+clone the repo, run `pnpm install` then `pnpm start`. I’ve played on an Apple silicon Mac. The SDK also ships for Windows x64 and Linux x64 or ARM64
 
-for live play add your own [Presage key](https://physiology.presagetech.com/) to Keychain Access as `presage-api-key` before starting, the README has the steps
+for live play, copy `.env.example` to `.env` next to `package.json`, add your own [Presage key](https://physiology.presagetech.com/) after `PRESAGE_API_KEY=` and restart. On macOS the game checks Keychain for `presage-api-key` first
+
+[How it works / set your key][howto]
+
+[howto]: https://github.com/MULUALEM-TEKLE/play-dead#set-your-key
 
 or pick Play Simulated, hold Space when the bear sniffs and tap B twice when the eagle looks at you if you wanna see what happens
 
@@ -83,9 +87,9 @@ play alone in frame, if holding your breath is uncomfortable use Space in simula
 
 you can see yourself while lining up, when you turn on Show me or when the game helps you get back in frame, Esc stops the camera even on the results screen
 
-the pictures and face points stay on your Mac, normal play keeps readings in memory until you quit, the game remembers your volume
+the pictures and face points stay on your device, normal play keeps readings in memory until you quit, the game remembers your volume
 
-the key stays in Keychain until you remove it, each live start uses credits and the SDK contacts Presage with your key and device info to check access and get model metadata
+your local key stays in `.env` or Keychain until you remove it, each live start uses credits and the SDK contacts Presage with your key and device info to check access and get model metadata
 
 I turned off SDK telemetry, Presage still gets usage records and derived measurements like pulse and breathing rate
 

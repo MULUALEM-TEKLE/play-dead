@@ -94,16 +94,16 @@ class MainSdkBridge {
    */
   async verifySdkBindingWithoutCamera() {
     const { core } = getSdkPackage();
-    const key = this._readKeyForSdkOnly();
     const probe = new core.SmartSpectraSDK({
-      apiKey: key || '',
+      // A binding probe never needs the player's key.
+      apiKey: '',
       requestedMetrics: [
         ...core.breathingMetrics,
         ...core.cardioMetrics,
         ...core.faceMetrics,
       ],
       enableTelemetry: false,
-      logLevel: core.SmartSpectraLogLevel.kWarning,
+      logLevel: core.SmartSpectraLogLevel.kNone,
     });
     const version = core.SmartSpectraSDK.version;
     const telemetryEnabled = probe._options ? Boolean(probe._options.enableTelemetry) : false;
@@ -133,13 +133,14 @@ class MainSdkBridge {
       return await this._startCameraSession(options);
     } catch (err) {
       // Permission requests, binding setup and the SDK constructor can also throw.
+      const code = safeErrorCode(err?.code);
       const detail = sanitizeErrorMessage(err?.message || String(err), this._readKeyForSdkOnly());
       await this.stopCameraSession();
-      return { ok: false, errorCode: err?.code ?? 'START_FAILED', error: translateSdkError(err?.code, detail) };
+      return { ok: false, errorCode: code, error: translateSdkError(code, detail) };
     }
   }
 
-  async _startCameraSession({ onFrame, onError, onCameraState, onDiagnosticEvent, requestMacPermission }) {
+  async _startCameraSession({ onFrame, onError, onCameraState, onDiagnosticEvent, requestCameraPermission }) {
     if (this._stoppingPromise) {
       await this._stoppingPromise;
     }
@@ -151,12 +152,12 @@ class MainSdkBridge {
         ok: false,
         errorCode: 'NO_API_KEY',
         error:
-          'No Presage API key was found in macOS Keychain (presage-api-key). Add the key to Keychain and restart, or switch to Simulated mode.',
+          'No Presage key found. Set PRESAGE_API_KEY in the project’s .env file and restart, or play in simulated mode.',
       };
     }
 
-    if (typeof requestMacPermission === 'function') {
-      const granted = await requestMacPermission();
+    if (typeof requestCameraPermission === 'function') {
+      const granted = await requestCameraPermission();
       if (!granted) {
         return {
           ok: false,
@@ -186,7 +187,7 @@ class MainSdkBridge {
       apiKey: this._readKeyForSdkOnly(),
       requestedMetrics,
       enableTelemetry: false,
-      logLevel: core.SmartSpectraLogLevel.kWarning,
+      logLevel: core.SmartSpectraLogLevel.kNone,
     });
 
     this.sdk = sdk;
@@ -201,11 +202,9 @@ class MainSdkBridge {
 
     let sdkCacheFileCount = null;
     try {
-      const cacheDir = path.join(os.homedir(), 'Library', 'Caches', 'SmartSpectraSDK');
-      if (fs.existsSync(cacheDir)) {
-        sdkCacheFileCount = fs.readdirSync(cacheDir).length;
-      } else {
-        sdkCacheFileCount = -1;
+      if (process.platform === 'darwin' && this.onDiagnosticEventCb) {
+        const cacheDir = path.join(os.homedir(), 'Library', 'Caches', 'SmartSpectraSDK');
+        sdkCacheFileCount = fs.existsSync(cacheDir) ? fs.readdirSync(cacheDir).length : -1;
       }
     } catch {
       sdkCacheFileCount = null;
@@ -267,7 +266,8 @@ class MainSdkBridge {
 
     sdk.on('validationStatus', (code, tsUs, hint) => {
       const now = Date.now();
-      mapper.onValidationStatus(code, hint || '', now);
+      const safeHint = hint ? sanitizeErrorMessage(hint, this._readKeyForSdkOnly()) : '';
+      mapper.onValidationStatus(code, safeHint, now);
       if (this.onDiagnosticEventCb && code !== lastRawValidationCode) {
         lastRawValidationCode = code;
         this.onDiagnosticEventCb({
@@ -276,7 +276,7 @@ class MainSdkBridge {
           validationCodeInt: code,
           validationCode: mapper.currentValidationKey || 'UNKNOWN',
           sdkTimestampUs: Number(tsUs || 0),
-          hint: String(hint || '').slice(0, 120),
+          hint: safeHint.slice(0, 120),
         });
       }
     });
@@ -317,9 +317,10 @@ class MainSdkBridge {
       }
     });
 
-    const reportError = (code, message, retryable) => {
+    const reportError = (rawCode, message, retryable) => {
       if (this.sdk !== sdk) return;
-      // Never leak key text if an upstream error string ever echoed anything sensitive.
+      // Native errors may include credentials. Only forward known codes and our own text.
+      const code = safeErrorCode(rawCode);
       const safeRaw = sanitizeErrorMessage(message, this._readKeyForSdkOnly());
       const friendly = translateSdkError(code, safeRaw);
       mapper.onSdkError(code);
@@ -328,7 +329,7 @@ class MainSdkBridge {
           event: 'sdk_error',
           source: 'sdk',
           errorCode: code,
-          errorMessage: safeRaw,
+          errorMessage: friendly,
           retryable: Boolean(retryable),
         });
       }
@@ -339,7 +340,7 @@ class MainSdkBridge {
       // Disarm the session before a subsequent terminal event can mask the
       // original failure. Never block the UI on native camera teardown.
       void this.stopCameraSession();
-      onError?.({ code, message: friendly, rawDetail: safeRaw, retryable: Boolean(retryable) });
+      onError?.({ code, message: friendly, retryable: Boolean(retryable) });
     };
     sdk.on('error', reportError);
 
@@ -416,6 +417,12 @@ class MainSdkBridge {
   }
 }
 
+function safeErrorCode(code) {
+  if (code === '401' || code === '402') return Number(code);
+  if (Number.isInteger(code) || code === 'TERMINAL' || code === 'PERMISSION_DENIED') return code;
+  return 'START_FAILED';
+}
+
 function sanitizeErrorMessage(message, secretKey) {
   let text = String(message || 'SmartSpectra SDK error.');
   if (secretKey && text.includes(secretKey)) {
@@ -428,12 +435,19 @@ function sanitizeErrorMessage(message, secretKey) {
  * Translate SmartSpectra error codes and raw messages into plain English
  * instructions telling the player what happened and what to do next.
  */
-function translateSdkError(code, rawMessage = '') {
+function translateSdkError(code, rawMessage = '', platform = process.platform) {
   const lower = String(rawMessage || '').toLowerCase();
 
   // A model metadata failure may be wrapped as a network or auth error.
   if (code === 4 || Number(code) === 402 || /\b402\b|insufficient\s+credits/.test(lower)) {
     return 'Your Presage key has no credits left. Add credits at physiology.presagetech.com, or play in simulated mode.';
+  }
+
+  if (code === 2 || code === 13 || code === 401 || /api key|unauthorized|authentication|401/.test(lower)) {
+    const location = platform === 'darwin'
+      ? 'presage-api-key in Keychain or PRESAGE_API_KEY in .env (Keychain takes priority)'
+      : 'PRESAGE_API_KEY in .env';
+    return `Presage refused the API key. Check it at physiology.presagetech.com, update ${location} and restart. You can also play in simulated mode.`;
   }
 
   if (
@@ -442,15 +456,16 @@ function translateSdkError(code, rawMessage = '') {
     lower.includes('not authorized for media') ||
     lower.includes('denied')
   ) {
-    return 'Camera permission is off. Open System Settings > Privacy & Security > Camera, allow Electron (or Play Dead), and try again. Or switch to Simulated mode.';
+    const instruction = platform === 'darwin'
+      ? 'Open System Settings > Privacy & Security > Camera and allow Electron or Play Dead.'
+      : platform === 'win32'
+        ? 'In Windows Settings, search for Camera privacy settings and allow camera access for desktop apps.'
+        : 'Check your desktop privacy settings and camera device permissions.';
+    return `Camera permission is off. ${instruction} Try again or switch to Simulated mode.`;
   }
 
   if (code === 7 || lower.includes('camera') && (lower.includes('unavailable') || lower.includes('busy') || lower.includes('not found'))) {
     return 'The camera could not open. Close other apps that use the camera, check that a camera is connected, and try again. Or switch to Simulated mode.';
-  }
-
-  if (code === 2 || code === 13 || lower.includes('auth') || lower.includes('api key') || lower.includes('unauthorized') || lower.includes('401')) {
-    return 'Presage refused the API key in Keychain (presage-api-key). Check that the key is valid at physiology.presagetech.com, update it in Keychain, and restart. Or switch to Simulated mode.';
   }
 
   if (lower.includes('credit') || lower.includes('quota') || lower.includes('exhausted')) {
@@ -458,7 +473,7 @@ function translateSdkError(code, rawMessage = '') {
   }
 
   if (code === 5 || code === 6 || lower.includes('network') || lower.includes('connect') || lower.includes('dns') || lower.includes('timeout') || lower.includes('offline')) {
-    return 'No internet connection to Presage. Live sensing needs internet to check your key (no video leaves your Mac). Reconnect and try again, or switch to Simulated mode.';
+    return 'No internet connection to Presage. Live sensing needs internet to check your key. Reconnect and try again, or switch to Simulated mode.';
   }
 
   if (code === 14 || lower.includes('frame rate')) {
@@ -469,8 +484,7 @@ function translateSdkError(code, rawMessage = '') {
     return 'SmartSpectra could not start with this camera configuration. Try again or switch to Simulated mode.';
   }
 
-  const detail = rawMessage ? ` (${rawMessage})` : '';
-  return `The camera or SmartSpectra SDK could not start${detail}. Check your camera and internet connection, or switch to Simulated mode.`;
+  return 'The camera or SmartSpectra SDK could not start. Check your camera and internet connection, or switch to Simulated mode.';
 }
 
 module.exports = {

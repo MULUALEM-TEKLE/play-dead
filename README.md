@@ -6,16 +6,22 @@ You’re lying in the snow. A bear sniffs your face, listens for a heartbeat and
 
 ## Run it
 
-Use an Apple silicon Mac, Git, Node.js 22 and pnpm 11. The repository includes both animals and the sound effects. You need internet access to install packages and for live play. Use the HTTPS clone URL of this repository in place of `<repo-url>`.
+Install Git, Node.js 22 or 24 and pnpm 11. Use the native Node.js build for your computer. SmartSpectra 3.5.0 ships for **Apple silicon Macs**, **Windows x64** and **Linux x64 or ARM64** with glibc 2.35 or newer. Windows and Linux have not been tested on hardware for this release.
+
+Open PowerShell on Windows or a terminal on macOS or Linux. The repository includes both animals and the sound effects. You need internet access to install packages and for live play.
 
 ```sh
-git clone <repo-url> play-dead
+git clone https://github.com/MULUALEM-TEKLE/play-dead.git
 cd play-dead
 pnpm install
 pnpm start
 ```
 
-Choose **Play Simulated (No Camera)**. You can play without an account, key or camera. If there’s no key, the camera button stays disabled. To skip even the Keychain lookup and mute the game, run `PLAY_DEAD_NO_KEYCHAIN=1 pnpm start --mute-audio`. Run `pnpm test` for the automated checks.
+Choose **Play Simulated (No Camera)**. You can play without an account, key or camera. The camera button stays disabled until the game finds a key and you consent. To skip all key lookups and mute the game on any platform, run `pnpm run start:muted --force-simulated`. Run `pnpm test` for the automated checks.
+
+[How it works / set your key][howto]
+
+[howto]: https://github.com/MULUALEM-TEKLE/play-dead#set-your-key
 
 ## Play a round
 
@@ -40,26 +46,39 @@ A weak face signal pauses judging. If only your chest drops out of frame, breath
 
 The **SIMULATED** badge and drawn silhouette identify keyboard play. For a quick test, press **1** when ready and leave Space up to get caught, then try again with Space held through the cue.
 
-## Live play on macOS (18+)
+## Set your key
 
-1. Get your own API key and check your credits in the [Presage developer portal](https://physiology.presagetech.com/). Each player uses their own account. There’s no game login.
-2. In **Keychain Access**, select the login keychain and create a new password item. Set **Keychain Item Name** to `presage-api-key`, use your local username for **Account Name** and enter the key as the password. Keep it out of source files, commands and screenshots.
-3. Restart with `pnpm start`. The game reads the item once in Electron’s main process. macOS may ask for permission to read it. The game never asks you to paste a key into a game window. To remove it, quit and delete the item in Keychain Access. Revoke it in the portal if needed.
-4. Read the notice, confirm you’re 18+ and consent to the data processing, then choose **Consent & Start with Camera**. Allow camera access in macOS if prompted. Only play with yourself in frame. **LIVE CAMERA • ON** marks a live session. The camera stays active across results and retries until you choose **Stop Camera**, press **Esc** or quit.
+Live play is for adults (18+) with a camera. Get your own API key and check your credits in the [Presage developer portal](https://physiology.presagetech.com/). Each player uses their own account. There’s no game login.
+
+**Windows and Linux** use a local `.env` file. This also works on macOS when Keychain has no key.
+
+1. Quit the game. From the folder containing `package.json`, make a copy of `.env.example` named `.env`. If you already have a `.env`, edit that file directly.
+   - In Windows PowerShell, run `Copy-Item .env.example .env` and then `notepad .env`. Keep the filename exactly `.env`, without a `.txt` extension.
+   - On macOS or Linux, run `cp .env.example .env` and `chmod 600 .env`, then open `.env` in a text editor.
+2. Paste your key after the equals sign in `PRESAGE_API_KEY=` and save. The file is plain text and Git ignores it. Keep the example empty. Never share the file or put your key in a command, screenshot or issue.
+3. Restart with `pnpm start`. The game reads the key once in Electron’s main process and shows its location on the consent screen. Removing the file or the line removes this local copy. Revoke the key in the portal if needed.
+
+**macOS Keychain takes priority.** If you already use Keychain, no changes are needed. To set it up, open **Keychain Access**, select the login keychain and create a new password item. Use `presage-api-key` for **Keychain Item Name**, your local username for **Account Name** and your key for the password. Restart and allow access if prompted. To switch to `.env`, remove this item and restart.
+
+## Start the camera
+
+Read the notice, confirm you’re 18+ and consent to the data processing, then choose **Consent & Start with Camera**. Allow camera access if prompted. If access is blocked, search Windows Settings for **Camera privacy settings** and allow desktop apps, enable Electron in **System Settings → Privacy & Security → Camera** on macOS, or check device permissions on Linux.
+
+Only play with yourself in frame. **LIVE CAMERA • ON** marks a live session. The camera stays active across results and retries until you choose **Stop Camera**, press **Esc** or quit. Opening the setup guide launches your browser without starting the camera or spending Presage credits.
 
 ## Privacy and consent
 
 **Camera off at launch.** Keyboard play starts no live SDK session and spends no credits. Live play uses facial movement, chest motion and pulse. The local mirror appears during setup, on request with **Show me**, and for framing help. Video, images and face points stay on the device. Talking is inferred from the face without a microphone.
 
-**What leaves the Mac.** Each live start uses account credits. SmartSpectra authenticates with Presage, checks access and fetches model metadata including `phasic-bp-inference` and `expressions-inference`. Requests include app credentials, device authentication, hashed device identifiers, SDK version and IP address. Usage records include session identifiers, timing and measurement counts. The SDK may cache models locally.
+**What leaves your device.** Each live start uses account credits. SmartSpectra authenticates with Presage, checks access and fetches model metadata including `phasic-bp-inference` and `expressions-inference`. Requests include app credentials, device authentication, hashed device identifiers, SDK version and IP address. Usage records include session identifiers, timing and measurement counts. The SDK may cache models locally.
 
 **Technical telemetry is off. AI Insights remain on.** The [SDK privacy policy, sections 3–11](https://presagetech.com/legal/privacy-policy) says the SDK automatically sends derived measurements such as pulse, breathing rate and heart rate variability, with session and request metadata, to Presage in the US. Presage sends measurements to Anthropic for Insights. Play Dead supplies no prompts, ignores the analysis and uses no other AI service during play. Choose simulation to avoid this processing.
 
 **Storage and deletion.** Normal play holds readings in memory and saves no session recordings or signal history. Quit to clear session memory. Volume is saved locally. Optional `pnpm run tune` writes timestamps, signal samples, diagnostic fields and decisions under `_/tune/` until you delete those files. It excludes pictures, face coordinates and keys. Treat these files as private.
 
-For an optional [4K replay](docs/VIDEO.md), `pnpm run record:session` saves live game readings, signal quality and timing under `_/private/` after a completed round. It saves no images or microphone audio. The replay movie under `_/shots/` displays readings. Keep both folders private and delete the files when finished.
+For an optional [4K replay on macOS](docs/VIDEO.md), `pnpm run record:session` saves live game readings, signal quality and timing under `_/private/` after a completed round. It saves no images or microphone audio. The replay movie under `_/shots/` displays readings. Keep both folders private and delete the files when finished.
 
-Presage keeps Insights requests and responses while your account is active and deletes them within 60 days of account closure. Usage records and logs may last 365 days, security and audit archives seven years, and backups 90 days. De-identified or aggregated data may be kept indefinitely. Legal exceptions apply. Email [Presage support](mailto:support@presagetech.com) for access or deletion. Removing a Keychain item does not delete server records.
+Presage keeps Insights requests and responses while your account is active and deletes them within 60 days of account closure. Usage records and logs may last 365 days, security and audit archives seven years, and backups 90 days. De-identified or aggregated data may be kept indefinitely. Legal exceptions apply. Email [Presage support](mailto:support@presagetech.com) for access or deletion. Removing a local key does not delete server records.
 
 ## Code and terms
 

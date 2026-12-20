@@ -4,10 +4,11 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
+import { fileURLToPath } from 'node:url';
 import { checkLicensedAssets, classifyForbiddenPath } from '../scripts/check-licensed-assets.mjs';
 
 const RESTRICTED = 'assets/licensed';
-const REPO_ROOT = path.resolve(new URL('..', import.meta.url).pathname);
+const REPO_ROOT = fileURLToPath(new URL('..', import.meta.url));
 const GUARD_SCRIPT = path.join(REPO_ROOT, 'scripts', 'check-licensed-assets.mjs');
 const HOOK_SOURCE = path.join(REPO_ROOT, '.githooks', 'pre-push');
 const GITIGNORE_SOURCE = path.join(REPO_ROOT, '.gitignore');
@@ -16,6 +17,7 @@ function git(cwd, args, extra = {}) {
   return execFileSync('git', args, {
     cwd,
     encoding: 'utf8',
+    stdio: 'pipe',
     env: {
       ...process.env,
       GIT_AUTHOR_NAME: 'Test',
@@ -46,6 +48,8 @@ test('gitignore covers restricted assets, secrets, logs and private references',
     'secret.key',
     'backup.jsonl',
     'private.log',
+    '.env',
+    'nested/.env.example',
     'nested/.env.local',
     'reference/photo.png',
     'nested/dir/test.key',
@@ -70,6 +74,8 @@ test('classifyForbiddenPath catches every banned extension, packed file, key, an
     'bear.glb',
     'backup.jsonl',
     'private.log',
+    '.env',
+    'nested/.env.example',
     'nested/.env.local',
     'reference/photo.png',
     'assets/own/eagle-source.glb',
@@ -91,7 +97,7 @@ test('classifyForbiddenPath catches every banned extension, packed file, key, an
   for (const p of bad) {
     assert.ok(classifyForbiddenPath(p), `expected ${p} to be forbidden`);
   }
-  const good = ['src/scene/bear-close-scene.mjs', 'src/scene/bear-rig-table.mjs', 'test/asset-guard.test.mjs', 'README.md'];
+  const good = ['.env.example', 'src/scene/bear-close-scene.mjs', 'src/scene/bear-rig-table.mjs', 'test/asset-guard.test.mjs', 'README.md'];
   for (const p of good) {
     assert.equal(classifyForbiddenPath(p), null, `expected ${p} to be allowed`);
   }
@@ -143,12 +149,34 @@ test('asset guard refuses fake forbidden files in the working tree and staged in
 // Exercise the hook with Git's stdin format without creating a remote.
 function runHook(dir) {
   const tip = git(dir, ['rev-parse', 'HEAD']).trim();
-  return spawnSync('sh', [HOOK_SOURCE], {
+  return spawnSync(process.execPath, [HOOK_SOURCE], {
     cwd: dir,
     encoding: 'utf8',
     input: 'refs/heads/main ' + tip + ' refs/heads/main ' + '0'.repeat(40) + '\n',
   });
 }
+
+test('only the empty root key template can be staged or included in history', () => {
+  const dir = makeTempRepo();
+  try {
+    const example = path.join(dir, '.env.example');
+    assert.ok(/^PRESAGE_API_KEY=\r?\n$/.test(fs.readFileSync(path.join(REPO_ROOT, '.env.example'), 'utf8')),
+      'Keep .env.example blank');
+    fs.writeFileSync(example, 'PRESAGE_API_KEY=\n');
+    git(dir, ['add', '.env.example']);
+    git(dir, ['commit', '-m', 'template']);
+    assert.equal(runHook(dir).status, 0);
+    fs.appendFileSync(example, 'unexpected text\n');
+    git(dir, ['add', '.env.example']);
+    assert.equal(checkLicensedAssets({ cwd: dir }).ok, false);
+    git(dir, ['commit', '-m', 'nonempty template']);
+    git(dir, ['rm', '.env.example']);
+    git(dir, ['commit', '-m', 'remove template']);
+    assert.notEqual(runHook(dir).status, 0);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
 
 test('git pre-push hook refuses pushing a commit with a fake forbidden file (even if later deleted)', () => {
   const dir = makeTempRepo();

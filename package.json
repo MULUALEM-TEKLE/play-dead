@@ -7,17 +7,18 @@
   "scripts": {
     "build:renderer": "node scripts/build-renderer.mjs",
     "build:valley-trees": "node scripts/build-valley-trees.mjs",
-    "build": "pnpm run build:renderer",
-    "start": "pnpm run build && electron .",
-    "start:muted": "pnpm run build && electron . --mute-audio",
-    "record:session": "pnpm run start:muted --record-session",
+    "build": "node scripts/build-renderer.mjs",
+    "sync:howto": "node scripts/sync-howto.mjs",
+    "start": "node scripts/start.mjs",
+    "start:muted": "node scripts/start.mjs --mute-audio",
+    "record:session": "node scripts/start.mjs --mute-audio --record-session",
     "render:session": "node scripts/replay-round.mjs --render",
-    "start:bear-close": "pnpm run build && electron . --scene bear-close --mute-audio",
-    "start:valley": "pnpm run build && electron . --scene valley --mute-audio",
-    "tune": "pnpm run build && electron . --tune",
-    "tune:muted": "pnpm run build && electron . --tune --mute-audio",
+    "start:bear-close": "node scripts/start.mjs --scene bear-close --mute-audio",
+    "start:valley": "node scripts/start.mjs --scene valley --mute-audio",
+    "tune": "node scripts/start.mjs --tune",
+    "tune:muted": "node scripts/start.mjs --tune --mute-audio",
     "check:assets": "node scripts/check-licensed-assets.mjs",
-    "test": "node scripts/check-licensed-assets.mjs --quiet && node --test test/*.test.mjs"
+    "test": "node scripts/check-licensed-assets.mjs --quiet && node --test \"test/*.test.mjs\""
   },
   "dependencies": {
     "@smartspectra/node-sdk": "3.5.0",
