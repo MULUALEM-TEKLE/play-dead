@@ -883,6 +883,9 @@ export class BearRoundScene extends BearCloseScene {
     for (const coat of this.coats) {
       coat.geometry.instanceCount = Math.ceil(coat.stats.strands * density);
       coat.material.uniforms.uDensity.value = density;
+      // The lens is on the head. The body is sharp and near only in the swipe.
+      const full = coat === this.coats[0] || this.baseKey === 'offended';
+      coat.geometry.setDrawRange(full ? 0 : 9, full ? 9 : 3);
     }
   }
 

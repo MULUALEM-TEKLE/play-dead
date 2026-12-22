@@ -56,7 +56,8 @@ test('light ruff strands puff independently and leave bear defaults intact', () 
   assert.equal(ruff.stats.totalTriangles, 10);
   assert.equal(ruff.geometry.index.count, 3);
   assert.equal(ruff.geometry.attributes.aStyle.getX(0), bear.geometry.attributes.aStyle.getX(0) / 2);
-  assert.equal(bear.geometry.index.count, 9);
+  assert.equal(bear.geometry.drawRange.count, 9);
+  assert.equal(bear.geometry.index.count, 12); // plus one straight hair for far coats
   assert.equal(bear.stats.totalTriangles, bear.stats.strands * 3);
   puff.value = 1;
   assert.equal(ruff.material.uniforms.uPuff.value, 1);

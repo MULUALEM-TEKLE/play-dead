@@ -797,7 +797,9 @@ export function buildBearStrands(source, analysis, shared, { isHeadMesh, rootsPe
     -1,0,0, 1,0,0, -1,0.57,0, 1,0.57,0, 0,1,0,
   ];
   geometry.setAttribute('position', new THREE.Float32BufferAttribute(blade, 3));
-  geometry.setIndex(singleTriangle ? [0,1,2] : [0,1,2, 1,3,2, 2,3,4]);
+  // The last triangle alone is a straight hair, for a coat that is far or out of focus.
+  geometry.setIndex(singleTriangle ? [0,1,2] : [0,1,2, 1,3,2, 2,3,4, 0,1,4]);
+  geometry.setDrawRange(0, singleTriangle ? 3 : 9);
   const strands = attr.aRoot.length / 3;
   const sizes = { aRoot: 3, aNormal: 3, aFlow: 3, aStyle: 4, aUV: 3, aLock: 4, skinIndex: 4, skinWeight: 4 };
   for (const [name, values] of Object.entries(attr)) {
@@ -849,7 +851,7 @@ export function buildBearStrands(source, analysis, shared, { isHeadMesh, rootsPe
       coatName: source.name,
       strands,
       baseTriangles,
-      totalTriangles: strands * geometry.index.count / 3,
+      totalTriangles: strands * geometry.drawRange.count / 3,
       authoredMask: analysis.hasAuthoredMask,
     },
   };
