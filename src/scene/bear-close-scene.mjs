@@ -296,6 +296,8 @@ export class BearCloseScene {
       uFillColor: { value: new THREE.Color('#d0e0f3').multiplyScalar(1.30) },
       uSideRimDir: { value: new THREE.Vector3(-0.84, 0.36, -0.40).normalize() },
       uBlinkMask: { value: 1.0 },
+      uSunMap: { value: null },
+      uSunMatrix: { value: null },
       uSnowSkin: { value: new THREE.Vector4(0,0,0,0) }, // front L/R, hind L/R
     };
 
@@ -461,6 +463,9 @@ export class BearCloseScene {
     this.sunLight.shadow.bias = -0.0005;
     this.sunLight.shadow.normalBias = 0.015;
     this.scene.add(this.sunLight, this.sunLight.target);
+    this.sharedUniforms.uSunMatrix.value = this.sunLight.shadow.matrix;
+    // The renderer makes the shadow map in its first pass.
+    this.scene.onBeforeRender = () => { this.sharedUniforms.uSunMap.value = this.sunLight.shadow.map?.texture ?? null; };
 
     const fillDir = this.sharedUniforms.uFillDir.value;
     this.snowFillLight = new THREE.DirectionalLight('#8ec2f4', 1.48);

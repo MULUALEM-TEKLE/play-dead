@@ -2,7 +2,7 @@
 // Both the authored mask and the joint-based fallback use the same groom.
 
 import * as THREE from 'three';
-import { NECK } from './bear-skin.mjs';
+import { COAT, NECK } from './bear-skin.mjs';
 
 function clamp01(x) {
   return x < 0 ? 0 : x > 1 ? 1 : x;
@@ -515,6 +515,7 @@ const STRAND_VERTEX = /* glsl */ `
 #include <common>
 #include <skinning_pars_vertex>
 ${NECK}
+${COAT}
 attribute vec3 aRoot;
 attribute vec3 aNormal;
 attribute vec3 aFlow;
@@ -552,8 +553,12 @@ void main() {
   float guard = aStyle.w;
   float len = length(aFlow);
   vec3 flow = normalize(mat3(world) * aFlow);
+  // Winter hair hangs in uneven locks. The short face keeps its nap.
+  float locks = sin(aRoot.x*61. + 2.*sin(aRoot.y*37.)) * sin(aRoot.y*53. - aRoot.z*47.);
+  float longer = smoothstep(0.010,0.030,len);
+  len *= 1. + longer * (0.24 + 0.30*locks);
   float wave = sin(dot(aRoot, vec3(34.,20.,30.)) + uTime*2.12);
-  vec3 wind = vec3(0.039*wave,-0.19,0.) * smoothstep(0.006,0.034,len);
+  vec3 wind = vec3(0.039*wave + 0.10*locks,-0.27,0.) * smoothstep(0.006,0.034,len);
   float puff = uPuff * smoothstep(0.01,0.033,len);
   len *= 1. + 0.44*puff;
   vec3 lift = N * (aStyle.y + puff*0.62);
@@ -594,14 +599,17 @@ void main() {
   float cling = powder * smoothstep(0.75 * clump, 0.75 * clump + 0.3, cover);
   float tipW = mix(0.6, 1., smoothstep(0.15, 0.85, t));
   pigment = mix(pigment, vec3(0.93, 0.95, 0.99), min(1., 1.25 * cling) * tipW);
+  pigment = coatPigment(pigment, aRoot, t * (0.62 + 0.75*guard) * (1. - min(1.,cling)));
   float sunSide = dot(N, uSunDir);
-  float sun = smoothstep(-0.32,0.92,sunSide);
-  float fill = smoothstep(-0.9,0.85,dot(N,uFillDir));
-  float shade = mix(0.19,1.17,t) * aStyle.z;
-  vec3 tips = mix(vec3(1.), vec3(1.24,1.11,0.94), t);
-  vec3 diffuse = mix(vec3(0.47,0.41,0.39), vec3(0.61,0.73,0.92), N.y*0.5+0.5);
-  diffuse += uFillColor * (0.12 + 0.41*fill) + uSunColor*(0.43 * sun);
+  float reach = sunReach(root + N * 0.022);
+  float sun = smoothstep(-0.12,0.92,sunSide) * reach;
+  float shade = mix(0.10,1.14,pow(t,0.8)) * aStyle.z * (1. + 0.20*locks*longer);
+  vec3 tips = mix(vec3(1.), vec3(1.10,1.05,0.98), t);
+  vec3 diffuse = coatLight(N, uFillDir, uFillColor) + uSunColor*(0.50 * sun);
   vec3 axis = normalize(strand);
+  // Each hair is a fine cylinder. The open sky draws a cool line along it.
+  float g = dot(normalize(view + vec3(-0.15,0.95,-0.1)), axis);
+  float sheen = pow(max(0., 1. - g*g), 26.) * smoothstep(-0.5,0.8,N.y) * t * (0.55 + 0.9*guard);
   float h = dot(normalize(view + uSunDir), axis);
   float silk = pow(max(0., 1. - h*h), 16.) * sun * 0.033;
   float edge = (1. - smoothstep(-0.12,0.57,facing)) * smoothstep(-0.3,0.5,sunSide);
@@ -619,8 +627,9 @@ void main() {
       silk *= .21;
     }
   #endif
-  vColor = pigment * diffuse * shade * tips +
-           uSunColor * (silk + scatter) * aStyle.z * vec3(1.,0.58,0.21);
+  scatter *= 0.25 + 0.75*reach;
+  vColor = pigment * diffuse * shade * tips + vec3(0.036,0.045,0.062) * sheen * aStyle.z +
+           uSunColor * (silk + scatter) * aStyle.z * vec3(0.92,0.66,0.38);
   vSide = position.x;
   vAlpha = min(halfWidth/(screen*uDensity), 1.) * (0.82 - t*0.39) * smoothstep(0.00025,0.003,len);
 }
@@ -781,6 +790,8 @@ export function buildBearStrands(source, analysis, shared, { isHeadMesh, rootsPe
       uSunColor: shared.uSunColor,
       uFillDir: shared.uFillDir,
       uFillColor: shared.uFillColor,
+      uSunMap: shared.uSunMap,
+      uSunMatrix: shared.uSunMatrix,
       uSnowCling: shared.uSnowCling ?? { value: 0 },
       uSnowSkin: shared.uSnowSkin ?? { value: new THREE.Vector4(0,0,0,0) },
     },

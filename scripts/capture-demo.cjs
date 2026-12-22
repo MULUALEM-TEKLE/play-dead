@@ -26,6 +26,8 @@ module.exports = async function captureDemo(win, file, route) {
     *:not(#attack-canvas) { transition: none !important; }
   `);
   if (uhd) await wc.insertCSS('body { zoom: 2; }');
+  const clean = process.env.PLAY_DEAD_CLEAN === '1';
+  if (clean) await wc.insertCSS('body > *:not(#stage-canvas):not(:has(#stage-canvas)):not(#attack-canvas):not(:has(#attack-canvas)) { opacity: 0 !important; }');
   await js('roundQA.prepare(' + JSON.stringify(route) + ', true)');
   const renderer = await js(`(() => {
     const gl = document.querySelector('#stage-canvas').getContext('webgl2');
@@ -45,9 +47,24 @@ module.exports = async function captureDemo(win, file, route) {
     }
     return;
   }
+  // Single film frames, for a quick look: PLAY_DEAD_STILLS=600,1500,3000
+  if (process.env.PLAY_DEAD_STILLS) {
+    let at = 0;
+    for (const n of process.env.PLAY_DEAD_STILLS.split(',').map(Number)) {
+      while (at < n) {
+        const step = Math.min(240, n - at);
+        await js('roundQA.take(' + step + ')');
+        at += step;
+      }
+      await delay(60);
+      fs.writeFileSync(file(route + '-' + String(n).padStart(4, '0') + '.png'), (await wc.capturePage()).toPNG());
+    }
+    return;
+  }
   const encoder = spawn('ffmpeg', ['-hide_banner', '-loglevel', 'error', '-n',
     '-f', 'rawvideo', '-pixel_format', 'bgra', '-video_size', '1920x1080', '-framerate', '60', '-i', '-',
-    '-c:v', 'libx264rgb', '-threads', '3', '-preset', 'ultrafast', '-crf', '0', file(route + '.mkv')],
+    ...(clean ? ['-vf', 'scale=out_color_matrix=bt709:out_range=tv,format=yuv420p', '-c:v', 'h264_videotoolbox', '-profile:v', 'high', '-b:v', '60M', '-colorspace', 'bt709', '-color_primaries', 'bt709', '-color_trc', 'bt709', file(route + '.mp4')]
+      : ['-c:v', 'libx264rgb', '-threads', '3', '-preset', 'ultrafast', '-crf', '0', file(route + '.mkv')])],
     { stdio: ['pipe', 'ignore', 'inherit'] });
   const closed = once(encoder, 'close');
   let state, last, first, hit;

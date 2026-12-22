@@ -69,8 +69,42 @@ export const NECK = /* glsl */ `
   }
 `;
 
+// Shared by the hair and the skin under it. The low sun reaches a lock only
+// where the bear does not shade itself. Snow light fills from below.
+export const COAT = /* glsl */ `
+  uniform sampler2D uSunMap;
+  uniform mat4 uSunMatrix;
+  float sunReach(vec3 world) {
+    vec3 q = (uSunMatrix * vec4(world, 1.)).xyz;
+    float lit = 0.;
+    for (int i = 0; i < 4; i++) {
+      vec2 o = (vec2(i & 1, i >> 1) - 0.5) * 0.0062;
+      float d = dot(textureLod(uSunMap, q.xy + o, 0.), vec4(1., 1./256., 1./65536., 1./16777216.) * (255./256.));
+      lit += step(q.z - 0.0012, d) * 0.25;
+    }
+    return lit;
+  }
+  vec3 coatLight(vec3 n, vec3 fillDir, vec3 fillColor) {
+    vec3 sky = mix(vec3(0.27, 0.30, 0.37), vec3(0.47, 0.57, 0.77), smoothstep(-0.7, 0.9, n.y));
+    return sky + fillColor * (0.03 + 0.30 * smoothstep(-0.7, 0.95, dot(n, fillDir)));
+  }
+  // The atlas paints one even orange. A grizzly is a dark brown animal with
+  // a paler saddle and face, darker legs and ears, and sun-bleached tips.
+  vec3 coatPigment(vec3 c, vec3 p, float tip) {
+    float lum = dot(c, vec3(0.3, 0.6, 0.1));
+    float patches = sin(p.x * 13. + 2. * sin(p.y * 7.)) * sin(p.y * 11. - p.z * 6. + 1.3) * 0.5
+                  + sin(p.z * 23. + p.x * 17. + 2.1) * sin(p.y * 29. - p.x * 9.) * 0.3;
+    float legs = 1. - smoothstep(0.12, 0.52, p.y);
+    c = mix(vec3(lum), c, 0.60) * vec3(0.80, 0.77, 0.80);
+    c *= (0.80 + 0.26 * patches) * mix(1., 0.50, legs);
+    return c * mix(0.72, 1.32, tip) + vec3(0.030, 0.024, 0.017) * tip * tip * (1. - legs);
+  }
+`;
+
 const SKIN = /* glsl */ `
   ${NECK}
+  ${COAT}
+  varying vec3 vSunAt;
   uniform vec3 uSunDir;
   uniform vec3 uSunColor;
   uniform vec3 uFillDir;
@@ -185,12 +219,13 @@ const SKIN = /* glsl */ `
         if (padMix > 0.) return mix(albedo * .73, padColor, padMix);
       }
     #endif
-    float sun = smoothstep(-0.26, 0.95, dot(n,uSunDir));
+    float sun = smoothstep(-0.12, 0.95, dot(n,uSunDir)) * sunReach(vSunAt);
     float fill = smoothstep(-0.9, 0.85, dot(n,uFillDir));
-    vec3 ambient = mix(vec3(0.45,0.41,0.40), vec3(0.64,0.74,0.91), n.y*0.5+0.5);
-    vec3 bounced = ambient + uFillColor * (0.21 + 0.47 * fill);
-    vec3 light = bounced + uSunColor * (0.52 * sun);
-    vec3 col = albedo * light * mix(1.0, 0.65, vZone.w);
+    #ifndef BEAR_LIDS
+      albedo = coatPigment(albedo, vBind, 0.45);
+    #endif
+    vec3 light = coatLight(n, uFillDir, uFillColor) + uSunColor * (0.52 * sun);
+    vec3 col = albedo * light * mix(0.92, 0.55, vZone.w);
 
     #if defined(BEAR_FACE) || defined(BEAR_LIDS)
       // Use a continuous soft falloff across the shared lid/coat boundary.
@@ -221,10 +256,13 @@ const SKIN = /* glsl */ `
         float grain = 0.72 + 0.52 * field.a + 0.11 * detail.a;
         vec3 sky = normalize(vec3(-0.26,0.65,0.77) + viewDir);
         float sheen = pow(max(0., dot(bump, sky)), 9.);
-        vec3 leather = vec3(0.010,0.009,0.009) * grain;
-        leather += vec3(0.053,0.059,0.071) * sheen * grain;
-        leather += vec3(0.006,0.008,0.011)*max(0.,dot(bump,uFillDir));
-        leather += vec3(0.031,0.035,0.037) * pow(max(0., dot(bump,sky)),38.) * field.a;
+        vec3 leather = vec3(0.0085,0.0072,0.0068) * grain;
+        leather += vec3(0.017,0.020,0.025) * sheen * grain;
+        leather += vec3(0.005,0.0065,0.009)*max(0.,dot(bump,uFillDir));
+        // A damp film breaks into small glints on the pores.
+        vec3 fine = normalize(n - grad * 1.25);
+        leather += vec3(0.20,0.235,0.28) * pow(max(0., dot(fine,sky)),70.) * smoothstep(0.25,0.75,field.a);
+        leather += vec3(0.055,0.065,0.08) * pow(max(0., dot(fine,normalize(viewDir + vec3(0.1,0.95,0.1)))),24.);
         vec3 snowDir = normalize(viewDir + vec3(-0.31,-0.51,0.69));
         leather += wet * vec3(0.26,0.30,0.35) * grain *
                    pow(max(0., dot(bump,snowDir)), 38.);
@@ -288,13 +326,14 @@ export function enhanceBearBaseMaterial(mesh, analysis, uniforms, options = {}) 
   if (!lid) mat.defines.BEAR_PAWS = 1;
   if (analysis?.hasAuthoredMask) mat.defines.BROWN_COAT = 1;
   mat.onBeforeCompile = (shader) => {
-    for (const key of ['uSunDir','uSunColor','uFillDir','uFillColor','uPores','uSkull','uSnowSkin','uBlinkMask']) {
+    for (const key of ['uSunDir','uSunColor','uFillDir','uFillColor','uPores','uSkull','uSnowSkin','uBlinkMask','uSunMap','uSunMatrix']) {
       shader.uniforms[key] = uniforms[key];
     }
     shader.vertexShader = shader.vertexShader.replace('#include <common>', `
       #include <common>
       varying vec4 vZone;
       varying vec3 vBind;
+      varying vec3 vSunAt;
       #ifndef BEAR_LIDS
         #ifdef BROWN_COAT
           attribute vec4 color;
@@ -314,6 +353,9 @@ export function enhanceBearBaseMaterial(mesh, analysis, uniforms, options = {}) 
         #endif
         vBind = aRestPos;
       #endif
+    `).replace('#include <project_vertex>', `
+      #include <project_vertex>
+      vSunAt = (modelMatrix * vec4(transformed, 1.)).xyz + normalize(mat3(modelMatrix) * objectNormal) * 0.014;
     `);
     shader.fragmentShader = shader.fragmentShader.replace('#include <common>', '#include <common>\n' + SKIN)
       .replace('#include <opaque_fragment>', `

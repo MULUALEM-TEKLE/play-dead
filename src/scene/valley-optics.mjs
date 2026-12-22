@@ -56,7 +56,7 @@ const RESOLVE = /* glsl */ `
   uniform vec2 uPixel, uRange;
   uniform vec3 uSunDir;
   uniform mat4 uRayMatrix;
-  uniform bool uLying;
+  uniform bool uLying, uFilm;
 
   // Opposite depth samples cancel the slope of an open snowbank. Where
   // both horizons rise, reduce skylight inside the crease or under a lip.
@@ -105,6 +105,10 @@ const RESOLVE = /* glsl */ `
     color += sunlight * (shafts + 0.48*exp((sun-1.)*87.)*(uLying ? 1. : smoothstep(8.,36.,dist)));
     color += max(vec3(0.),cloud.rgb-0.74) * 0.11;
     if (!uLying) color = mix(color,cloud.rgb,0.12*smoothstep(40.,150.,dist));
+    if (uFilm) {
+      gl_FragColor = vec4(max(vec3(0.),color),1.);
+      return;
+    }
     // Gentle lens falloff. Match the single AgX resolve in bear-close.
     vec2 xy = (vUv - 0.5) * vec2(1.16,0.92);
     color *= 1. - 0.74 * dot(xy,xy);
@@ -129,7 +133,7 @@ export function buildValleyOptics(renderer, camera, sunLight, sunDir) {
     uPixel: { value: new THREE.Vector2() }, uRange: { value: new THREE.Vector2(camera.near,camera.far) },
     uEye: { value: camera.position }, uRayMatrix: { value: new THREE.Matrix4() },
     uSunDir: { value: sunDir }, uShadow: { value: sunLight.shadow.matrix },
-    uOccluders: { value: null }, uLying: { value: false },
+    uOccluders: { value: null }, uLying: { value: false }, uFilm: { value: false },
   };
   const shader = fragmentShader => new THREE.ShaderMaterial({
     uniforms, vertexShader: VERTEX, fragmentShader, depthTest: false, depthWrite: false,
@@ -146,14 +150,16 @@ export function buildValleyOptics(renderer, camera, sunLight, sunDir) {
       air.setSize(Math.ceil(w/4),Math.ceil(h/4));
       uniforms.uPixel.value.set(1/w,1/h);
     },
-    resolve(lying) {
+    // With a film target, leave the picture linear for camera-film.mjs.
+    resolve(lying, film = null) {
       uniforms.uOccluders.value = sunLight.shadow.map.texture;
       uniforms.uRayMatrix.value.extractRotation(camera.matrixWorld).multiply(camera.projectionMatrixInverse);
       uniforms.uLying.value = lying;
       renderer.setRenderTarget(air);
       screen.material = volume;
       renderer.render(screen,ortho);
-      renderer.setRenderTarget(null);
+      renderer.setRenderTarget(film);
+      uniforms.uFilm.value = Boolean(film);
       screen.material = resolve;
       renderer.render(screen,ortho);
     },

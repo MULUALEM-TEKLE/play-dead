@@ -14,71 +14,37 @@ void main() {
 }
 `;
 
-// Directly preserves bear-close-env.mjs sky colours, cold zenith, amber sun glow,
-// cloud mist wisps, and solar halo/disc while keeping the horizon open for 3D mountains.
+// A photographed winter sky (Poly Haven, CC0), turned and lowered to the sun
+// of the game by scripts/realism/sky.py. The low sun tints it here.
 const VALLEY_SKY_FRAGMENT = /* glsl */ `
 uniform vec3 uSunDir;
+uniform sampler2D uSky;
 varying vec3 vDir;
-
-float skyHash(vec2 p) {
-  return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453123);
-}
-
-float skyNoise(vec2 p) {
-  vec2 i = floor(p);
-  vec2 f = fract(p);
-  vec2 u = f * f * (3.0 - 2.0 * f);
-  return mix(
-    mix(skyHash(i), skyHash(i + vec2(1.0, 0.0)), u.x),
-    mix(skyHash(i + vec2(0.0, 1.0)), skyHash(i + vec2(1.0, 1.0)), u.x),
-    u.y
-  );
-}
-
-float skyFbm(vec2 p) {
-  float v = 0.0;
-  float a = 0.5;
-  for (int i = 0; i < 4; i++) {
-    v += a * skyNoise(p);
-    p = p * 2.05 + vec2(13.2, 7.8);
-    a *= 0.5;
-  }
-  return v;
-}
 
 void main() {
   vec3 d = normalize(vDir);
-  float elev = max(0.0, d.y);
-  float cosSun = clamp(dot(d, uSunDir), 0.0, 1.0);
+  float az = atan(d.x, -d.z) - atan(uSunDir.x, -uSunDir.z);
+  vec2 uv = vec2(az / 6.2831853 + 0.5, asin(clamp(d.y, 0.0005, 1.)) / 1.5707963);
+  // The azimuth jumps at the seam behind the player. Keep its mip level.
+  vec3 t = textureLod(uSky, uv, 0.).rgb;
+  t = min(t * t, 0.955);
+  vec3 sky = 0.6 * t / (1. - t);
+
+  float cosSun = clamp(dot(d, uSunDir), 0., 1.);
   float theta = length(d - uSunDir);
-  float glow = pow(cosSun, 5.9);
+  float low = exp(-max(d.y, 0.) * 3.4);
+  // Clear cold blue overhead, gold in the cloud that surrounds the low sun.
+  float lum = dot(sky, vec3(0.25, 0.6, 0.15));
+  vec3 cold = mix(vec3(lum), sky, 1.5) * vec3(0.86, 1.04, 1.34);
+  vec3 gold = lum * vec3(1.62, 0.90, 0.42);
+  float warm = clamp(pow(cosSun, 3.2) * 0.86 + low * 0.34 * smoothstep(-0.4, 0.9, cosSun), 0., 0.94);
+  vec3 col = max(mix(cold, gold, warm), 0.);
+  col += vec3(1.0, 0.46, 0.13) * (1.5 * exp(-7.5 * theta) + 9. * exp(-34. * theta));
+  col += vec3(1.0, 0.72, 0.40) * 60. * (1. - smoothstep(0.010, 0.016, theta));
 
-  // Exact bear-close winter sky palette: rich deep alpine blue zenith, golden-amber low sun
-  vec3 cold = mix(vec3(0.84, 0.98, 1.16), vec3(0.14, 0.31, 0.58), smoothstep(0.03, 0.85, elev));
-  vec3 amber = mix(vec3(3.44, 1.75, 0.60), vec3(0.66, 0.60, 0.67), smoothstep(0.26, 0.86, elev));
-  vec3 sky = mix(cold, amber, glow);
-
-  // Subtle high-altitude winter cirrus & valley haze streaks
-  vec2 projected = d.xz / (0.14 + elev);
-  float mist = skyFbm(projected * vec2(1.35, 2.9));
-  float wisps = smoothstep(0.42, 0.78, mist) * smoothstep(0.02, 0.24, elev) * (1.0 - smoothstep(0.55, 0.92, elev));
-  vec3 cloudTint = mix(vec3(0.92, 1.02, 1.16), vec3(2.35, 1.48, 0.72), pow(cosSun, 2.2));
-  sky = mix(sky, cloudTint, wisps * 0.30);
-  sky *= 0.63 + 0.69 * mist;
-
-  // Golden low-sun forward-scattering band near horizon on the sun side
-  float horizBand = exp(-elev * 6.2) * pow(max(0.0, dot(normalize(vec2(d.x, d.z) + 1e-5), normalize(uSunDir.xz))), 2.0);
-  sky += vec3(1.32, 0.72, 0.26) * horizBand * 0.65;
-
-  // Solar halo & crisp disc (bear-close proportions)
-  float halo = 0.48 * exp(-5.4 * theta) + 2.0 * exp(-22.0 * theta);
-  float disk = 1.0 - smoothstep(0.013, 0.024, theta);
-  vec3 col = sky + vec3(1.0, 0.50, 0.13) * (halo * 4.1 + 20.0 * disk);
-
-  // Below horizon: cool winter snow-bounce nadir for IBL reflections
-  col = mix(col, vec3(0.55, 0.68, 0.86), 1.0 - smoothstep(-0.06, 0.008, d.y));
-
-  gl_FragColor = vec4(col, 1.0);
+  // Below the horizon, snow returns the skylight to rock, ice and fur.
+  col = mix(col, vec3(0.50, 0.62, 0.80), 1. - smoothstep(-0.06, 0.004, d.y));
+  gl_FragColor = vec4(col, 1.);
   #include <tonemapping_fragment>
   #include <colorspace_fragment>
 }
@@ -324,7 +290,7 @@ function buildMountainRange(sunDir, cliffTex, cliffNormTex) {
 /**
  * Create the golden-hour winter sky dome, distant snow peaks, and PMREM probe.
  */
-export function buildValleySky(scene, renderer, sunDir, cliffTex, cliffNormTex) {
+export function buildValleySky(scene, renderer, sunDir, cliffTex, cliffNormTex, skyTex) {
   const disposables = [];
   const group = new THREE.Group();
   group.name = 'ValleySkyAndMountains';
@@ -335,6 +301,7 @@ export function buildValleySky(scene, renderer, sunDir, cliffTex, cliffNormTex) 
     fragmentShader: VALLEY_SKY_FRAGMENT,
     uniforms: {
       uSunDir: { value: sunDir.clone() },
+      uSky: { value: skyTex },
     },
     side: THREE.BackSide,
     depthWrite: false,

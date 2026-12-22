@@ -1,6 +1,7 @@
 import * as T from 'three';
 import { ValleyScene } from './valley-scene.mjs';
 import { buildColdAir } from './bear-close-env.mjs';
+import { buildCameraFilm } from './camera-film.mjs';
 
 // From here the player can turn their head, but cannot move. Capture the
 // distant bank once at that eye point. Keep the actual snow mesh under
@@ -19,7 +20,7 @@ export async function riverPlace(stage, eye, renderer, width, height, pixelRatio
   sharedUniforms.uSunColor.value.copy(sunLight.color).multiplyScalar(3.4);
   sunLight.position.copy(sunLight.target.position).addScaledVector(sharedUniforms.uSunDir.value,8);
   camera.far = valley.camera.far;
-  const resolution = 1280;
+  const resolution = 2048;
   const cube = new T.WebGLCubeRenderTarget(resolution,{
     type: T.HalfFloatType, generateMipmaps: true, minFilter: T.LinearMipmapLinearFilter,
   });
@@ -27,6 +28,7 @@ export async function riverPlace(stage, eye, renderer, width, height, pixelRatio
   probe.coordinateSystem = renderer.coordinateSystem;
   probe.updateCoordinateSystem();
   const hide = [valley.atmo.group, valley.forest.heroes, valley.props.understory, valley.terrain.shoreIceGroup];
+  valley.forest.backdrop(true);
   for (const [i, cam] of probe.children.entries()) {
     cam.position.copy(eyeWorld);
     cam.updateMatrixWorld(true);
@@ -36,12 +38,11 @@ export async function riverPlace(stage, eye, renderer, width, height, pixelRatio
     cube.texture.generateMipmaps = i === 5;
     valley.water.renderFrame(cam,0,cube,hide,[valley.forest.group,valley.sky.group],i);
   }
+  valley.forest.backdrop(false);
   renderer.setRenderTarget(null);
   // A fixed eye needs just a rotation to look in any direction.
-  // Choose a softer mip as the gaze focuses on a nearby nose or eye.
-  const blur = { value: 0 };
   const backdrop = new T.Mesh(new T.PlaneGeometry(2,2),new T.ShaderMaterial({
-    uniforms: { bend: {value:cube.texture}, blur },
+    uniforms: { bend: {value:cube.texture} },
     depthWrite: false, depthTest: false,
     vertexShader: `
       varying vec3 ray;
@@ -51,12 +52,9 @@ export async function riverPlace(stage, eye, renderer, width, height, pixelRatio
       }`,
     fragmentShader: `
       uniform samplerCube bend;
-      uniform float blur;
       varying vec3 ray;
       void main() {
-        gl_FragColor = vec4(textureLod(bend,ray,blur).rgb,1.);
-        #include <tonemapping_fragment>
-        #include <colorspace_fragment>
+        gl_FragColor = vec4(textureLod(bend,ray,0.).rgb,1.);
       }`,
   }));
   backdrop.renderOrder = -100;
@@ -78,15 +76,18 @@ export async function riverPlace(stage, eye, renderer, width, height, pixelRatio
   near.receiveShadow = true;
   scene.add(near);
   const air = buildColdAir(scene,sharedUniforms,cube.texture);
+  const film = buildCameraFilm(renderer,camera);
+  film.fit();
+  valley.film = film;
   function groundView() {
     renderer.shadowMap.needsUpdate = true;
+    renderer.setRenderTarget(film.target);
     renderer.render(scene,camera);
   }
 
   // A cold Metal pipeline can stall the first frame of the next visit
   // even when all programs are compiled. Draw the waiting visitor into
   // one pixel occasionally. The live pass clears it before presentation.
-  const viewport = new T.Vector4();
   let nextWarm = 0;
   function keepReady(t, fly) {
     if (t < nextWarm) return;
@@ -94,16 +95,16 @@ export async function riverPlace(stage, eye, renderer, width, height, pixelRatio
     const visitor = stage.visit?.actor.root;
     if (!fly && (!visitor || visitor.visible)) return;
     nextWarm = t + 0.8;
-    renderer.getViewport(viewport);
     const visible = bear.visible;
     bear.visible = fly;
     if (visitor) visitor.visible = true;
-    renderer.setViewport(0,0,1,1);
-    renderer.setScissor(0,0,1,1);
-    renderer.setScissorTest(true);
+    const { target } = film;
+    target.viewport.set(0,0,1,1);
+    target.scissor.set(0,0,1,1);
+    target.scissorTest = true;
     groundView();
-    renderer.setScissorTest(false);
-    renderer.setViewport(viewport);
+    target.scissorTest = false;
+    target.viewport.set(0,0,target.width,target.height);
     bear.visible = visible;
     if (visitor) visitor.visible = false;
   }
@@ -111,6 +112,7 @@ export async function riverPlace(stage, eye, renderer, width, height, pixelRatio
     ...air, valley, trail, pawContacts: trail.paws,
     draw(t, fly, bird) {
       trail.uniforms.uBird.value = bird;
+      film.fit();
       if (!bird) keepReady(t, fly != null);
       if (fly != null) {
         valley.time = t;
@@ -127,10 +129,11 @@ export async function riverPlace(stage, eye, renderer, width, height, pixelRatio
           lens.updateMatrixWorld(true);
         }
         valley._render();
+        film.develop(t);
       } else {
-        blur.value = 0.52+1.86*(1-T.MathUtils.smoothstep(stage.poseState.focusDist,0.36,2.6));
         renderer.info.reset();
         groundView();
+        film.develop(t,stage.poseState.focusDist);
       }
     },
     dispose() {
@@ -140,6 +143,7 @@ export async function riverPlace(stage, eye, renderer, width, height, pixelRatio
       patch.dispose();
       air.dispose();
       cube.dispose();
+      film.dispose();
       valley.dispose();
     },
   };

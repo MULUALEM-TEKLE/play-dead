@@ -201,7 +201,7 @@ void main() {
   float coc = abs(1.0 - uFocusDist / dist);
   vBlur = clamp(coc * (0.72 + 0.42*aSeed), 0., 1.);
   float base = aSize / dist;
-  float diameter = uPixelHeight * (1.3*base + vBlur * (0.003 + 0.014*aSeed*aSeed));
+  float diameter = uPixelHeight * (1.15*base + vBlur * (0.002 + 0.010*aSeed*aSeed));
   gl_PointSize = clamp(diameter, 1.8, 87.0);
   float nearFade = smoothstep(0.065, 0.18, dist);
   float farFade = 1. - smoothstep(3.1, 6.8, dist);
@@ -227,7 +227,7 @@ void main() {
   float rough = sin(uv.x*8. + vSeed*34.) * sin(uv.y*7. - vSeed*11.);
   float radius = r + rough*0.15*(1.-vBlur);
   float shape = 1. - smoothstep(mix(0.44,0.02,vBlur),1.,radius);
-  vec3 col = mix(vec3(2.7,3.5,4.3),vec3(6.9,5.8,3.81),vSunTint);
+  vec3 col = mix(vec3(0.62,0.76,0.98),vec3(2.1,1.62,1.02),vSunTint*vSunTint);
   float a = shape * vAlpha;
   if (a < 0.01) discard;
 
@@ -312,9 +312,9 @@ void main() {
 
   // Warm sunlit forward-scattering glow on curling steam edges + crisp icy blue-white core
   float edgeGlow = smoothstep(0.12, 0.80, r) * (0.48 + 0.52 * n1);
-  vec3 coolVapor = mix(vec3(0.76, 0.86, 0.96), uFillColor * 1.15, 0.42);
-  vec3 sunlitVapor = mix(vec3(1.0, 0.91, 0.72), uSunColor * 1.55, 0.72);
-  vec3 col = 1.42 * mix(coolVapor, sunlitVapor, clamp(uBacklight * (0.56 + 0.52 * edgeGlow), 0.0, 1.0));
+  vec3 coolVapor = vec3(0.50, 0.58, 0.70);
+  vec3 sunlitVapor = vec3(1.42, 1.14, 0.84);
+  vec3 col = mix(coolVapor, sunlitVapor, clamp(uBacklight * (0.56 + 0.52 * edgeGlow), 0.0, 1.0));
 
   gl_FragColor = vec4(col, alpha);
   #include <tonemapping_fragment>

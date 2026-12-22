@@ -25,7 +25,8 @@ import { buildValleyTerrain } from './valley-terrain.mjs';
 import { buildValleyProps } from './valley-props.mjs';
 import { buildValleyOptics } from './valley-optics.mjs';
 import { buildValleyWater } from './valley-water.mjs';
-import { buildValleyForest, planValleyForest } from './valley-trees.mjs';
+import { planValleyForest } from './valley-trees.mjs';
+import { buildPhotoFirs } from './valley-firs.mjs';
 import { buildValleyAtmosphere } from './valley-atmo.mjs';
 
 export const VALLEY_VIEWS = ['wide', 'down', 'lying'];
@@ -205,7 +206,7 @@ export class ValleyScene {
 
     // Load CC0 Poly Haven terrain textures + Sierra Water CC BY froth map
     const texLoader = new THREE.TextureLoader();
-    const [pebbles, pebblesN, gravel, rock, rockN, cliff, cliffN, froth] = await Promise.all([
+    const [pebbles, pebblesN, gravel, rock, rockN, cliff, cliffN, froth, sky] = await Promise.all([
       loadTextureAsync(texLoader, '/assets/valley/dry_river_pebbles_diff.webp', { srgb: true }),
       loadTextureAsync(texLoader, '/assets/valley/dry_river_pebbles_nor_gl.webp', { srgb: false }),
       loadTextureAsync(texLoader, '/assets/valley/gravelly_sand_diff.webp', { srgb: true }),
@@ -214,18 +215,19 @@ export class ValleyScene {
       loadTextureAsync(texLoader, '/assets/valley/marble_cliff_05_diff.webp', { srgb: true }),
       loadTextureAsync(texLoader, '/assets/valley/marble_cliff_05_nor_gl.webp', { srgb: false }),
       loadTextureAsync(texLoader, '/assets/valley/froth.webp', { srgb: false }),
+      loadTextureAsync(texLoader, '/assets/valley/sky.webp', { anisotropy: 1 }),
     ]);
 
     if (this.disposed) {
-      [pebbles, pebblesN, gravel, rock, rockN, cliff, cliffN, froth].forEach((t) => t.dispose());
+      [pebbles, pebblesN, gravel, rock, rockN, cliff, cliffN, froth, sky].forEach((t) => t.dispose());
       return { ok: false, reason: 'Scene disposed during texture load.' };
     }
 
     this.textures = { pebbles, pebblesN, gravel, rock, rockN, cliff, cliffN, froth };
-    this.disposables.push(pebbles, pebblesN, gravel, rock, rockN, cliff, cliffN, froth);
+    this.disposables.push(pebbles, pebblesN, gravel, rock, rockN, cliff, cliffN, froth, sky);
 
     // Build sky + distant mountains + PMREM cubemap FIRST so materials get full IBL
-    this.sky = buildValleySky(this.scene, this.renderer, sunDir, cliff, cliffN);
+    this.sky = buildValleySky(this.scene, this.renderer, sunDir, cliff, cliffN, sky);
 
     // Build snow terrain, shore ice, and animal tracks
     const forest = planValleyForest();
@@ -248,8 +250,7 @@ export class ValleyScene {
       this._tmpDrawSize.y,
     );
 
-    // Grow snow-laden boughs on TreeGen stems. Use crossed cards at distance.
-    this.forest = await buildValleyForest(this.scene, this.sharedUniforms, forest);
+    this.forest = await buildPhotoFirs(this.scene, this.sharedUniforms, forest);
     if (this.disposed) {
       this.forest.dispose();
       return { ok: false, reason: 'Scene disposed during forest load.' };
@@ -379,7 +380,7 @@ export class ValleyScene {
       [this.atmo.group, this.forest.heroes, this.props.understory, this.terrain.shoreIceGroup],
       [this.forest.group, this.sky.group],
     );
-    this.optics.resolve(lying);
+    this.optics.resolve(lying, this.film?.flight ?? null);
     if (lying) {
       // Close drifting flakes remain in focus in front of the distant boughs.
       this.atmo.snowPoints.visible = true;
