@@ -192,8 +192,11 @@ function dress(node,light,flush) {
       diffuseColor.rgb *= 1.+.05*grain*(1.-bill);
       diffuseColor.rgb *= mix(vec3(1.),vec3(1.08,.32,.28),cheek*flush);
       // Keratin: growth lines along the hook, chalky wear and fine scratches.
-      float horn=plumeNoise(p*vec3(300.,420.,170.));
-      float scratch=smoothstep(.74,.97,plumeNoise(p*vec3(900.,2300.,330.)+7.));
+      float horn=.5, scratch=0.;
+      if (bill>.002) {
+        horn=plumeNoise(p*vec3(300.,420.,170.));
+        scratch=smoothstep(.74,.97,plumeNoise(p*vec3(900.,2300.,330.)+7.));
+      }
       // A waxy yellow cere runs into an amber hook with a pale, worn tip.
       float billLum=clamp(dot(diffuseColor.rgb,vec3(.5,.45,.05))*2.1,.55,1.25);
       vec3 keratin=mix(vec3(.86,.43,.012),vec3(.74,.30,.014),smoothstep(.335,.372,p.z+.05*(horn-.5)));
@@ -208,7 +211,8 @@ function dress(node,light,flush) {
       float nape = smoothstep(.80,.73,p.y);
       vec2 skull = vec2(atan(p.x,p.y-.792)*(p.x>0.?1.:1.)*9.5, -p.z*78.);
       vec2 hackle = vec2(atan(p.x,p.z-.19)*8.5, -p.y*37.);
-      vec2 lay = mix(plume(skull*vec2(1.25,1.1)),plume(hackle),nape);
+      vec2 lay = vec2(1.,0.);
+      if (plumed>.002) lay = mix(plume(skull*vec2(1.25,1.1)),plume(hackle),nape);
       // The bony brow hides the top of the eye and shades the lores.
       vec2 e=p.yz-vec2(.836,.258);
       float over=e.x-.0165-.20*e.y;

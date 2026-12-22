@@ -545,7 +545,8 @@ void main() {
   vec3 view = normalize(cameraPosition - root);
   vec3 N = normalize(mat3(world) * aNormal);
   float facing = dot(N, view);
-  if (facing < -0.46) {
+  // Behind the horizon only long hair still shows over the edge.
+  if (facing < -0.20 - 9. * length(aFlow)) {
     gl_Position = vec4(2., 2., 2., 1.);
     return;
   }

@@ -517,6 +517,8 @@ export class BearCloseScene {
       }
       const fur = buildBearStrands(mesh, analysis, this.sharedUniforms, {
         isHeadMesh,
+        // Body hair is thinner than a pixel, or out of focus.
+        singleTriangle: !isHeadMesh,
       });
       mesh.parent.add(fur.mesh);
       this.coats.push(fur);
