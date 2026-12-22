@@ -58,10 +58,10 @@ export function planValleyForest() {
   // 1. Hand-composed hero trees framing `wide`, `down`, and `lying`:
   const composedHero = [
     // Cathedral perimeter framing `lying` (wide open sky & golden sun right of center!)
-    { x: CLEARING_POS.x + 10.4, z: CLEARING_POS.z - 8.6, s: 1.02, b: 0 },
-    { x: CLEARING_POS.x + 9.4, z: CLEARING_POS.z + 5.8, s: 1.12, b: 1 },
+    { x: CLEARING_POS.x + 12.6, z: CLEARING_POS.z - 10.2, s: 1.16, b: 0 },
+    { x: CLEARING_POS.x + 13.2, z: CLEARING_POS.z + 8.4, s: 1.34, b: 1 },
     { x: CLEARING_POS.x + 15.8, z: CLEARING_POS.z - 12.8, s: 1.28, b: 0 }, // far right cathedral spire
-    { x: CLEARING_POS.x + 11.2, z: CLEARING_POS.z + 0.4, s: 0.98, b: 1 },
+    { x: CLEARING_POS.x + 15.6, z: CLEARING_POS.z + 0.6, s: 1.22, b: 1 },
 
     // Left-bank foreground & midground hero spruces framing `wide` AND left side of `lying`!
     { x: riverCenter(-11.65) - riverHalfWidth(-11.65) - 2.8, z: -11.65, s: 1.52, b: 1 },
@@ -72,7 +72,7 @@ export function planValleyForest() {
     { x: riverCenter(-28) - riverHalfWidth(-28) - 3.8, z: -28.0, s: 1.16, b: 0 },
 
     // Right-bank foreground & upstream hero spruces framing `wide`
-    { x: riverCenter(-9) + riverHalfWidth(-9) + 5.7, z: -9.0, s: 0.88, b: 0 },
+    { x: CLEARING_POS.x + 5.2, z: CLEARING_POS.z - 16.4, s: 1.14, b: 0 },
     { x: riverCenter(-22) + riverHalfWidth(-22) + 8.8, z: -22.0, s: 0.84, b: 1 },
     { x: riverCenter(-34) + riverHalfWidth(-34) + 5.2, z: -34.0, s: 1.20, b: 0 },
     { x: riverCenter(-46) + riverHalfWidth(-46) + 5.4, z: -46.0, s: 1.18, b: 1 },
@@ -134,13 +134,5 @@ export function planValleyForest() {
     addInst(far, x, z, scale, rng() * Math.PI);
   }
 
-  // Small spruce colonise the edges of sunlit gaps in loose groups.
-  for (const [x,z,scale] of [
-    [-14.7,3.1,0.217], [-15.35,3.53,0.108], [-14.94,3.72,0.092],
-    [-16.2,-5.4,0.26], [-16.9,-4.3,0.125], [-14.4,-7.86,0.153],
-    [13.3,4.56,0.174], [13.8,5.33,0.105], [12.46,5.6,0.092],
-    [11.3,-7.8,0.121], [10.68,-8.6,0.156], [8.7,-10.61,0.116],
-    [8.6,-21.9,0.259], [9.6,-22.6,0.127], [-10.7,-25.3,0.16],
-  ]) addInst(mid,x,z,scale,rng()*Math.PI*2);
   return { heroA, heroB, mid, far };
 }

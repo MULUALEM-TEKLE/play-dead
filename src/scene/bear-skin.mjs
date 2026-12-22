@@ -74,14 +74,15 @@ export const NECK = /* glsl */ `
 export const COAT = /* glsl */ `
   uniform sampler2D uSunMap;
   uniform mat4 uSunMatrix;
+  float sunTap(vec3 q) {
+    return step(q.z - 0.0012, dot(textureLod(uSunMap, q.xy, 0.), vec4(1., 1./256., 1./65536., 1./16777216.) * (255./256.)));
+  }
+  // One tap for a hair: the caller scatters the hairs of a lock.
+  float sunAt(vec3 world) { return sunTap((uSunMatrix * vec4(world, 1.)).xyz); }
   float sunReach(vec3 world) {
     vec3 q = (uSunMatrix * vec4(world, 1.)).xyz;
     float lit = 0.;
-    for (int i = 0; i < 4; i++) {
-      vec2 o = (vec2(i & 1, i >> 1) - 0.5) * 0.0062;
-      float d = dot(textureLod(uSunMap, q.xy + o, 0.), vec4(1., 1./256., 1./65536., 1./16777216.) * (255./256.));
-      lit += step(q.z - 0.0012, d) * 0.25;
-    }
+    for (int i = 0; i < 4; i++) lit += sunTap(q + vec3((vec2(i & 1, i >> 1) - 0.5) * 0.0062, 0.)) * 0.25;
     return lit;
   }
   vec3 coatLight(vec3 n, vec3 fillDir, vec3 fillColor) {

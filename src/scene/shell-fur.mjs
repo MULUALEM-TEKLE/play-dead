@@ -520,7 +520,8 @@ attribute vec3 aRoot;
 attribute vec3 aNormal;
 attribute vec3 aFlow;
 attribute vec4 aStyle; // width, loft, shade, guard fraction
-attribute vec2 aUV;
+attribute vec3 aUV; // z: rise and fall of the lock
+attribute vec4 aLock; // lean to the middle of the lock, rime
 uniform float uPuff, uDensity, uSnowCling;
 #ifdef BROWN_COAT
   uniform vec4 uSnowSkin;
@@ -548,28 +549,17 @@ void main() {
     gl_Position = vec4(2., 2., 2., 1.);
     return;
   }
+  vec4 seen = projectionMatrix * viewMatrix * vec4(root, 1.);
+  if (seen.w < 0.02 || max(abs(seen.x), abs(seen.y)) > seen.w + 0.16) {
+    gl_Position = vec4(2., 2., 2., 1.);
+    return;
+  }
 
   float t = position.y;
   float guard = aStyle.w;
   float len = length(aFlow);
   vec3 flow = normalize(mat3(world) * aFlow);
-  // Winter hair hangs in uneven locks. The short face keeps its nap.
-  float locks = sin(aRoot.x*61. + 2.*sin(aRoot.y*37.)) * sin(aRoot.y*53. - aRoot.z*47.);
-  #ifdef BROWN_COAT
-    // A deep ruff frames the face from the brow to the throat. The ears are fuzzy.
-    float crown = smoothstep(0.525,0.40,aRoot.z) * smoothstep(0.16,0.29,aRoot.z) * smoothstep(0.52,0.62,aRoot.y);
-    float ear = smoothstep(0.925,0.955,aRoot.y) * step(0.09,abs(aRoot.x-0.014)) * step(0.28,aRoot.z);
-    len += (crown * (0.0105 + 0.006*locks) + ear * 0.005) * smoothstep(0.0008,0.003,len);
-  #endif
-  float longer = smoothstep(0.010,0.030,len);
-  len *= 1. + longer * (0.24 + 0.30*locks);
-  // Damp tips cling together. Neighbours lean to the middle of their lock.
-  vec3 cellAt = aRoot * 58. + 0.35*sin(aRoot.yzx*93.);
-  vec3 lock = floor(cellAt);
-  vec3 pull = (lock + 0.5 + 0.5*(fract(sin(lock*vec3(12.99,78.23,37.7)+lock.yzx*4.1)*437.5)-0.5) - cellAt) / 58.;
-  pull -= aNormal * dot(pull,aNormal);
-  float clumped = smoothstep(0.006,0.016,len);
-  float outer = min(1., length(pull)*58.*1.35);
+  float locks = aUV.z;
   float wave = sin(dot(aRoot, vec3(34.,20.,30.)) + uTime*2.12);
   vec3 wind = vec3(0.039*wave + 0.10*locks,-0.27,0.) * smoothstep(0.006,0.034,len);
   float puff = uPuff * smoothstep(0.01,0.033,len);
@@ -580,7 +570,7 @@ void main() {
   vec3 strand = tangent + curve * t;
   vec3 right = normalize(cross(view, tangent + 2. * t * curve));
   vec3 P = root + len * (t * strand - N * 0.018);
-  P += mat3(world) * pull * clumped * 0.78 * pow(t,1.35);
+  P += mat3(world) * aLock.xyz * 0.78 * t * sqrt(t);
   float halfWidth = aStyle.x * (1. - t * 0.64);
   #ifdef BROWN_COAT
     float web = (1. - smoothstep(.024,.056,aRoot.y)) * smoothstep(-.15,-.08,aRoot.z);
@@ -592,7 +582,7 @@ void main() {
 
   // Vary both the pigment and the amount of skylight penetrating each
   // lock. Only fine hairs seen against the sun transmit the bright rim.
-  vec3 pigment = textureLod(uCoat, aUV, 0.65).rgb;
+  vec3 pigment = textureLod(uCoat, aUV.xy, 0.65).rgb;
   #ifdef BROWN_COAT
     pigment = neckCoat(aRoot, pigment);
   #endif
@@ -615,14 +605,12 @@ void main() {
   pigment = mix(pigment, vec3(0.93, 0.95, 0.99), min(1., 1.25 * cling) * tipW);
   #ifdef BROWN_COAT
     pigment = coatPigment(pigment, aRoot, t * (0.62 + 0.75*guard) * (1. - min(1.,cling)));
-    // Breath and powder freeze on the outer tips of the ruff and the back.
-    float rime = smoothstep(0.35,1.1, 0.55*locks + 0.55*fract(sin(dot(lock,vec3(7.1,3.7,9.3)))*91.7) + 0.35*crown);
-    pigment = mix(pigment, vec3(0.40,0.42,0.45), rime * t*t * clumped * 0.42);
+    pigment = mix(pigment, vec3(0.40,0.42,0.45), aLock.w * t*t);
   #endif
   float sunSide = dot(N, uSunDir);
-  float reach = sunReach(root + N * 0.022);
+  float reach = sunAt(root + N * 0.022 + vec3(fract(aRoot*4391.) - 0.5) * 0.016);
   float sun = smoothstep(-0.12,0.92,sunSide) * reach;
-  float shade = mix(0.10,1.14,pow(t,0.8)) * aStyle.z * (1. + 0.20*locks*longer) * (1. - clumped * outer * mix(0.62,0.22,t));
+  float shade = mix(0.10,1.14,pow(t,0.8)) * aStyle.z * (1. - min(1.,length(aLock.xyz)*78.) * mix(0.62,0.22,t));
   vec3 tips = mix(vec3(1.), vec3(1.10,1.05,0.98), t);
   vec3 diffuse = coatLight(N, uFillDir, uFillColor) + uSunColor*(0.50 * sun);
   vec3 axis = normalize(strand);
@@ -668,6 +656,33 @@ void main() {
 
 // Distribute roots by triangle area rather than UV density or vertex count.
 // This also avoids rows of dots where the atlas changes scale at a seam.
+// Winter hair hangs in uneven locks. Damp tips cling together: each hair leans
+// to the middle of its lock. The short face keeps its nap. Changes flow.
+function hang(root, normal, flow, brown) {
+  const { sin, floor, abs } = Math;
+  const fract = v => v - floor(v);
+  const { x, y, z } = root;
+  const locks = sin(x*61 + 2*sin(y*37)) * sin(y*53 - z*47);
+  let len = flow.length();
+  const start = len;
+  // A deep ruff frames the face from the brow to the throat. The ears are fuzzy.
+  const crown = brown ? smoothstep(0.525,0.40,z) * smoothstep(0.16,0.29,z) * smoothstep(0.52,0.62,y) : 0;
+  const ear = brown && abs(x-0.014) > 0.09 && z > 0.28 ? smoothstep(0.925,0.955,y) : 0;
+  len += (crown * (0.0105 + 0.006*locks) + ear*0.005) * smoothstep(0.0008,0.003,len);
+  const longer = smoothstep(0.010,0.030,len);
+  len *= 1 + longer * (0.24 + 0.30*locks);
+  flow.multiplyScalar(len/start);
+  const at = [x*58 + 0.35*sin(y*93), y*58 + 0.35*sin(z*93), z*58 + 0.35*sin(x*93)];
+  const lock = at.map(floor), clumped = smoothstep(0.006,0.016,len);
+  const pull = new THREE.Vector3(...lock.map((c,i) =>
+    (c + 0.25 + 0.5*fract(sin(c*[12.99,78.23,37.7][i] + lock[(i+1)%3]*4.1)*437.5) - at[i]) / 58));
+  pull.addScaledVector(normal,-pull.dot(normal)).multiplyScalar(clumped);
+  // Breath and powder freeze on the outer tips of the ruff and the back.
+  const rime = 0.42*clumped*smoothstep(0.35, 1.1, 0.55*locks + 0.35*crown
+    + 0.55*fract(sin(lock[0]*7.1 + lock[1]*3.7 + lock[2]*9.3)*91.7));
+  return { locks, pull, rime, shade: 1 + 0.20*locks*longer };
+}
+
 export function buildBearStrands(source, analysis, shared, { isHeadMesh, rootsPerM2, singleTriangle = false, widthScale = 1, puff = {value:0} }) {
   const geo = source.geometry;
   const { position, skinIndex, skinWeight, uv } = geo.attributes;
@@ -683,7 +698,7 @@ export function buildBearStrands(source, analysis, shared, { isHeadMesh, rootsPe
   const ids = [0, 0, 0], bary = [0, 0, 0];
   const weights = new Float32Array(source.skeleton.bones.length);
   const joints = [];
-  const attr = { aRoot: [], aNormal: [], aFlow: [], aStyle: [], aUV: [], skinIndex: [], skinWeight: [] };
+  const attr = { aRoot: [], aNormal: [], aFlow: [], aStyle: [], aUV: [], aLock: [], skinIndex: [], skinWeight: [] };
   let baseTriangles = 0;
 
   function sample(arr, stride, ch) {
@@ -763,12 +778,14 @@ export function buildBearStrands(source, analysis, shared, { isHeadMesh, rootsPe
       const shade = (0.65 + 0.78*random() + 0.12*lock + 0.24*group - 0.11*mantle)
         * (1 + (0.21 + 0.45*frosted + 0.68*mantle)*guard);
       const loft = 0.44 + 0.28*random() + 0.11*curl + 0.34*guard;
-      const width = (0.00021 + 0.00014*random()) * (1.9 - neck*(0.67+0.48*face)) * (1 - 0.26*guard);
+      const width = (0.00024 + 0.00016*random()) * (1.9 - neck*(0.67+0.48*face)) * (1 - 0.26*guard);
+      const lean = hang(root, normal, flow, rootsPerM2 == null && analysis.hasAuthoredMask);
       attr.aRoot.push(x,y,z);
       attr.aNormal.push(normal.x,normal.y,normal.z);
       attr.aFlow.push(flow.x,flow.y,flow.z);
-      attr.aStyle.push(width * widthScale * (padRim ? .53 : 1), padRim ? loft * .61 : loft, shade, guard);
-      attr.aUV.push(padRim ? -1 : sample(uv.array,2,0),sample(uv.array,2,1));
+      attr.aStyle.push(width * widthScale * (padRim ? .53 : 1), padRim ? loft * .61 : loft, shade * lean.shade, guard);
+      attr.aUV.push(padRim ? -1 : sample(uv.array,2,0),sample(uv.array,2,1),lean.locks);
+      attr.aLock.push(...lean.pull,lean.rime);
       attach();
     }
   }
@@ -780,7 +797,7 @@ export function buildBearStrands(source, analysis, shared, { isHeadMesh, rootsPe
   geometry.setAttribute('position', new THREE.Float32BufferAttribute(blade, 3));
   geometry.setIndex(singleTriangle ? [0,1,2] : [0,1,2, 1,3,2, 2,3,4]);
   const strands = attr.aRoot.length / 3;
-  const sizes = { aRoot: 3, aNormal: 3, aFlow: 3, aStyle: 4, aUV: 2, skinIndex: 4, skinWeight: 4 };
+  const sizes = { aRoot: 3, aNormal: 3, aFlow: 3, aStyle: 4, aUV: 3, aLock: 4, skinIndex: 4, skinWeight: 4 };
   for (const [name, values] of Object.entries(attr)) {
     const ArrayType = name === 'skinIndex' ? Uint16Array : Float32Array;
     // Each of the 16 groups covers the entire coat. At long range the

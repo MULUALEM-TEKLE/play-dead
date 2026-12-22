@@ -72,6 +72,16 @@ const SOFT = DEPTH + /* glsl */ `
     vec3 c = mid.rgb;
     float total = 1., spread = own;
     float a = 6.2832 * dither(gl_FragCoord.xy);
+    // Most of a face is sharp. Leave when no neighbour can blur over it.
+    if (own < 0.6) {
+      float reach = 0.;
+      for (int i = 0; i < 8; i++) {
+        float d = i < 4 ? 4. : 12.;
+        reach = max(reach, abs(texture2D(uHalf, vUv + vec2(cos(a), sin(a)) * d * uPixel).a) - d * 0.4);
+        a += 1.5708;
+      }
+      if (reach < 0.) { gl_FragColor = mid; return; }
+    }
     float r = 0.9;
     for (int i = 0; i < 52; i++) {
       vec4 s = texture2D(uHalf, vUv + vec2(cos(a), sin(a)) * r * uPixel);
@@ -132,7 +142,8 @@ const DEVELOP = DEPTH + /* glsl */ `
     col.b = texture2D(uColor, vUv - split).b;
     if (uEye) {
       float ao = 0.;
-      for (int i = 0; i < 16; i++) ao += texture2D(uShade, vUv + (vec2(i & 3, i >> 2) - 1.5) * uPixel * 2.).r * 0.0625;
+      // Four filtered taps on texel corners make a 4 x 4 box. It hides the dither.
+      for (int i = 0; i < 4; i++) ao += texture2D(uShade, (floor(vUv / uPixel * 0.5 + 0.5) + vec2(i & 1, i >> 1) * 2. - 1.) * uPixel * 2.).r * 0.25;
       vec3 dim = mix(vec3(ao * ao * 0.7 + ao * 0.3, ao, pow(ao, 0.8)), vec3(ao), 0.35);
       vec4 soft = texture2D(uSoft, vUv);
       float blend = smoothstep(0.7, 2.6, max(soft.a, cocAt(zAt(vUv))));
@@ -169,7 +180,7 @@ export function buildCameraFilm(renderer, camera) {
     uColor: { value: null }, uDepth: { value: hdr.depthTexture }, uHalf: { value: half.texture },
     uSoft: { value: soft.texture }, uShade: { value: shade.texture }, uBloom: { value: chain[0].texture },
     uPixel: { value: new THREE.Vector2() }, uRange: { value: new THREE.Vector2() }, uView: { value: new THREE.Vector2() },
-    uFocus: { value: 2 }, uLens: { value: 5.6 }, uTick: { value: 0 }, uEye: { value: false },
+    uFocus: { value: 2 }, uLens: { value: 4.2 }, uTick: { value: 0 }, uEye: { value: false },
     uFrom: { value: null }, uStep: { value: new THREE.Vector2() }, uKnee: { value: 0 },
   };
   const pass = (fragmentShader, extra) => new THREE.ShaderMaterial({

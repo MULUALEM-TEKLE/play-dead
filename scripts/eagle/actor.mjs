@@ -258,8 +258,8 @@ function down(mesh,light,puff) {
   const material=coat.mesh.material;
   material.vertexShader=material.vertexShader
     .replace('mix(0.10,1.14,pow(t,0.8))', 'mix(.66,1.02,t)')
-    .replace('vec3 pigment = textureLod(uCoat, aUV, 0.65).rgb;',
-      'vec3 pigment = max(vec3(.56,.55,.53),textureLod(uCoat, aUV, .65).rgb);')
+    .replace('vec3 pigment = textureLod(uCoat, aUV.xy, 0.65).rgb;',
+      'vec3 pigment = max(vec3(.56,.55,.53),textureLod(uCoat, aUV.xy, .65).rgb);')
     .replace('float scatter = edge', 'float scatter = t * edge');
   mesh.parent.add(coat.mesh);
   return coat.stats;

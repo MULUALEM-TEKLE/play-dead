@@ -59,8 +59,10 @@ const FRAGMENT = /* glsl */ `
     float n1 = needles(comb * vec2(0.62, 0.075)), n2 = needles(comb * vec2(1.7, 0.21) + 31.);
     float zoom = 1. - smoothstep(0.7, 1.6, max(length(dFdx(comb)), length(dFdy(comb))));
     float rim = 1. - smoothstep(0.62, 0.97, textureLod(uFirs, vUv, 5.2).a);
-    float fray = ((n1 - 0.5) * 8. + (n2 - 0.5) * 5.) * rim;
+    float fray = ((n1 - 0.5) * 6. + (n2 - 0.5) * 4.) * rim;
     vec4 fir = texture2D(uFirs, vUv - along * fray * zoom / vec2(4096., 2048.));
+    // A crown is closed. Shut the small holes that the matte left near its edge.
+    fir.a = max(fir.a, smoothstep(0.68, 0.80, textureLod(uFirs, vUv, 4.4).a));
     // Foliage repeats at a finer scale. Lay the inside of a crown over itself.
     vec2 fine = abs(fract(local * 3.1 + vTint * 7.) * 2. - 1.) * vec2(0.26, 0.32) + vec2(0.37, 0.12);
     float twig = dot(textureLod(uFirs, (fine + vec2(1., 1.)) * vec2(0.25, 0.5), 0.6).rgb, vec3(0.3, 0.6, 0.1));
