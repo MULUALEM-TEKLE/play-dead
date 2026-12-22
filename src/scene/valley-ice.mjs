@@ -135,8 +135,8 @@ export function buildShoreIce(textures) {
         float cracks = texture2D(uFissures,vIce.xz*0.44).r;
         float rim = smoothstep(0.49,1.,vColor.r + 0.91*(veins - 0.26));
         float frost = smoothstep(0.22,0.89,vColor.g + (veins-0.21)*1.01);
-        vec3 glass = mix(vec3(0.009,0.052,0.095),vec3(0.46,0.66,0.87),frost);
-        float white = min(1.,rim*(0.21+veins)+2.35*cracks);
+        vec3 glass = mix(vec3(0.012,0.034,0.048),vec3(0.50,0.63,0.77),frost);
+        float white = min(1.,rim*(0.05+0.55*veins)+1.3*cracks);
         diffuseColor.rgb = mix(glass,vec3(0.77,0.95,1.),white) * (1.-0.85*vColor.b);
         diffuseColor.a = 0.29 + 0.65*max(max(white,frost),vColor.b);
       `).replace('#include <roughnessmap_fragment>', 'float roughnessFactor = 0.17 + 0.41*frost;');

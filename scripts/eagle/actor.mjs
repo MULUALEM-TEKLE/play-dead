@@ -62,6 +62,22 @@ const PLUMES = /* glsl */ `
   }
 `;
 
+// The modelled bill is deep and the neck is a tube. Reduce the bill and
+// spread the hackles over the shoulders. Painted zones keep the old point.
+function refine(geometry) {
+  const p=geometry.attributes.position;
+  geometry.setAttribute('aBind',p.clone());
+  for(let i=0;i<p.count;i++) {
+    let x=p.getX(i), y=p.getY(i), z=p.getZ(i);
+    const bill=ease(z,.268,.312)*ease(y,.725,.75);
+    const ruff=(ease(y,.555,.625)-ease(y,.675,.775))*(1-ease(Math.abs(x),.12,.17));
+    x*=(1-.10*bill)*(1+.34*ruff);
+    z=z+(.275-z)*.17*bill+(z-.17)*.16*ruff;
+    y=y+(.822-y)*.15*bill;
+    p.setXYZ(i,x,y,z);
+  }
+}
+
 function dress(node,light,flush) {
   const mat = node.material;
   node.frustumCulled=false;
@@ -115,8 +131,8 @@ function dress(node,light,flush) {
   mat.customProgramCacheKey=()=>mat.name;
   mat.onBeforeCompile=shader=>{
     shader.uniforms.flush=flush;
-    shader.vertexShader='varying vec3 bindPoint;\n'+shader.vertexShader.replace(
-      '#include <begin_vertex>','#include <begin_vertex>\n bindPoint=position;');
+    shader.vertexShader='attribute vec3 aBind; varying vec3 bindPoint;\n'+shader.vertexShader.replace(
+      '#include <begin_vertex>','#include <begin_vertex>\n bindPoint=aBind;');
     shader.fragmentShader=PLUMES+'varying vec3 bindPoint; uniform float flush;\n'+shader.fragmentShader.replace(
       '#include <color_fragment>',`#include <color_fragment>
       vec3 p=bindPoint;
@@ -156,7 +172,7 @@ function dress(node,light,flush) {
       float lines=sin(620.*(p.z*.62-p.y)+5.*horn);
       float scratch=smoothstep(.74,.97,plumeNoise(p*vec3(900.,2300.,330.)+7.));
       float billLum=dot(diffuseColor.rgb,vec3(.5,.45,.05));
-      vec3 keratin=billLum*mix(vec3(1.36,.86,.13),vec3(1.20,.66,.075),.25+.35*horn);
+      vec3 keratin=billLum*mix(vec3(1.34,.74,.055),vec3(1.16,.54,.035),.25+.35*horn);
       keratin=mix(keratin,diffuseColor.rgb*vec3(.86,.80,.6),.35);
       keratin*=1.+.022*lines+.07*scratch-.10*smoothstep(.36,.40,p.z);
       diffuseColor.rgb = mix(diffuseColor.rgb,keratin*(.84+.3*smoothstep(.76,.84,p.y)),bill);
@@ -168,6 +184,11 @@ function dress(node,light,flush) {
       vec2 skull = vec2(atan(p.x,p.y-.792)*(p.x>0.?1.:1.)*9.5, -p.z*78.);
       vec2 hackle = vec2(atan(p.x,p.z-.19)*8.5, -p.y*37.);
       vec2 lay = mix(plume(skull*vec2(1.25,1.1)),plume(hackle),nape);
+      // The bony brow hides the top of the eye and shades the lores.
+      vec2 e=p.yz-vec2(.836,.258);
+      float brow=exp(-pow((e.x-.0175-.22*e.y)/.0042,2.))*smoothstep(.052,.018,abs(e.y));
+      float lore=smoothstep(.046,.016,length(e*vec2(1.25,.8)))*(1.-bill);
+      diffuseColor.rgb*=(1.-.62*brow)*(1.-.36*lore);
       diffuseColor.rgb *= mix(vec3(1.),mix(vec3(.50,.485,.47),vec3(1.04),lay.x)*(1.+.16*lay.y),plumed*orbit*.92);
       // Above the gape the soft cere carries a broken, warm highlight.
       float lip=smoothstep(.91,1.22,opening)*(1.-smoothstep(1.22,1.58,opening));
@@ -190,7 +211,7 @@ function dress(node,light,flush) {
         // The glossy hook mirrors the open sky above a dark band of trees.
         vec3 mirror = reflect(-normalize(vViewPosition),normal);
         mirror = inverseTransformDirection(mirror,viewMatrix);
-        outgoingLight += bill*(1.-.55*cere)*(.045+.5*wrap)*vec3(.62,.76,1.)*smoothstep(.12,.42,mirror.y+.05*horn);
+        outgoingLight += bill*(1.-.55*cere)*(.022+.34*wrap)*vec3(.62,.76,1.)*smoothstep(.12,.42,mirror.y+.05*horn);
         outgoingLight *= mix(.56,1.,smoothstep(-.75,.65,up.y+.35*up.x));
         #include <opaque_fragment>`);
   };
@@ -247,6 +268,7 @@ export function eagleActor(gltf,light) {
   let triangles=0;
   root.traverse(node=>{
     if(!node.isMesh) return;
+    refine(node.geometry);
     dress(node,light,flush);
     triangles+=node.geometry.index.count/3;
   });
@@ -351,6 +373,9 @@ export function eagleActor(gltf,light) {
     // an extra downward pitch before the baked close inspection begins.
     const tip=(1-lean)*(1-flight)*(24+9*rest+6*ease(t,3.24,3.78))*(1-ease(t,9.97,10.48));
     const look=24*bump(2.28,2.38,2.81)-21*bump(2.78,2.84,3.04);
+    // Sink the head between the shoulders, as a perched eagle does.
+    const sink=1-.30*(1-flight)*(1-peck);
+    for(const n of neck.slice(1)) n.position.multiplyScalar(sink);
     const focus=new T.Quaternion().setFromAxisAngle(horizontal,rad(tip+fluster*24));
     if(look) focus.multiply(q.setFromAxisAngle(v(0,1,0),rad(look)));
     distribute(focus);

@@ -95,7 +95,11 @@ export const COAT = /* glsl */ `
     float patches = sin(p.x * 13. + 2. * sin(p.y * 7.)) * sin(p.y * 11. - p.z * 6. + 1.3) * 0.5
                   + sin(p.z * 23. + p.x * 17. + 2.1) * sin(p.y * 29. - p.x * 9.) * 0.3;
     float legs = 1. - smoothstep(0.12, 0.52, p.y);
-    c = mix(vec3(lum), c, 0.60) * vec3(0.80, 0.77, 0.80);
+    // The snout is short tan hair, close to the forehead in tone and not white.
+    float pale = smoothstep(0.10, 0.34, lum);
+    c = mix(c, lum * vec3(1.28, 0.93, 0.66), pale) / (1. + 1.9 * max(0., lum - 0.09));
+    lum = dot(c, vec3(0.3, 0.6, 0.1));
+    c = mix(vec3(lum), c, 0.66) * vec3(0.80, 0.77, 0.78);
     c *= (0.80 + 0.26 * patches) * mix(1., 0.50, legs);
     return c * mix(0.72, 1.32, tip) + vec3(0.030, 0.024, 0.017) * tip * tip * (1. - legs);
   }
@@ -223,7 +227,7 @@ const SKIN = /* glsl */ `
     float fill = smoothstep(-0.9, 0.85, dot(n,uFillDir));
     albedo = coatPigment(albedo, vBind, 0.45);
     #ifdef BEAR_LIDS
-      albedo = mix(vec3(dot(albedo, vec3(0.3,0.6,0.1))), albedo, 0.45) * 0.42; // bare dark rims
+      albedo = dot(albedo, vec3(0.3,0.6,0.1)) * mix(vec3(1.25,0.93,0.68), vec3(0.5,0.42,0.38), 1. - smoothstep(0.02,0.30,vZone.r));
     #endif
     vec3 light = coatLight(n, uFillDir, uFillColor) + uSunColor * (0.52 * sun);
     vec3 col = albedo * light * mix(0.92, 0.55, vZone.w);
@@ -232,8 +236,8 @@ const SKIN = /* glsl */ `
       // Use a continuous soft falloff across the shared lid/coat boundary.
       vec3 eye = vec3(abs(vBind.x - 0.013) - 0.063, vBind.y - 0.818, vBind.z - 0.538);
       eye.y -= 0.12*eye.x + 0.0016*sin(eye.x*330.);
-      float rim = 1.0 - smoothstep(0.011, 0.039, length(eye * vec3(1.,1.28,0.51)));
-      col = mix(col, albedo * vec3(0.50, 0.44, 0.39) * (0.92 + 0.26*fill + 0.22*sun), rim);
+      float rim = 1.0 - smoothstep(0.010, 0.030, length(eye * vec3(1.,1.28,0.51)));
+      col = mix(col, albedo * vec3(0.50, 0.45, 0.42) * (0.92 + 0.26*fill + 0.22*sun), rim);
     #endif
 
     #ifdef BEAR_LIDS
@@ -368,16 +372,21 @@ export function enhanceBearBaseMaterial(mesh, analysis, uniforms, options = {}) 
   mat.needsUpdate = true;
 }
 
-// The modelled snout is broad and its nose pad is large, like a toy. Narrow
-// both in bind space, after the surface analysis has read the painted zones.
-export function refineMuzzle({ attributes: { position: p } }) {
+// The modelled snout is broad, with a large nose pad and large round ears,
+// like a toy. Refine them in bind space, after the surface analysis has read
+// the painted zones.
+export function refineHead({ attributes: { position: p } }) {
   const { smoothstep } = THREE.MathUtils;
   for (let i = 0; i < p.count; i++) {
     const x = p.getX(i), y = p.getY(i), z = p.getZ(i);
-    if (z < 0.47 || y < 0.56) continue;
-    const snout = smoothstep(z, 0.47, 0.61), pad = smoothstep(z, 0.585, 0.655);
-    p.setX(i, 0.0145 + (x - 0.0145) * (1 - 0.10 * snout - 0.12 * pad));
-    p.setY(i, 0.700 + (y - 0.700) * (1 - 0.05 * snout - 0.13 * pad));
+    if (z > 0.47 && y > 0.56) {
+      const snout = smoothstep(z, 0.47, 0.61), pad = smoothstep(z, 0.585, 0.655);
+      p.setX(i, 0.0145 + (x - 0.0145) * (1 - 0.10 * snout - 0.12 * pad));
+      p.setY(i, 0.700 + (y - 0.700) * (1 - 0.05 * snout - 0.13 * pad));
+    } else if (z > 0.28 && y > 0.90 && Math.abs(x - 0.014) > 0.09) {
+      const ear = 0.20 * smoothstep(y, 0.90, 0.95), side = Math.sign(x);
+      p.setXYZ(i, x + (0.014 + side * 0.150 - x) * ear, y + (0.905 - y) * ear, z + (0.40 - z) * ear);
+    }
   }
   p.needsUpdate = true;
 }

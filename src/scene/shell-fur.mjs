@@ -555,8 +555,21 @@ void main() {
   vec3 flow = normalize(mat3(world) * aFlow);
   // Winter hair hangs in uneven locks. The short face keeps its nap.
   float locks = sin(aRoot.x*61. + 2.*sin(aRoot.y*37.)) * sin(aRoot.y*53. - aRoot.z*47.);
+  #ifdef BROWN_COAT
+    // A deep ruff frames the face from the brow to the throat. The ears are fuzzy.
+    float crown = smoothstep(0.525,0.40,aRoot.z) * smoothstep(0.16,0.29,aRoot.z) * smoothstep(0.52,0.62,aRoot.y);
+    float ear = smoothstep(0.925,0.955,aRoot.y) * step(0.09,abs(aRoot.x-0.014)) * step(0.28,aRoot.z);
+    len += (crown * (0.0105 + 0.006*locks) + ear * 0.005) * smoothstep(0.0008,0.003,len);
+  #endif
   float longer = smoothstep(0.010,0.030,len);
   len *= 1. + longer * (0.24 + 0.30*locks);
+  // Damp tips cling together. Neighbours lean to the middle of their lock.
+  vec3 cellAt = aRoot * 58. + 0.35*sin(aRoot.yzx*93.);
+  vec3 lock = floor(cellAt);
+  vec3 pull = (lock + 0.5 + 0.5*(fract(sin(lock*vec3(12.99,78.23,37.7)+lock.yzx*4.1)*437.5)-0.5) - cellAt) / 58.;
+  pull -= aNormal * dot(pull,aNormal);
+  float clumped = smoothstep(0.006,0.016,len);
+  float outer = min(1., length(pull)*58.*1.35);
   float wave = sin(dot(aRoot, vec3(34.,20.,30.)) + uTime*2.12);
   vec3 wind = vec3(0.039*wave + 0.10*locks,-0.27,0.) * smoothstep(0.006,0.034,len);
   float puff = uPuff * smoothstep(0.01,0.033,len);
@@ -567,6 +580,7 @@ void main() {
   vec3 strand = tangent + curve * t;
   vec3 right = normalize(cross(view, tangent + 2. * t * curve));
   vec3 P = root + len * (t * strand - N * 0.018);
+  P += mat3(world) * pull * clumped * 0.78 * pow(t,1.35);
   float halfWidth = aStyle.x * (1. - t * 0.64);
   #ifdef BROWN_COAT
     float web = (1. - smoothstep(.024,.056,aRoot.y)) * smoothstep(-.15,-.08,aRoot.z);
@@ -601,11 +615,14 @@ void main() {
   pigment = mix(pigment, vec3(0.93, 0.95, 0.99), min(1., 1.25 * cling) * tipW);
   #ifdef BROWN_COAT
     pigment = coatPigment(pigment, aRoot, t * (0.62 + 0.75*guard) * (1. - min(1.,cling)));
+    // Breath and powder freeze on the outer tips of the ruff and the back.
+    float rime = smoothstep(0.35,1.1, 0.55*locks + 0.55*fract(sin(dot(lock,vec3(7.1,3.7,9.3)))*91.7) + 0.35*crown);
+    pigment = mix(pigment, vec3(0.40,0.42,0.45), rime * t*t * clumped * 0.42);
   #endif
   float sunSide = dot(N, uSunDir);
   float reach = sunReach(root + N * 0.022);
   float sun = smoothstep(-0.12,0.92,sunSide) * reach;
-  float shade = mix(0.10,1.14,pow(t,0.8)) * aStyle.z * (1. + 0.20*locks*longer);
+  float shade = mix(0.10,1.14,pow(t,0.8)) * aStyle.z * (1. + 0.20*locks*longer) * (1. - clumped * outer * mix(0.62,0.22,t));
   vec3 tips = mix(vec3(1.), vec3(1.10,1.05,0.98), t);
   vec3 diffuse = coatLight(N, uFillDir, uFillColor) + uSunColor*(0.50 * sun);
   vec3 axis = normalize(strand);

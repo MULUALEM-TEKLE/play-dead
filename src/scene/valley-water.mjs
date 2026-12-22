@@ -493,7 +493,7 @@ void main() {
   // Clear dark wet cobbles in shallows -> rich cold alpine indigo-emerald in deep channel
   vec3 extinction = vec3(1.85, 1.05, 0.84);
   vec3 transmission = exp(-extinction * clamp(refrPath, 0.0, 6.0));
-  vec3 glacialScatter = mix(vec3(0.010, 0.032, 0.052), vec3(0.028, 0.082, 0.106), sunVis);
+  vec3 glacialScatter = mix(vec3(0.007, 0.017, 0.022), vec3(0.018, 0.042, 0.048), sunVis);
   vec3 refracted = bottomRGB * vec3(0.76, 0.82, 0.86) * transmission + glacialScatter * (1.0 - transmission);
 
   // Subtle sunlit riverbed caustics in clear shallows
@@ -526,7 +526,7 @@ void main() {
 
   // Physical Fresnel mix: crisp dark glacial water with shimmering reflections
   float fresnel = filmFresnel(V, N, refrPath);
-  vec3 water = mix(refracted, envRefl * 0.84, clamp(fresnel * 1.15, 0.0, 0.92));
+  vec3 water = mix(refracted, envRefl * 0.90, clamp(fresnel * 1.22, 0.0, 0.94));
 
   // Whitewater foam around river boulders, wakes, and frothy bank seams
   vec2 frothUV = vec2(vUv.x * 7.5, vUv.y * 88.0 - uTime * 0.48) + slope * 0.14;
@@ -535,7 +535,7 @@ void main() {
   float wakeFoam = clamp(bowWake * 0.92 + tailWake * 0.62 + shoreLine * 0.32, 0.0, 1.0);
   float lace = smoothstep(0.28, 0.74, wakeFoam + (froth.r - 0.5) * 0.58 + (wA.a - 0.5) * 0.35);
   float foamAlpha = clamp(lace * smoothstep(0.06, 0.32, wakeFoam), 0.0, 0.88);
-  vec3 foamColor = mix(vec3(0.46, 0.60, 0.76), vec3(1.12, 1.02, 0.88), sunVis) * (0.76 + 0.34 * froth.g);
+  vec3 foamColor = mix(vec3(0.34, 0.43, 0.54), vec3(1.05, 0.92, 0.76), sunVis) * (0.76 + 0.34 * froth.g);
 
   // Direct golden sun speculars & current glints
   water += directSunWater(V, N, sunVis, foamAlpha, fresnel);
