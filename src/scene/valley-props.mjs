@@ -143,6 +143,7 @@ function buildStones(rocks, textures) {
     ` + shader.fragmentShader
       .replace('#include <color_fragment>', `
         vec3 n = normalize(vNormalW);
+        float cap = 0.;
         vec3 w = pow(abs(n), vec3(5.));
         w /= max(dot(w,vec3(1.)),0.001);
         vec3 p = vPositionW * 0.52;
@@ -158,10 +159,14 @@ function buildStones(rocks, textures) {
         granite += frost * vec3(0.075,0.115,0.17);
         vec3 ice = vec3(0.82,0.9,.98) * (0.72 + 0.10*mineral + 0.12*flecks + 0.42*texture2D(uRelief,vPositionW.xz*0.71).b);
         ice *= 0.35 + 0.65*smoothstep(-0.36,1.0,n.y + 0.44*n.x - 0.52*n.z);
-        diffuseColor.rgb = mix(granite, ice, vSurface.x) * vSurface.y;
+        // Powder holds where the stone faces up. On the flanks it has slumped,
+        // leaving a broken edge, bare rock and a few stuck crumbs.
+        float clods = texture2D(uRelief,vPositionW.xz*1.3 + vPositionW.y*.7).b + .6*texture2D(uCliff,vPositionW.xy*1.9 + vPositionW.z).g;
+        cap = vSurface.x * smoothstep(0.02,0.20,n.y - 0.42 + 0.62*(clods - 0.62));
+        diffuseColor.rgb = mix(granite * mix(1.,1.5,vSurface.x), ice, cap) * mix(max(vSurface.y,.5*vSurface.x), 1., .35*cap);
       `)
       .replace('#include <roughnessmap_fragment>', `
-        float roughnessFactor = mix(0.81 - 0.59 * wet, 0.71, vSurface.x);
+        float roughnessFactor = mix(0.81 - 0.59 * wet, 0.71, cap);
       `)
       .replace('#include <normal_fragment_maps>', `
         vec2 dx = texture2D(uNormal,p.zy).xy * 2. - 1.;
@@ -169,8 +174,8 @@ function buildStones(rocks, textures) {
         vec2 dz = texture2D(uNormal,p.xy).xy * 2. - 1.;
         vec3 perturb = w.x * vec3(0.,dx.y,dx.x) + w.y * vec3(dy.x,0.,dy.y) + w.z * vec3(dz,0.);
         vec3 a = texture2D(uRelief,vPositionW.xz*0.71).rgb - .5, b = texture2D(uRelief,vPositionW.xy*0.71).rgb - .5;
-        perturb = mix(perturb, 24.*(vec3(a.r,0.,-a.g)*w.y + vec3(b.r,b.g,0.)*w.z) + 22.*vec3(1.,0.,1.)*0.4*a.b*w.y, vSurface.x);
-        normal = normalize(mat3(viewMatrix) * (n + perturb * mix(0.85,0.036,vSurface.x)));
+        perturb = mix(perturb, 24.*(vec3(a.r,0.,-a.g)*w.y + vec3(b.r,b.g,0.)*w.z) + 22.*vec3(1.,0.,1.)*0.4*a.b*w.y, cap);
+        normal = normalize(mat3(viewMatrix) * (n + perturb * mix(0.85,0.062,cap)));
       `);
   };
   const mesh = new THREE.Mesh(geo,mat);

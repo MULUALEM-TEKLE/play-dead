@@ -124,7 +124,7 @@ export const TRAIL_SHADE = /* glsl */ `
     vec2 slope = vec2(
       texture2D(uTrail,uv-vec2(d.x,0.)).r-texture2D(uTrail,uv+vec2(d.x,0.)).r,
       texture2D(uTrail,uv-vec2(0.,d.y)).r-texture2D(uTrail,uv+vec2(0.,d.y)).r);
-    track.rg += slope*0.72;
-    track.b = max(track.b, (128./255.-pressed)*2.0);
+    track.rg += slope*1.75;
+    track.b = max(track.b, (128./255.-pressed)*1.35);
   }
 `;

@@ -111,7 +111,7 @@ export class VisitDirector {
         this.tilt.premultiply(inv).multiply(inv.invert());
         this.tilt.slerp(IDENTITY,1-weight);
         foot.quaternion.premultiply(this.tilt);
-        p.y += (floor-snow-.005)*weight;
+        p.y += (floor-snow-.013)*weight;
         foot.position.copy(foot.parent.worldToLocal(p));
         foot.getWorldPosition(p);
       }

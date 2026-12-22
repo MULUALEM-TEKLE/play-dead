@@ -58,16 +58,16 @@ export function planValleyForest() {
   // 1. Hand-composed hero trees framing `wide`, `down`, and `lying`:
   const composedHero = [
     // Cathedral perimeter framing `lying` (wide open sky & golden sun right of center!)
-    { x: CLEARING_POS.x + 10.4, z: CLEARING_POS.z - 8.6, s: 1.32, b: 0 },
+    { x: CLEARING_POS.x + 10.4, z: CLEARING_POS.z - 8.6, s: 1.02, b: 0 },
     { x: CLEARING_POS.x + 9.4, z: CLEARING_POS.z + 5.8, s: 1.12, b: 1 },
     { x: CLEARING_POS.x + 15.8, z: CLEARING_POS.z - 12.8, s: 1.28, b: 0 }, // far right cathedral spire
-    { x: CLEARING_POS.x + 11.2, z: CLEARING_POS.z + 0.4, s: 1.18, b: 1 },
+    { x: CLEARING_POS.x + 11.2, z: CLEARING_POS.z + 0.4, s: 0.98, b: 1 },
 
     // Left-bank foreground & midground hero spruces framing `wide` AND left side of `lying`!
-    { x: riverCenter(-11.65) - riverHalfWidth(-11.65) - 2.8, z: -11.65, s: 2.08, b: 1 },
+    { x: riverCenter(-11.65) - riverHalfWidth(-11.65) - 2.8, z: -11.65, s: 1.52, b: 1 },
     { x: riverCenter(8) - riverHalfWidth(8) - 3.0, z: 8.0, s: 1.06, b: 0 },
     { x: riverCenter(0) - riverHalfWidth(0) - 3.6, z: 0.0, s: 1.24, b: 1 },
-    { x: riverCenter(-7) - riverHalfWidth(-7) - 2.6, z: -7.0, s: 1.77, b: 0 },
+    { x: riverCenter(-7) - riverHalfWidth(-7) - 2.6, z: -7.0, s: 1.42, b: 0 },
     { x: riverCenter(-18) - riverHalfWidth(-18) - 3.4, z: -18.0, s: 1.47, b: 1 },
     { x: riverCenter(-28) - riverHalfWidth(-28) - 3.8, z: -28.0, s: 1.16, b: 0 },
 
@@ -82,7 +82,7 @@ export function planValleyForest() {
     addInst(t.b === 0 ? heroA : heroB, t.x, t.z, t.s * (0.93 + 0.16 * Math.cos(t.x + t.z)), rng() * Math.PI * 2);
   }
 
-  // 2. Midground TreeGen White Spruces lining river bends & lower valley slopes
+  // 2. Midground spruces lining river bends & lower valley slopes
   const placedMid = [...heroA, ...heroB];
   for (let attempt = 0; attempt < 900 && mid.length < 66; attempt += 1) {
     const z = -118 + rng() * 150;

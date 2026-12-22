@@ -93,8 +93,8 @@ export function buildShoreIce(textures) {
       poly = chipped;
       const ice = rng();
       const height = 0.008 + 0.025 * ice;
-      const tilt = (rng() - 0.5) * 0.055;
-      const size = 0.99 - (rng() ** 4) * 0.23;
+      const tilt = (rng() - 0.5) * 0.016;
+      const size = 1.004 - (rng() ** 9) * 0.23;
       const frost = (1 - smoothstep(-0.25,0.75,d)) * 0.76 + 0.22*ice;
       const first = positions.length / 3;
       positions.push(x,height,z);
@@ -120,7 +120,7 @@ export function buildShoreIce(textures) {
   geo.computeVertexNormals();
   const mat = new THREE.MeshStandardMaterial({
     color: 0xffffff, vertexColors: true, roughness: 0.27,
-    transparent: true, opacity: 0.79, envMapIntensity: 0.36,
+    transparent: true, opacity: 0.62, envMapIntensity: 0.14,
   });
   const fissures = iceFissures();
   mat.addEventListener('dispose', () => fissures.dispose());
@@ -136,7 +136,7 @@ export function buildShoreIce(textures) {
         float rim = smoothstep(0.49,1.,vColor.r + 0.91*(veins - 0.26));
         float frost = smoothstep(0.22,0.89,vColor.g + (veins-0.21)*1.01);
         vec3 glass = mix(vec3(0.012,0.034,0.048),vec3(0.50,0.63,0.77),frost);
-        float white = min(1.,rim*(0.05+0.55*veins)+1.3*cracks);
+        float white = min(1.,rim*0.10*veins+0.9*cracks);
         diffuseColor.rgb = mix(glass,vec3(0.77,0.95,1.),white) * (1.-0.85*vColor.b);
         diffuseColor.a = 0.29 + 0.65*max(max(white,frost),vColor.b);
       `).replace('#include <roughnessmap_fragment>', 'float roughnessFactor = 0.17 + 0.41*frost;');

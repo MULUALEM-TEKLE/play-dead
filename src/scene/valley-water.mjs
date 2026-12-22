@@ -491,10 +491,10 @@ void main() {
 
   // Sierra Water Beer-Lambert optical absorption tuned for icy glacial mountain water:
   // Clear dark wet cobbles in shallows -> rich cold alpine indigo-emerald in deep channel
-  vec3 extinction = vec3(1.85, 1.05, 0.84);
+  vec3 extinction = vec3(2.7, 1.75, 1.55);
   vec3 transmission = exp(-extinction * clamp(refrPath, 0.0, 6.0));
-  vec3 glacialScatter = mix(vec3(0.007, 0.017, 0.022), vec3(0.018, 0.042, 0.048), sunVis);
-  vec3 refracted = bottomRGB * vec3(0.76, 0.82, 0.86) * transmission + glacialScatter * (1.0 - transmission);
+  vec3 glacialScatter = mix(vec3(0.009, 0.021, 0.024), vec3(0.018, 0.040, 0.043), sunVis);
+  vec3 refracted = mix(vec3(dot(bottomRGB,vec3(.3,.6,.1))), bottomRGB, 0.6) * vec3(0.44, 0.52, 0.55) * transmission + glacialScatter * (1.0 - transmission);
 
   // Subtle sunlit riverbed caustics in clear shallows
   float shallowMask = smoothstep(0.03, 0.16, refrPath) * (1.0 - smoothstep(0.55, 1.55, refrPath));
@@ -523,6 +523,8 @@ void main() {
     sunAlignR * 0.78
   );
   vec3 envRefl = mix(reflRGB, fallbackSky, smoothstep(0.44, 0.50, edgeDist));
+  // Cold water takes the glare of the haze, not its full amber.
+  envRefl = mix(vec3(dot(envRefl, vec3(0.3, 0.58, 0.12))) * vec3(0.92, 0.98, 1.04), envRefl, 0.52);
 
   // Physical Fresnel mix: crisp dark glacial water with shimmering reflections
   float fresnel = filmFresnel(V, N, refrPath);

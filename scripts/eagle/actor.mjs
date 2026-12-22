@@ -126,6 +126,17 @@ function dress(node,light,flush) {
         #include <opaque_fragment>`);
     };
   }
+  if (mat.name==='Vanes') {
+    // Quills poke through the head as white chips. Keep the ruff's own fringe.
+    mat.onBeforeCompile=shader=>{
+      shader.vertexShader='attribute vec3 aBind; varying vec3 bindPoint;\n'+shader.vertexShader.replace(
+        '#include <begin_vertex>','#include <begin_vertex>\n bindPoint=aBind;');
+      shader.fragmentShader='varying vec3 bindPoint;\n'+shader.fragmentShader.replace(
+        '#include <color_fragment>',`#include <color_fragment>
+        if (bindPoint.y>.655) discard;
+        diffuseColor.rgb*=mix(1.,.74,smoothstep(.52,.60,bindPoint.y));`);
+    };
+  }
   if (mat.name!=='Mantle' && mat.name!=='Scutes') return;
   const skin=mat.name==='Mantle';
   mat.customProgramCacheKey=()=>mat.name;
@@ -165,16 +176,18 @@ function dress(node,light,flush) {
       float throat = smoothstep(.54,.605,p.y)*(1.-smoothstep(.72,.80,p.y));
       float ivory = throat * smoothstep(.19,.62,diffuseColor.r) * (1.-bill);
       diffuseColor.rgb *= mix(vec3(1.),vec3(1.37,1.08,.82),ivory);
-      diffuseColor.rgb *= 1.+grain*(.081+.084*bill);
+      diffuseColor.rgb *= 1.+.05*grain*(1.-bill);
       diffuseColor.rgb *= mix(vec3(1.),vec3(1.08,.32,.28),cheek*flush);
       // Keratin: growth lines along the hook, chalky wear and fine scratches.
       float horn=plumeNoise(p*vec3(300.,420.,170.));
       float lines=sin(620.*(p.z*.62-p.y)+5.*horn);
       float scratch=smoothstep(.74,.97,plumeNoise(p*vec3(900.,2300.,330.)+7.));
-      float billLum=dot(diffuseColor.rgb,vec3(.5,.45,.05));
-      vec3 keratin=billLum*mix(vec3(1.34,.74,.055),vec3(1.16,.54,.035),.25+.35*horn);
-      keratin=mix(keratin,diffuseColor.rgb*vec3(.86,.80,.6),.35);
-      keratin*=1.+.022*lines+.07*scratch-.10*smoothstep(.36,.40,p.z);
+      // A waxy yellow cere runs into an amber hook with a pale, worn tip.
+      float billLum=clamp(dot(diffuseColor.rgb,vec3(.5,.45,.05))*2.1,.55,1.25);
+      vec3 keratin=mix(vec3(.80,.47,.030),vec3(.70,.33,.030),smoothstep(.335,.372,p.z+.05*(horn-.5)));
+      keratin=mix(keratin,vec3(.66,.52,.29),smoothstep(.795,.760,p.y+.012*(horn-.5))*smoothstep(.352,.376,p.z)*.85);
+      keratin=mix(keratin,vec3(.74,.62,.40),.30*scratch*smoothstep(.34,.37,p.z));
+      keratin*=billLum*(1.+.012*lines)*(.90+.2*horn);
       diffuseColor.rgb = mix(diffuseColor.rgb,keratin*(.84+.3*smoothstep(.76,.84,p.y)),bill);
       // Lanceolate head feathers overlap backwards and down. Each one shades
       // the base of the next. Barbs run along the shaft.
@@ -186,10 +199,11 @@ function dress(node,light,flush) {
       vec2 lay = mix(plume(skull*vec2(1.25,1.1)),plume(hackle),nape);
       // The bony brow hides the top of the eye and shades the lores.
       vec2 e=p.yz-vec2(.836,.258);
-      float brow=exp(-pow((e.x-.0175-.22*e.y)/.0042,2.))*smoothstep(.052,.018,abs(e.y));
+      float over=e.x-.0165-.20*e.y;
+      float brow=smoothstep(.0085,-.001,over)*smoothstep(-.012,-.002,over)*smoothstep(.040,.010,abs(e.y));
       float lore=smoothstep(.046,.016,length(e*vec2(1.25,.8)))*(1.-bill);
-      diffuseColor.rgb*=(1.-.62*brow)*(1.-.36*lore);
-      diffuseColor.rgb *= mix(vec3(1.),mix(vec3(.50,.485,.47),vec3(1.04),lay.x)*(1.+.16*lay.y),plumed*orbit*.92);
+      diffuseColor.rgb*=(1.-.50*brow)*(1.-.36*lore);
+      diffuseColor.rgb *= mix(vec3(1.),mix(vec3(.50,.485,.47),vec3(1.04),lay.x)*(1.+.06*lay.y),plumed*orbit*.92);
       // Above the gape the soft cere carries a broken, warm highlight.
       float lip=smoothstep(.91,1.22,opening)*(1.-smoothstep(1.22,1.58,opening));
       diffuseColor.rgb *= 1.+.16*lip+.055*bill*wear;
@@ -201,7 +215,7 @@ function dress(node,light,flush) {
       `}`);
     if (skin) shader.fragmentShader=shader.fragmentShader
       .replace('#include <roughnessmap_fragment>',`#include <roughnessmap_fragment>
-        roughnessFactor = mix(roughnessFactor,.21+.14*cere-.06*ridge+.06*horn+.16*scratch,bill);`)
+        roughnessFactor = mix(roughnessFactor,.36+.10*cere+.08*horn+.16*scratch,bill);`)
       .replace('#include <opaque_fragment>',`
         float wrap = pow(1.-clamp(dot(normal,normalize(vViewPosition)),0.,1.),3.);
         outgoingLight += vec3(.070,.036,.007)*bill*(.10+.22*cere+wrap)*(.91+.18*wear);
@@ -377,7 +391,11 @@ export function eagleActor(gltf,light) {
     const sink=1-.30*(1-flight)*(1-peck);
     for(const n of neck.slice(1)) n.position.multiplyScalar(sink);
     const focus=new T.Quaternion().setFromAxisAngle(horizontal,rad(tip+fluster*24));
+    // Stand three-quarters to the player, as a wary bird does. The head keeps
+    // its aim. Turn on the wing, and square up while the head fills the lens.
+    const turn=rad(38)*ease(t,-.35,.72)*(1-ease(t,10.42,11.06))*(1-.8*lean)*(1-peck);
     if(look) focus.multiply(q.setFromAxisAngle(v(0,1,0),rad(look)));
+    focus.premultiply(q.setFromAxisAngle(v(0,1,0),-turn));
     distribute(focus);
     breathe(clock,(1-flight)*(1-peck));
     const yaw=T.MathUtils.radToDeg(new T.Euler().setFromQuaternion(skull.getWorldQuaternion(q),'XYZ').y);
@@ -386,7 +404,7 @@ export function eagleActor(gltf,light) {
     const out=Math.max(0,t-10.37);
     root.position.set(.32*approach+.94*out*out,1.57*approach+.32*(1-ease(t,.61,1.23))+
       1.65*out*ease(out,0,.48),-3.23*approach+.551*hop+.74*out*out);
-    root.rotation.y=-.18*approach+1.22*ease(t,10.38,11.32);
+    root.rotation.y=turn-.18*approach+1.22*ease(t,10.38,11.32);
     root.updateMatrixWorld(true);
     return {flight,lean,peck,yaw,fluster};
   }

@@ -18,7 +18,10 @@ const DEPTH = /* glsl */ `
   uniform float uFocus, uLens, uTick;
   float zAt(vec2 uv) { return -perspectiveDepthToViewZ(texture2D(uDepth, uv).r, uRange.x, uRange.y); }
   // Radius of the circle of confusion, in pixels of the full picture.
-  float cocAt(float z) { return min(uLens * abs(z - uFocus) / (z * max(uFocus, 0.1)), 17.); }
+  float cocAt(float z) {
+    // The eye gives the near side less blur than a lens. The jacket stays legible.
+    return min(uLens * (z < uFocus ? 0.5 : 1.) * abs(z - uFocus) / (z * max(uFocus, 0.1)), 17.);
+  }
   float dither(vec2 p) { return fract(52.982 * fract(dot(p, vec2(0.06711056, 0.00583715)))); }
 `;
 
@@ -113,7 +116,7 @@ const UP = /* glsl */ `
       c += texture2D(uFrom, vUv + o * uStep).rgb * 0.125;
       c += texture2D(uFrom, vUv + (i < 2 ? vec2(o.x, 0.) : vec2(0., o.x)) * uStep).rgb * 0.0625;
     }
-    gl_FragColor = vec4(c, 1.);
+    gl_FragColor = vec4(c * 0.72, 1.);
   }
 `;
 
@@ -136,7 +139,7 @@ const DEVELOP = DEPTH + /* glsl */ `
       col = mix(col, soft.rgb, blend) * dim;
     }
     vec3 bloom = texture2D(uBloom, vUv).rgb;
-    col += bloom * vec3(0.105, 0.088, 0.080);
+    col += bloom * vec3(0.052, 0.044, 0.040);
     vec2 xy = q * vec2(1.16, 0.92);
     col *= 1. - 0.66 * dot(xy, xy);
     col = max(vec3(0.), col * 1.08 - vec3(0.004, 0.005, 0.006));

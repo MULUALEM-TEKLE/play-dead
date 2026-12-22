@@ -101,8 +101,8 @@ const RESOLVE = /* glsl */ `
     color = mix(color,vec3(0.215,0.33,0.61),uLying ? 0.047 : fog);
     vec3 sunlight = vec3(1.,0.49,0.13);
     float shafts = max(0.,path - 2.7) * (0.00012 + 0.061 * glare * glare);
-    shafts += 0.075 * glare * smoothstep(6.,14.,path);
-    color += sunlight * (shafts + 0.48*exp((sun-1.)*87.)*(uLying ? 1. : smoothstep(8.,36.,dist)));
+    shafts += 0.05 * glare * smoothstep(6.,14.,path);
+    color += sunlight * (shafts + 0.30*exp((sun-1.)*87.)*(uLying ? 1. : smoothstep(8.,36.,dist)));
     color += max(vec3(0.),cloud.rgb-0.74) * 0.11;
     if (!uLying) color = mix(color,cloud.rgb,0.12*smoothstep(40.,150.,dist));
     if (uFilm) {

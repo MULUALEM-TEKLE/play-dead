@@ -254,7 +254,7 @@ function snowMaterial(sunDir, textures, tracks, shadow, trail) {
       if(cover > 0.) {
         vec3 track = texture2D(uTracks, (xz + vec2(0.,7.))/12.).rgb;
         ${trail ? TRAIL_SHADE : 'float contact = 1.;'}
-        vec2 slope = (track.rg - 128./255.) * 3.64;
+        vec2 slope = (track.rg - 128./255.) * 4.6;
         vec2 gust = mat2(0.84,-0.54,0.54,0.84)*xz;
         vec2 relief = texture2D(uPebblesN,gust * vec2(0.11,0.047)).xy - 0.5;
         float fleck = grain(floor(xz*235.));
@@ -276,8 +276,8 @@ function snowMaterial(sunDir, textures, tracks, shadow, trail) {
         float dust = 0.86 + 0.30*crust.b + 0.63*close*(grit.g-0.21) + 0.207*micro;
         powder = (indirect + direct + vec3(0.69,0.43,0.20)*luster) * ao * dust;
         // Rare facets with a narrow glint. Mip out before they alias.
-        float facets = grain(floor(xz*99.));
-        float glitter = smoothstep(0.993,1.,facets) * smoothstep(0.25,0.93,fleck)
+        float facets = grain(floor(xz*270.));
+        float glitter = smoothstep(0.9965,1.,facets) * smoothstep(0.25,0.93,fleck)
                       * (1.-smoothstep(0.005,0.012,pixel));
         powder += mix(vec3(0.38,0.60,0.96),vec3(2.6,1.8,0.82),sun)
           * glitter * (0.55 + 1.4*(1.-max(0.,dot(V,N)))) * ao;

@@ -302,18 +302,18 @@ void main() {
   float n1 = texture2D(uMist, (vUv * 3.6 + drift) / 8.).r;
   float n2 = texture2D(uMist, (vUv * 7.0 - drift * 1.5 + vec2(n1 * 0.95)) / 8.).r;
   float radial = pow(1.0 - r*r, 1.9);
-  float wisps = smoothstep(0.42, 0.65, n2 * 0.58 + n1 * 0.55);
-  float density = radial * (0.04 + 1.18 * wisps);
+  float wisps = smoothstep(0.30, 0.86, n2 * 0.58 + n1 * 0.55);
+  float density = radial * radial * (0.10 + 0.95 * wisps);
 
   // Soft near-lens fade so steam at 15 cm never shows a hard near-plane clip
   float lensFade = smoothstep(0.055, 0.125, vCamDist);
-  float alpha = density * uOpacity * lensFade;
+  float alpha = density * uOpacity * lensFade * 0.52;
   if (alpha < 0.004) discard;
 
   // Warm sunlit forward-scattering glow on curling steam edges + crisp icy blue-white core
   float edgeGlow = smoothstep(0.12, 0.80, r) * (0.48 + 0.52 * n1);
-  vec3 coolVapor = vec3(0.50, 0.58, 0.70);
-  vec3 sunlitVapor = vec3(1.42, 1.14, 0.84);
+  vec3 coolVapor = vec3(0.66, 0.76, 0.92);
+  vec3 sunlitVapor = vec3(1.75, 1.42, 1.08);
   vec3 col = mix(coolVapor, sunlitVapor, clamp(uBacklight * (0.56 + 0.52 * edgeGlow), 0.0, 1.0));
 
   gl_FragColor = vec4(col, alpha);

@@ -59,16 +59,19 @@ const FRAGMENT = /* glsl */ `
     float n1 = needles(comb * vec2(0.62, 0.075)), n2 = needles(comb * vec2(1.7, 0.21) + 31.);
     float zoom = 1. - smoothstep(0.7, 1.6, max(length(dFdx(comb)), length(dFdy(comb))));
     float rim = 1. - smoothstep(0.62, 0.97, textureLod(uFirs, vUv, 5.2).a);
-    float fray = ((n1 - 0.5) * 15. + (n2 - 0.5) * 7.) * (0.12 + 0.88 * rim);
+    float fray = ((n1 - 0.5) * 8. + (n2 - 0.5) * 5.) * rim;
     vec4 fir = texture2D(uFirs, vUv - along * fray * zoom / vec2(4096., 2048.));
-    fir.rgb *= 1. + zoom * (0.42 * (n2 - 0.5) + 0.12 * (n1 - 0.5));
+    // Foliage repeats at a finer scale. Lay the inside of a crown over itself.
+    vec2 fine = abs(fract(local * 3.1 + vTint * 7.) * 2. - 1.) * vec2(0.26, 0.32) + vec2(0.37, 0.12);
+    float twig = dot(textureLod(uFirs, (fine + vec2(1., 1.)) * vec2(0.25, 0.5), 0.6).rgb, vec3(0.3, 0.6, 0.1));
+    fir.rgb *= mix(1., clamp(0.45 + twig * 6.5, 0.5, 1.9), 0.62 * zoom);
     // Mips thin out needles. Restore their coverage with distance.
     vec2 texel = max(abs(dFdx(vUv)), abs(dFdy(vUv))) * vec2(4096., 2048.);
     float lod = max(0., log2(max(texel.x, texel.y)));
     float a = fir.a * (1. + 0.22 * lod) * smoothstep(0.004, 0.045, vUp);
     // Drop crumbs of the matte that hang free of the crown.
     float cover = textureLod(uFirs, vUv, 5.2).a;
-    a *= smoothstep(0.24, 0.44, cover + 0.5 * vUp * vUp);
+    a *= smoothstep(0.38, 0.58, cover + 0.62 * vUp * vUp);
     #ifdef BACKDROP
       a = smoothstep(0.30, 0.80, a);
       if (a < 0.02) discard;
@@ -91,7 +94,7 @@ const FRAGMENT = /* glsl */ `
     // With the sun behind the lens, its light lands on the near side.
     col += fir.rgb * vec3(2.4, 1.45, 0.66) * smoothstep(0.1, -0.7, mu) * 0.8;
     float haze = 1. - exp(-max(0., d - 12.) * (0.0030 + 0.0036 * exp(-max(0., vWorld.y) * 0.13)));
-    vec3 air = vec3(0.30, 0.40, 0.54) + vec3(1.0, 0.56, 0.22) * into;
+    vec3 air = vec3(0.27, 0.36, 0.49) + vec3(0.66, 0.40, 0.19) * into;
     col = mix(col, air, haze);
     gl_FragColor = vec4(col, a);
     #include <tonemapping_fragment>
