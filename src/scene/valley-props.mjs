@@ -21,7 +21,7 @@ function buildStones(rocks, textures) {
     });
     const skew = 0.08 + rng() * 0.23;
     const tilt = isPerch ? 0.048 : 0.06 + rng() * 0.18;
-    const depth = Math.min(0.29, 0.087 + 0.145 * ry) * (0.85 + rng() * 0.41);
+    const depth = Math.min(0.29, 0.087 + 0.145 * ry) * (0.85 + rng() * 0.41) * (isPerch ? 0.72 : 1);
     const hasCap = !inRiver || y + ry > 0.51;
     const load = inRiver ? Math.min(1, (y + ry - 0.27) * 2.7) : 1;
     const capDepth = depth * load;
@@ -43,7 +43,7 @@ function buildStones(rocks, textures) {
       const wx = x + u * rx * cs - v * rz * sn;
       const wz = z + u * rx * sn + v * rz * cs;
       positions.push(wx, y + h * ry, wz);
-      surface.push(snow, occlusion, tint);
+      surface.push(snow, occlusion, tint, y + h * ry - groundHeight(wx, wz));
     }
     function ring(previous, first) {
       for (let i = 0; i < sides; i++) {
@@ -71,8 +71,8 @@ function buildStones(rocks, textures) {
           const w = noise2D(ca * 2.5 + x, sa * 2.5 + z);
           const sag = noise2D(ca * 1.6 - z, sa * 1.6 - x);
           const overhang = isPerch
-            ? 0.89 + 0.062*sag + 0.052*w + 0.14*ca
-            : 0.98 + 0.13*sag + 0.055*w + 0.08*ca;
+            ? 0.95 + 0.07*sag + 0.06*w + 0.05*ca
+            : 0.94 + 0.11*sag + 0.07*w + 0.04*ca;
           const rad = shape(a, powder ? 0.56 : level) * reach;
           const r = rad * (powder ? overhang : 1);
           let u = r * ca;
@@ -108,16 +108,17 @@ function buildStones(rocks, textures) {
       [0.94, -1.32, 0.36, 0.37],
     ], false);
     if (hasCap) layer([
-      [0.24, 0.86, 1.01, 1], [0.45, 0.85, 1, 1], [0.63, 0.82, 0.98, 1],
-      [0.79, 0.77, 0.91, 1], [0.93, 0.71, 0.76, 1], [1.02, 0.65, 0.53, 0.98],
-      [1.045, 0.61, 0.23, 0.87], [1.03, 0.57, 0.07, 0.67], [0.97, 0.52, 0, 0.34],
-      [0.69, 0.42, 0, 0.15],
+      // The snow lies on the shoulder of the stone and rounds off inside it.
+      [0.24, 0.86, 1.01, 1], [0.45, 0.85, 1, 1], [0.61, 0.82, 0.96, 1],
+      [0.74, 0.77, 0.88, 1], [0.84, 0.70, 0.74, 1], [0.91, 0.63, 0.54, 1],
+      [0.95, 0.575, 0.33, 0.95], [0.965, 0.53, 0.12, 0.85], [0.95, 0.50, -0.08, 0.7],
+      [0.84, 0.50, -0.40, 0.5],
     ], true);
   }
 
   const geo = new THREE.BufferGeometry();
   geo.setAttribute('position', new THREE.Float32BufferAttribute(positions,3));
-  geo.setAttribute('surface', new THREE.Float32BufferAttribute(surface,3));
+  geo.setAttribute('surface', new THREE.Float32BufferAttribute(surface,4));
   geo.setIndex(indices);
   geo.computeVertexNormals();
 
@@ -128,8 +129,8 @@ function buildStones(rocks, textures) {
     shader.uniforms.uNormal = { value: textures.rockN };
     shader.uniforms.uCliff = { value: textures.cliff };
     shader.uniforms.uRelief = { value: textures.relief };
-    const varying = 'varying vec3 vSurface, vPositionW, vNormalW;\n';
-    shader.vertexShader = varying + 'attribute vec3 surface;\n' + shader.vertexShader.replace(
+    const varying = 'varying vec4 vSurface;\nvarying vec3 vPositionW, vNormalW;\n';
+    shader.vertexShader = varying + 'attribute vec4 surface;\n' + shader.vertexShader.replace(
       '#include <begin_vertex>', `
         #include <begin_vertex>
         vSurface = surface;
@@ -159,11 +160,12 @@ function buildStones(rocks, textures) {
         granite += frost * vec3(0.075,0.115,0.17);
         vec3 ice = vec3(0.82,0.9,.98) * (0.72 + 0.10*mineral + 0.12*flecks + 0.42*texture2D(uRelief,vPositionW.xz*0.71).b);
         ice *= 0.35 + 0.65*smoothstep(-0.36,1.0,n.y + 0.44*n.x - 0.52*n.z);
-        // Powder holds where the stone faces up. On the flanks it has slumped,
-        // leaving a broken edge, bare rock and a few stuck crumbs.
+        // Below the cap, powder sticks to each ledge and is packed at the foot.
         float clods = texture2D(uRelief,vPositionW.xz*1.3 + vPositionW.y*.7).b + .6*texture2D(uCliff,vPositionW.xy*1.9 + vPositionW.z).g;
-        cap = vSurface.x * smoothstep(0.02,0.20,n.y - 0.42 + 0.62*(clods - 0.62));
-        diffuseColor.rgb = mix(granite * mix(1.,1.5,vSurface.x), ice, cap) * mix(max(vSurface.y,.5*vSurface.x), 1., .35*cap);
+        float dry = smoothstep(0.16,0.40,vPositionW.y);
+        cap = max(smoothstep(0.50,0.66,n.y + 0.75*(clods - 0.62)), smoothstep(0.17,0.05,vSurface.w - 0.30*(clods - 0.55))) * dry;
+        cap = max(cap, smoothstep(0.35,0.65,vSurface.x + 0.5*(clods - 0.62)));
+        diffuseColor.rgb = mix(granite, ice, cap) * mix(vSurface.y, 1., .35*cap);
       `)
       .replace('#include <roughnessmap_fragment>', `
         float roughnessFactor = mix(0.81 - 0.59 * wet, 0.71, cap);
@@ -173,6 +175,9 @@ function buildStones(rocks, textures) {
         vec2 dy = texture2D(uNormal,p.xz).xy * 2. - 1.;
         vec2 dz = texture2D(uNormal,p.xy).xy * 2. - 1.;
         vec3 perturb = w.x * vec3(0.,dx.y,dx.x) + w.y * vec3(dy.x,0.,dy.y) + w.z * vec3(dz,0.);
+        // Fine grain for the stones beside the player.
+        vec2 gx = texture2D(uNormal,p.zy*4.7).xy * 2. - 1., gz = texture2D(uNormal,p.xy*4.7).xy * 2. - 1.;
+        perturb += 0.55 * (w.x * vec3(0.,gx.y,gx.x) + w.z * vec3(gz,0.));
         vec3 a = texture2D(uRelief,vPositionW.xz*0.71).rgb - .5, b = texture2D(uRelief,vPositionW.xy*0.71).rgb - .5;
         perturb = mix(perturb, 24.*(vec3(a.r,0.,-a.g)*w.y + vec3(b.r,b.g,0.)*w.z) + 22.*vec3(1.,0.,1.)*0.4*a.b*w.y, cap);
         normal = normalize(mat3(viewMatrix) * (n + perturb * mix(0.85,0.062,cap)));

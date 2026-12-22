@@ -90,7 +90,17 @@ function dress(node,light,flush) {
   }
   if (mat.name==='Iris') {
     mat.emissiveMap=mat.map;
-    mat.emissive.setScalar(.135);
+    mat.emissive.setScalar(.05);
+    // The brow and the upper lid shade the top of the eye. The rim is dark.
+    mat.onBeforeCompile=shader=>{
+      shader.vertexShader='varying vec3 irisPoint;\n'+shader.vertexShader.replace(
+        '#include <begin_vertex>','#include <begin_vertex>\n irisPoint=position;');
+      shader.fragmentShader='varying vec3 irisPoint;\n'+shader.fragmentShader.replace(
+        '#include <opaque_fragment>',`
+        vec2 q=irisPoint.yz-vec2(.836,.261);
+        outgoingLight*=vec3(1.,.90,.66)*mix(.30,1.,smoothstep(.0085,-.002,q.x))*mix(1.,.42,smoothstep(.0074,.0098,length(q)));
+        #include <opaque_fragment>`);
+    };
   }
   if (mat.name==='OrbitalSkin') {
     mat.onBeforeCompile=shader=>{
@@ -184,8 +194,8 @@ function dress(node,light,flush) {
       float scratch=smoothstep(.74,.97,plumeNoise(p*vec3(900.,2300.,330.)+7.));
       // A waxy yellow cere runs into an amber hook with a pale, worn tip.
       float billLum=clamp(dot(diffuseColor.rgb,vec3(.5,.45,.05))*2.1,.55,1.25);
-      vec3 keratin=mix(vec3(.80,.47,.030),vec3(.70,.33,.030),smoothstep(.335,.372,p.z+.05*(horn-.5)));
-      keratin=mix(keratin,vec3(.66,.52,.29),smoothstep(.795,.760,p.y+.012*(horn-.5))*smoothstep(.352,.376,p.z)*.85);
+      vec3 keratin=mix(vec3(.86,.43,.012),vec3(.74,.30,.014),smoothstep(.335,.372,p.z+.05*(horn-.5)));
+      keratin=mix(keratin,vec3(.52,.33,.12),smoothstep(.800,.745,p.y+.012*(horn-.5))*smoothstep(.352,.376,p.z)*.55);
       keratin=mix(keratin,vec3(.74,.62,.40),.30*scratch*smoothstep(.34,.37,p.z));
       keratin*=billLum*(1.+.012*lines)*(.90+.2*horn);
       diffuseColor.rgb = mix(diffuseColor.rgb,keratin*(.84+.3*smoothstep(.76,.84,p.y)),bill);
@@ -226,7 +236,7 @@ function dress(node,light,flush) {
         vec3 mirror = reflect(-normalize(vViewPosition),normal);
         mirror = inverseTransformDirection(mirror,viewMatrix);
         outgoingLight += bill*(1.-.55*cere)*(.022+.34*wrap)*vec3(.62,.76,1.)*smoothstep(.12,.42,mirror.y+.05*horn);
-        outgoingLight *= mix(.56,1.,smoothstep(-.75,.65,up.y+.35*up.x));
+        outgoingLight *= mix(mix(.56,.40,bill),1.,smoothstep(-.75,.65,up.y+.35*up.x));
         #include <opaque_fragment>`);
   };
 }

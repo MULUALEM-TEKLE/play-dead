@@ -60,7 +60,7 @@ export function buildShoreIce(textures) {
     const cells = [];
     for (let z = -65; z < 24; z += 0.14 + rng()**2*0.75) {
       const shore = riverCenter(z) + side*(riverHalfWidth(z) + shoreOffset(z,side));
-      for (let row = -1; row < 7; row++) {
+      for (let row = -3; row < 7; row++) {
         cells.push({ x: shore - side * (row*0.29 + (rng()-0.5)*0.39), z: z + rng()*0.47 });
       }
     }
@@ -69,7 +69,7 @@ export function buildShoreIce(textures) {
       const d = -bankDistance(x,z);
       const reach = 0.23 + 1.17*noise2D(z*0.29,side*5.11) + 0.47*noise2D(z*0.93,side)
         + (side > 0 ? 0.74 * Math.exp(-z*z/3) : 0);
-      if (d > reach + rng()*0.26 || d < -0.32 || rng() < 0.09) continue;
+      if (d > reach + rng()*0.26 || d < -0.8 || (d > 0.5 && rng() < 0.09)) continue;
       let poly = [{x:x-1,z:z-1},{x:x-1,z:z+1},{x:x+1,z:z+1},{x:x+1,z:z-1}];
       for (const other of cells) {
         if (Math.abs(other.z-z) > 2.8 || other === seed) continue;
@@ -92,14 +92,16 @@ export function buildShoreIce(textures) {
       }
       poly = chipped;
       const ice = rng();
-      const height = 0.008 + 0.025 * ice;
-      const tilt = (rng() - 0.5) * 0.016;
-      const size = 1.004 - (rng() ** 9) * 0.23;
-      const frost = (1 - smoothstep(-0.25,0.75,d)) * 0.76 + 0.22*ice;
+      // One frozen sheet: only the outer plates have broken away and lifted.
+      const loose = smoothstep(0.35, 0.9, d / reach);
+      const height = 0.014 + 0.018 * ice * loose;
+      const tilt = (rng() - 0.5) * 0.016 * loose;
+      const size = 1.004 - (rng() ** 9) * 0.23 * loose;
+      const frost = (1 - smoothstep(-0.25,0.75,d)) * 0.76 + 0.22*(ice*loose + 0.5*(1-loose));
       const first = positions.length / 3;
       positions.push(x,height,z);
       colors.push(0,frost,0);
-      for (const [scale,drop,edge] of [[size*0.88,0,0], [size,0.004,1], [size*0.98,0.09,0.1]]) {
+      for (const [scale,drop,edge] of [[size*0.97,0,0], [size,0.002*loose,loose], [size*0.99,0.09,0.1]]) {
         for (const pt of poly) {
           const px = x + (pt.x-x)*scale, pz = z + (pt.z-z)*scale;
           positions.push(px,height + tilt*(px-x) - drop,pz);
