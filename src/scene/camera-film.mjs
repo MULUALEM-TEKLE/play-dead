@@ -168,6 +168,34 @@ const DEVELOP = DEPTH + /* glsl */ `
   }
 `;
 
+/**
+ * Share of the full resolution that this GPU can draw at 60 fps. Feed it the
+ * time of each live frame. It gives way after 45 slow frames and tries the
+ * next step up after 10 calm seconds. A step that fails is not tried again.
+ */
+export function buildPacer(floor = 0.62, step = 0.85) {
+  let mean = 16, wait = 0, top = 1, rose = false;
+  const pacer = {
+    scale: 1,
+    frame(ms) {
+      if (ms > 250) return; // loading, or a hidden window
+      mean += (ms - mean) * 0.05;
+      if (++wait < 45) return;
+      if (mean > 17.6 && pacer.scale > floor) {
+        if (rose && wait < 300) top = pacer.scale * step;
+        pacer.scale = Math.max(floor, pacer.scale * step);
+        rose = false;
+        wait = 0;
+      } else if (mean < 17 && wait > 600 && pacer.scale < top - 0.01) {
+        pacer.scale = Math.min(top, pacer.scale / step);
+        rose = true;
+        wait = 0;
+      }
+    },
+  };
+  return pacer;
+}
+
 export function buildCameraFilm(renderer, camera) {
   const type = THREE.HalfFloatType;
   const plain = () => new THREE.WebGLRenderTarget(1, 1, { type, depthBuffer: false });
@@ -193,7 +221,9 @@ export function buildCameraFilm(renderer, camera) {
   const screen = new THREE.Mesh(new THREE.PlaneGeometry(2, 2), make.half);
   const ortho = new THREE.OrthographicCamera(-1, 1, 1, -1, 0, 1);
   screen.frustumCulled = false;
-  const size = new THREE.Vector2(), last = new THREE.Vector2();
+  const size = new THREE.Vector2(), last = new THREE.Vector3();
+  const pacer = buildPacer();
+  let looking = false;
   function run(material, target) {
     screen.material = material;
     renderer.setRenderTarget(target);
@@ -203,20 +233,28 @@ export function buildCameraFilm(renderer, camera) {
     target: hdr, flight,
     fit() {
       renderer.getDrawingBufferSize(size);
-      if (size.equals(last)) return;
-      last.copy(size);
-      hdr.setSize(size.x, size.y);
+      const { scale } = pacer;
+      if (size.x === last.x && size.y === last.y && scale === last.z) return;
+      last.set(size.x, size.y, scale);
       flight.setSize(size.x, size.y);
-      for (const t of [half, soft, shade]) t.setSize(Math.ceil(size.x / 2), Math.ceil(size.y / 2));
-      chain.forEach((t, i) => t.setSize(Math.ceil(size.x / 2 ** (i + 1)), Math.ceil(size.y / 2 ** (i + 1))));
+      const w = Math.round(size.x * scale), h = Math.round(size.y * scale);
+      hdr.setSize(w, h);
+      for (const t of [half, soft, shade]) t.setSize(Math.ceil(w / 2), Math.ceil(h / 2));
+      chain.forEach((t, i) => t.setSize(Math.ceil(w / 2 ** (i + 1)), Math.ceil(h / 2 ** (i + 1))));
     },
+    /** Call once for each live frame. Captures do not call it and keep the full size. */
+    pace(ms) { if (looking) pacer.frame(ms); },
+    get scale() { return pacer.scale; },
     /** Tone map the eye view (with its focus distance) or the finished flight picture. */
     develop(time, focus = 0) {
       const eye = focus > 0, auto = renderer.autoClear;
       renderer.autoClear = false;
       uniforms.uEye.value = eye;
-      uniforms.uColor.value = (eye ? hdr : flight).texture;
-      uniforms.uPixel.value.set(1 / size.x, 1 / size.y);
+      looking = eye;
+      const source = eye ? hdr : flight;
+      uniforms.uColor.value = source.texture;
+      uniforms.uPixel.value.set(1 / source.width, 1 / source.height);
+      uniforms.uLens.value = 4.2 * source.height / 1080;
       uniforms.uRange.value.set(camera.near, camera.far);
       uniforms.uView.value.set(1 / camera.projectionMatrix.elements[0], 1 / camera.projectionMatrix.elements[5]);
       uniforms.uFocus.value = focus;

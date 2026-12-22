@@ -1117,6 +1117,7 @@ function tick(now) {
 
   if (!roundStepped) {
     recordFrameTiming(dtMs);
+    stage.env?.pace?.(dtMs);
     const dt = Math.min(Math.max(dtMs / 1000, 0.001), 0.1);
     if (recording) {
       // Judge the exact ticks we save, even if the screen refreshes at 120 or 30 Hz.

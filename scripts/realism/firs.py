@@ -1,4 +1,4 @@
-"""Cut single firs and the far treeline out of a CC0 winter panorama.
+"""Cut single firs out of a CC0 winter panorama.
 
 Source: Stierberg Sunrise, Poly Haven (CC0), equirectangular .hdr or .jpg.
   blender-python firs.py stierberg_sunrise_16k.hdr out_dir
@@ -103,6 +103,31 @@ def matte(img, s):
     return alpha, colour
 
 
+def attached(alpha, gap=2):
+    """Keep only what hangs on the crown. Crumbs of the matte float in the air."""
+    solid = alpha > 0.15
+    for _ in range(gap):
+        solid = grow(solid)
+    seen = np.zeros_like(solid)
+    h, w = solid.shape
+    seen[int(h * 0.55):int(h * 0.9), int(w * 0.45):int(w * 0.55)] = True
+    seen &= solid
+    while True:
+        n = grow(grow(grow(seen) & solid) & solid) & solid
+        if (n == seen).all():
+            return alpha * seen
+        seen = n
+
+
+def grow(m):
+    n = m.copy()
+    n[1:] |= m[:-1]
+    n[:-1] |= m[1:]
+    n[:, 1:] |= m[:, :-1]
+    n[:, :-1] |= m[:, 1:]
+    return n
+
+
 def bleed(colour, alpha):
     """Fill clear texels with nearby foliage so the mips have no fringe."""
     c, a = colour * alpha[..., None], alpha.copy()
@@ -168,6 +193,7 @@ def main(source, out):
         k = min((CELL - 24) / h, (CELL - 24) / w)
         nw, nh = int(w * k), int(h * k)
         c, a = scale_rgba(colour, alpha, nw, nh)
+        a = attached(a)
         ox, oy = (i % 4) * CELL + (CELL - nw) // 2, (i // 4) * CELL + CELL - nh
         cell = np.s_[(i // 4) * CELL:(i // 4 + 1) * CELL, (i % 4) * CELL:(i % 4 + 1) * CELL]
         atlas[cell] = (c * a[..., None]).sum((0, 1)) / a.sum()
@@ -175,13 +201,6 @@ def main(source, out):
         cover[oy:oy + nh, ox:ox + nw] = a
         print(name, (w, h), "scale %.2f" % k, "aspect %.3f" % (w / h), "cover %.2f" % a.mean(), flush=True)
     save(f"{out}/firs", atlas, cover, exposure)
-
-    # The complete far treeline, from the ridge to its snow line.
-    img, s = load(source, (1393, 1720, 4260, 2110))
-    alpha, colour = matte(img, s)
-    colour = bleed(colour, alpha)
-    c, a = scale_rgba(colour, alpha, 4096, 557)
-    save(f"{out}/treeline", c, a, exposure, 84)
 
 
 if __name__ == "__main__":

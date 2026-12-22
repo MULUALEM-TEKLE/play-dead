@@ -51,29 +51,32 @@ const FRAGMENT = /* glsl */ `
     return mix(mix(hash(i), hash(i + vec2(1., 0.)), f.x), mix(hash(i + vec2(0., 1.)), hash(i + 1.), f.x), f.y);
   }
   void main() {
+    // Leave early where the card is empty: crumbs of the matte and clear air.
+    float cover = textureLod(uFirs, vUv, 5.2).a;
+    float hold = smoothstep(0.38, 0.58, cover + 0.62 * vUp * vUp);
+    vec2 texel = max(abs(dFdx(vUv)), abs(dFdy(vUv))) * vec2(4096., 2048.);
+    if (hold < 0.01) discard;
     // Near the lens one texel covers a whole twig. Comb the edge and the tone
     // along the hanging boughs, so it frays into needles and not into blobs.
     vec2 local = fract(vUv * vec2(4., 2.)) - vec2(0.5, 0.);
     vec2 along = normalize(vec2(sign(local.x) * 0.92, -0.38 - 0.5 * local.y));
     vec2 comb = vec2(dot(local, vec2(-along.y, along.x)), dot(local, along)) * 1024.;
-    float n1 = needles(comb * vec2(0.62, 0.075)), n2 = needles(comb * vec2(1.7, 0.21) + 31.);
-    float zoom = 1. - smoothstep(0.7, 1.6, max(length(dFdx(comb)), length(dFdy(comb))));
-    float rim = 1. - smoothstep(0.62, 0.97, textureLod(uFirs, vUv, 5.2).a);
-    float fray = ((n1 - 0.5) * 6. + (n2 - 0.5) * 4.) * rim;
-    vec4 fir = texture2D(uFirs, vUv - along * fray * zoom / vec2(4096., 2048.));
+    float zoom = 1. - smoothstep(0.7, 1.6, max(texel.x, texel.y));
+    float lod = max(0., log2(max(texel.x, texel.y)));
+    float fray = 0.;
+    if (zoom > 0.) fray = ((needles(comb * vec2(0.62, 0.075)) - 0.5) * 6. + (needles(comb * vec2(1.7, 0.21) + 31.) - 0.5) * 4.)
+      * zoom * (1. - smoothstep(0.62, 0.97, cover));
+    vec4 fir = texture2D(uFirs, vUv - along * fray / vec2(4096., 2048.));
     // A crown is closed. Shut the small holes that the matte left near its edge.
     fir.a = max(fir.a, smoothstep(0.68, 0.80, textureLod(uFirs, vUv, 4.4).a));
     // Foliage repeats at a finer scale. Lay the inside of a crown over itself.
-    vec2 fine = abs(fract(local * 3.1 + vTint * 7.) * 2. - 1.) * vec2(0.26, 0.32) + vec2(0.37, 0.12);
-    float twig = dot(textureLod(uFirs, (fine + vec2(1., 1.)) * vec2(0.25, 0.5), 0.6).rgb, vec3(0.3, 0.6, 0.1));
-    fir.rgb *= mix(1., clamp(0.45 + twig * 6.5, 0.5, 1.9), 0.62 * zoom);
+    if (zoom > 0.) {
+      vec2 fine = abs(fract(local * 3.1 + vTint * 7.) * 2. - 1.) * vec2(0.26, 0.32) + vec2(0.37, 0.12);
+      float twig = dot(textureLod(uFirs, (fine + vec2(1., 1.)) * vec2(0.25, 0.5), 0.6).rgb, vec3(0.3, 0.6, 0.1));
+      fir.rgb *= mix(1., clamp(0.45 + twig * 6.5, 0.5, 1.9), 0.62 * zoom);
+    }
     // Mips thin out needles. Restore their coverage with distance.
-    vec2 texel = max(abs(dFdx(vUv)), abs(dFdy(vUv))) * vec2(4096., 2048.);
-    float lod = max(0., log2(max(texel.x, texel.y)));
-    float a = fir.a * (1. + 0.22 * lod) * smoothstep(0.004, 0.045, vUp);
-    // Drop crumbs of the matte that hang free of the crown.
-    float cover = textureLod(uFirs, vUv, 5.2).a;
-    a *= smoothstep(0.38, 0.58, cover + 0.62 * vUp * vUp);
+    float a = fir.a * (1. + 0.22 * lod) * smoothstep(0.004, 0.045, vUp) * hold;
     #ifdef BACKDROP
       a = smoothstep(0.30, 0.80, a);
       if (a < 0.02) discard;

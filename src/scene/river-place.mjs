@@ -109,7 +109,8 @@ export async function riverPlace(stage, eye, renderer, width, height, pixelRatio
     if (visitor) visitor.visible = false;
   }
   return {
-    ...air, valley, trail, pawContacts: trail.paws,
+    ...air, valley, trail, pawContacts: trail.paws, pace: film.pace,
+    get detail() { return film.scale; },
     draw(t, fly, bird) {
       trail.uniforms.uBird.value = bird;
       film.fit();

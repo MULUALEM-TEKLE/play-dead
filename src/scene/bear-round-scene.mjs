@@ -879,7 +879,8 @@ export class BearRoundScene extends BearCloseScene {
   _setCoatDensity(distance) {
     // At range many strands project to the same pixel. Match the lost
     // coverage by thickening the remaining hairs.
-    const density = 0.76 - 0.42 * THREE.MathUtils.smoothstep(distance,1.25,4.5);
+    // On a busy GPU the coat thins with the resolution.
+    const density = (0.76 - 0.42 * THREE.MathUtils.smoothstep(distance,1.25,4.5)) * (this.env?.detail ?? 1);
     for (const coat of this.coats) {
       coat.geometry.instanceCount = Math.ceil(coat.stats.strands * density);
       coat.material.uniforms.uDensity.value = density;
