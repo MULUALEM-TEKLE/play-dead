@@ -29,6 +29,39 @@ function sampler(gltf, bones) {
   };
 }
 
+const PLUMES = /* glsl */ `
+  float plumeHash(vec3 p) { return fract(sin(dot(p,vec3(127.1,311.7,74.7)))*43758.5453); }
+  float plumeNoise(vec3 p) {
+    vec3 i=floor(p), f=fract(p);
+    f=f*f*(3.-2.*f);
+    vec4 a=vec4(plumeHash(i),plumeHash(i+vec3(1,0,0)),plumeHash(i+vec3(0,1,0)),plumeHash(i+vec3(1,1,0)));
+    i.z+=1.;
+    vec4 b=vec4(plumeHash(i),plumeHash(i+vec3(1,0,0)),plumeHash(i+vec3(0,1,0)),plumeHash(i+vec3(1,1,0)));
+    a=mix(a,b,f.z);
+    return mix(mix(a.x,a.y,f.x),mix(a.z,a.w,f.x),f.y);
+  }
+  // Pointed feathers in staggered rows: x is the light left by the overlap
+  // of the feather above, y the fine barbs.
+  vec2 plume(vec2 q) {
+    float light=1., barbs=0., best=-1.;
+    for (int k=-2;k<=0;k++) {
+      float row=floor(q.y)+float(k);
+      float x=q.x+.5*mod(row,2.)+.31*(plumeHash(vec3(row,3.,1.))-.5);
+      float col=floor(x);
+      float r=plumeHash(vec3(col,row,5.));
+      float a=x-col-.5+.16*(r-.5);
+      float b=(q.y-row)/(2.05+.7*r);
+      float tip=1.-b-2.1*a*a-.25*abs(a);
+      if (tip>0. && row>best-9e3) {
+        light=smoothstep(0.,.10,tip)*.22+.78*smoothstep(-.05,.62,b+.22*r)*(.86+.22*r);
+        barbs=sin(70.*a*(1.-.35*b)+26.*b*sign(a)+6.*r)*(.4+.6*b);
+        break;
+      }
+    }
+    return vec2(light,barbs);
+  }
+`;
+
 function dress(node,light,flush) {
   const mat = node.material;
   node.frustumCulled=false;
@@ -84,7 +117,7 @@ function dress(node,light,flush) {
     shader.uniforms.flush=flush;
     shader.vertexShader='varying vec3 bindPoint;\n'+shader.vertexShader.replace(
       '#include <begin_vertex>','#include <begin_vertex>\n bindPoint=position;');
-    shader.fragmentShader='varying vec3 bindPoint; uniform float flush;\n'+shader.fragmentShader.replace(
+    shader.fragmentShader=PLUMES+'varying vec3 bindPoint; uniform float flush;\n'+shader.fragmentShader.replace(
       '#include <color_fragment>',`#include <color_fragment>
       vec3 p=bindPoint;
       float grain=fract(52.982*fract(dot(floor(p*3100.),vec3(.069,.0058,.072))))-.5;
@@ -118,7 +151,24 @@ function dress(node,light,flush) {
       diffuseColor.rgb *= mix(vec3(1.),vec3(1.37,1.08,.82),ivory);
       diffuseColor.rgb *= 1.+grain*(.081+.084*bill);
       diffuseColor.rgb *= mix(vec3(1.),vec3(1.08,.32,.28),cheek*flush);
-      diffuseColor.rgb *= mix(vec3(1.),vec3(1.24,1.03,.57),bill);
+      // Keratin: growth lines along the hook, chalky wear and fine scratches.
+      float horn=plumeNoise(p*vec3(300.,420.,170.));
+      float lines=sin(620.*(p.z*.62-p.y)+5.*horn);
+      float scratch=smoothstep(.74,.97,plumeNoise(p*vec3(900.,2300.,330.)+7.));
+      float billLum=dot(diffuseColor.rgb,vec3(.5,.45,.05));
+      vec3 keratin=billLum*mix(vec3(1.36,.86,.13),vec3(1.20,.66,.075),.25+.35*horn);
+      keratin=mix(keratin,diffuseColor.rgb*vec3(.86,.80,.6),.35);
+      keratin*=1.+.022*lines+.07*scratch-.10*smoothstep(.36,.40,p.z);
+      diffuseColor.rgb = mix(diffuseColor.rgb,keratin*(.84+.3*smoothstep(.76,.84,p.y)),bill);
+      // Lanceolate head feathers overlap backwards and down. Each one shades
+      // the base of the next. Barbs run along the shaft.
+      float plumed = smoothstep(.60,.66,p.y)*(1.-bill)*smoothstep(.25,.5,diffuseColor.r);
+      float orbit = smoothstep(.016,.030,length((p.yz-vec2(.836,.261))));
+      float nape = smoothstep(.80,.73,p.y);
+      vec2 skull = vec2(atan(p.x,p.y-.792)*(p.x>0.?1.:1.)*9.5, -p.z*78.);
+      vec2 hackle = vec2(atan(p.x,p.z-.19)*8.5, -p.y*37.);
+      vec2 lay = mix(plume(skull*vec2(1.25,1.1)),plume(hackle),nape);
+      diffuseColor.rgb *= mix(vec3(1.),mix(vec3(.50,.485,.47),vec3(1.04),lay.x)*(1.+.16*lay.y),plumed*orbit*.92);
       // Above the gape the soft cere carries a broken, warm highlight.
       float lip=smoothstep(.91,1.22,opening)*(1.-smoothstep(1.22,1.58,opening));
       diffuseColor.rgb *= 1.+.16*lip+.055*bill*wear;
@@ -130,10 +180,18 @@ function dress(node,light,flush) {
       `}`);
     if (skin) shader.fragmentShader=shader.fragmentShader
       .replace('#include <roughnessmap_fragment>',`#include <roughnessmap_fragment>
-        roughnessFactor = mix(roughnessFactor,.31+.18*cere-.12*ridge+.071*wear+.089*grain,bill);`)
+        roughnessFactor = mix(roughnessFactor,.21+.14*cere-.06*ridge+.06*horn+.16*scratch,bill);`)
       .replace('#include <opaque_fragment>',`
         float wrap = pow(1.-clamp(dot(normal,normalize(vViewPosition)),0.,1.),3.);
-        outgoingLight += vec3(.111,.054,.008)*bill*(.18+.34*cere+wrap)*(.91+.18*wear);
+        outgoingLight += vec3(.070,.036,.007)*bill*(.10+.22*cere+wrap)*(.91+.18*wear);
+        // The low sun is behind the bird. Snow light falls off under the brow,
+        // the bill and the breast.
+        vec3 up = inverseTransformDirection(normal,viewMatrix);
+        // The glossy hook mirrors the open sky above a dark band of trees.
+        vec3 mirror = reflect(-normalize(vViewPosition),normal);
+        mirror = inverseTransformDirection(mirror,viewMatrix);
+        outgoingLight += bill*(1.-.55*cere)*(.045+.5*wrap)*vec3(.62,.76,1.)*smoothstep(.12,.42,mirror.y+.05*horn);
+        outgoingLight *= mix(.56,1.,smoothstep(-.75,.65,up.y+.35*up.x));
         #include <opaque_fragment>`);
   };
 }
@@ -164,7 +222,7 @@ function down(mesh,light,puff) {
   // the contour while letting the painted vanes carry the interior.
   const material=coat.mesh.material;
   material.vertexShader=material.vertexShader
-    .replace('mix(0.19,1.17,t)', 'mix(.82,1.09,t)')
+    .replace('mix(0.10,1.14,pow(t,0.8))', 'mix(.66,1.02,t)')
     .replace('vec3 pigment = textureLod(uCoat, aUV, 0.65).rgb;',
       'vec3 pigment = max(vec3(.56,.55,.53),textureLod(uCoat, aUV, .65).rgb);')
     .replace('float scatter = edge', 'float scatter = t * edge');

@@ -599,7 +599,9 @@ void main() {
   float cling = powder * smoothstep(0.75 * clump, 0.75 * clump + 0.3, cover);
   float tipW = mix(0.6, 1., smoothstep(0.15, 0.85, t));
   pigment = mix(pigment, vec3(0.93, 0.95, 0.99), min(1., 1.25 * cling) * tipW);
-  pigment = coatPigment(pigment, aRoot, t * (0.62 + 0.75*guard) * (1. - min(1.,cling)));
+  #ifdef BROWN_COAT
+    pigment = coatPigment(pigment, aRoot, t * (0.62 + 0.75*guard) * (1. - min(1.,cling)));
+  #endif
   float sunSide = dot(N, uSunDir);
   float reach = sunReach(root + N * 0.022);
   float sun = smoothstep(-0.12,0.92,sunSide) * reach;
@@ -790,8 +792,8 @@ export function buildBearStrands(source, analysis, shared, { isHeadMesh, rootsPe
       uSunColor: shared.uSunColor,
       uFillDir: shared.uFillDir,
       uFillColor: shared.uFillColor,
-      uSunMap: shared.uSunMap,
-      uSunMatrix: shared.uSunMatrix,
+      uSunMap: shared.uSunMap ?? { value: null },
+      uSunMatrix: shared.uSunMatrix ?? { value: new THREE.Matrix4() },
       uSnowCling: shared.uSnowCling ?? { value: 0 },
       uSnowSkin: shared.uSnowSkin ?? { value: new THREE.Vector4(0,0,0,0) },
     },

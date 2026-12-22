@@ -206,7 +206,7 @@ export class ValleyScene {
 
     // Load CC0 Poly Haven terrain textures + Sierra Water CC BY froth map
     const texLoader = new THREE.TextureLoader();
-    const [pebbles, pebblesN, gravel, rock, rockN, cliff, cliffN, froth, sky] = await Promise.all([
+    const [pebbles, pebblesN, gravel, rock, rockN, cliff, cliffN, froth, sky, relief] = await Promise.all([
       loadTextureAsync(texLoader, '/assets/valley/dry_river_pebbles_diff.webp', { srgb: true }),
       loadTextureAsync(texLoader, '/assets/valley/dry_river_pebbles_nor_gl.webp', { srgb: false }),
       loadTextureAsync(texLoader, '/assets/valley/gravelly_sand_diff.webp', { srgb: true }),
@@ -216,15 +216,16 @@ export class ValleyScene {
       loadTextureAsync(texLoader, '/assets/valley/marble_cliff_05_nor_gl.webp', { srgb: false }),
       loadTextureAsync(texLoader, '/assets/valley/froth.webp', { srgb: false }),
       loadTextureAsync(texLoader, '/assets/valley/sky.webp', { anisotropy: 1 }),
+      loadTextureAsync(texLoader, '/assets/valley/snow_relief.webp'),
     ]);
 
     if (this.disposed) {
-      [pebbles, pebblesN, gravel, rock, rockN, cliff, cliffN, froth, sky].forEach((t) => t.dispose());
+      [pebbles, pebblesN, gravel, rock, rockN, cliff, cliffN, froth, sky, relief].forEach((t) => t.dispose());
       return { ok: false, reason: 'Scene disposed during texture load.' };
     }
 
-    this.textures = { pebbles, pebblesN, gravel, rock, rockN, cliff, cliffN, froth };
-    this.disposables.push(pebbles, pebblesN, gravel, rock, rockN, cliff, cliffN, froth, sky);
+    this.textures = { pebbles, pebblesN, gravel, rock, rockN, cliff, cliffN, froth, relief };
+    this.disposables.push(pebbles, pebblesN, gravel, rock, rockN, cliff, cliffN, froth, sky, relief);
 
     // Build sky + distant mountains + PMREM cubemap FIRST so materials get full IBL
     this.sky = buildValleySky(this.scene, this.renderer, sunDir, cliff, cliffN, sky);

@@ -44,8 +44,24 @@ const FRAGMENT = /* glsl */ `
   varying float vTint;
   varying vec3 vWorld;
   varying float vUp;
+  float hash(vec2 p) { return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
+  float needles(vec2 p) {
+    vec2 i = floor(p), f = fract(p);
+    f = f * f * (3. - 2. * f);
+    return mix(mix(hash(i), hash(i + vec2(1., 0.)), f.x), mix(hash(i + vec2(0., 1.)), hash(i + 1.), f.x), f.y);
+  }
   void main() {
-    vec4 fir = texture2D(uFirs, vUv);
+    // Near the lens one texel covers a whole twig. Comb the edge and the tone
+    // along the hanging boughs, so it frays into needles and not into blobs.
+    vec2 local = fract(vUv * vec2(4., 2.)) - vec2(0.5, 0.);
+    vec2 along = normalize(vec2(sign(local.x) * 0.92, -0.38 - 0.5 * local.y));
+    vec2 comb = vec2(dot(local, vec2(-along.y, along.x)), dot(local, along)) * 1024.;
+    float n1 = needles(comb * vec2(0.62, 0.075)), n2 = needles(comb * vec2(1.7, 0.21) + 31.);
+    float zoom = 1. - smoothstep(0.7, 1.6, max(length(dFdx(comb)), length(dFdy(comb))));
+    float rim = 1. - smoothstep(0.62, 0.97, textureLod(uFirs, vUv, 5.2).a);
+    float fray = ((n1 - 0.5) * 15. + (n2 - 0.5) * 7.) * (0.12 + 0.88 * rim);
+    vec4 fir = texture2D(uFirs, vUv - along * fray * zoom / vec2(4096., 2048.));
+    fir.rgb *= 1. + zoom * (0.42 * (n2 - 0.5) + 0.12 * (n1 - 0.5));
     // Mips thin out needles. Restore their coverage with distance.
     vec2 texel = max(abs(dFdx(vUv)), abs(dFdy(vUv))) * vec2(4096., 2048.);
     float lod = max(0., log2(max(texel.x, texel.y)));

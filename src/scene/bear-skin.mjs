@@ -221,8 +221,9 @@ const SKIN = /* glsl */ `
     #endif
     float sun = smoothstep(-0.12, 0.95, dot(n,uSunDir)) * sunReach(vSunAt);
     float fill = smoothstep(-0.9, 0.85, dot(n,uFillDir));
-    #ifndef BEAR_LIDS
-      albedo = coatPigment(albedo, vBind, 0.45);
+    albedo = coatPigment(albedo, vBind, 0.45);
+    #ifdef BEAR_LIDS
+      albedo = mix(vec3(dot(albedo, vec3(0.3,0.6,0.1))), albedo, 0.45) * 0.42; // bare dark rims
     #endif
     vec3 light = coatLight(n, uFillDir, uFillColor) + uSunColor * (0.52 * sun);
     vec3 col = albedo * light * mix(0.92, 0.55, vZone.w);
@@ -365,4 +366,18 @@ export function enhanceBearBaseMaterial(mesh, analysis, uniforms, options = {}) 
       `);
   };
   mat.needsUpdate = true;
+}
+
+// The modelled snout is broad and its nose pad is large, like a toy. Narrow
+// both in bind space, after the surface analysis has read the painted zones.
+export function refineMuzzle({ attributes: { position: p } }) {
+  const { smoothstep } = THREE.MathUtils;
+  for (let i = 0; i < p.count; i++) {
+    const x = p.getX(i), y = p.getY(i), z = p.getZ(i);
+    if (z < 0.47 || y < 0.56) continue;
+    const snout = smoothstep(z, 0.47, 0.61), pad = smoothstep(z, 0.585, 0.655);
+    p.setX(i, 0.0145 + (x - 0.0145) * (1 - 0.10 * snout - 0.12 * pad));
+    p.setY(i, 0.700 + (y - 0.700) * (1 - 0.05 * snout - 0.13 * pad));
+  }
+  p.needsUpdate = true;
 }

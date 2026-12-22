@@ -208,7 +208,7 @@ function snowMaterial(sunDir, textures, tracks, shadow, trail) {
       uSun: { value: shadow.target.texture }, uProjection: { value: shadow.projection },
       uSunDir: { value: sunDir }, uTracks: { value: tracks },
       uPebbles: { value: textures.pebbles }, uPebblesN: { value: textures.pebblesN },
-      uGravel: { value: textures.gravel },
+      uGravel: { value: textures.gravel }, uRelief: { value: textures.relief },
     });
     const varyings = 'varying vec3 vGround, vN, vShade;\n';
     shader.vertexShader = varyings + 'attribute vec3 aShade;\n' + shader.vertexShader.replace('#include <begin_vertex>', `
@@ -222,7 +222,7 @@ function snowMaterial(sunDir, textures, tracks, shadow, trail) {
       uniform vec3 uSunDir;
       uniform vec4 uProjection;
       uniform sampler2D uSun;
-      uniform sampler2D uPebbles, uPebblesN, uGravel, uTracks;
+      uniform sampler2D uPebbles, uPebblesN, uGravel, uTracks, uRelief;
       float grain(vec2 p){
         vec3 p3 = fract(vec3(p.xyx)*vec3(.1031,.1030,.0973));
         p3 += dot(p3,p3.yzx+33.33);
@@ -259,17 +259,21 @@ function snowMaterial(sunDir, textures, tracks, shadow, trail) {
         vec2 relief = texture2D(uPebblesN,gust * vec2(0.11,0.047)).xy - 0.5;
         float fleck = grain(floor(xz*235.));
         vec2 drift = texture2D(uPebblesN,gust * vec2(0.19,0.049)+0.42).xy - 0.5;
-        N = normalize(N + vec3(slope.x,0.,slope.y) + close*(0.26*vec3(relief.x,0.,relief.y)
+        // Photographed crust: pits, crumbs and buried twigs at two scales.
+        vec3 crust = texture2D(uRelief,gust*0.43).rgb;
+        vec3 crumb = texture2D(uRelief,mat2(0.31,0.95,-0.95,0.31)*xz*1.9).rgb;
+        N = normalize(N + vec3(crust.r-.5,0.,.5-crust.g)*1.15 + vec3(crumb.r-.5,0.,.5-crumb.g)*0.85*close
+          + vec3(slope.x,0.,slope.y) + close*(0.26*vec3(relief.x,0.,relief.y)
           + 0.17*vec3(drift.x,0.,drift.y)));
         float sky = smoothstep(0.28,1.,N.y);
         float hollow = clamp(0.29 - 0.31*vShade.z + (1.-sky)*0.53 + 0.79*track.b,0.,1.);
         float ao = contact * vShade.y * (1. - 0.46 * track.b);
-        vec3 indirect = mix(vec3(0.205,0.375,0.63),vec3(0.075,0.17,0.34),hollow);
+        vec3 indirect = mix(vec3(0.255,0.385,0.585),vec3(0.085,0.155,0.29),hollow);
         indirect *= clamp(0.93 + 0.52*N.x - 0.52*N.z,0.47,1.26);
         vec3 direct = vec3(3.18,1.82,0.74) * sun * max(dot(N,uSunDir),0.) * (1. - 0.76*track.b);
         float luster = pow(max(0.,dot(reflect(-V,N),uSunDir)),15.) * sun;
         float micro = (fleck - 0.5) * (1.-smoothstep(0.003,0.009,pixel));
-        float dust = 0.99 + 0.63*close*(grit.g-0.21) + 0.207*micro;
+        float dust = 0.86 + 0.30*crust.b + 0.63*close*(grit.g-0.21) + 0.207*micro;
         powder = (indirect + direct + vec3(0.69,0.43,0.20)*luster) * ao * dust;
         // Rare facets with a narrow glint. Mip out before they alias.
         float facets = grain(floor(xz*99.));

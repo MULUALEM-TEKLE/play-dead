@@ -28,8 +28,7 @@ fy = (y - y0)[:, None, None]
 xi = x.astype(int)
 sky = pano[np.clip(y0, 0, 2047)][:, xi] * (1 - fy) + pano[np.clip(y0 + 1, 0, 2047)][:, xi] * fy
 t = np.sqrt(sky / (sky + 0.6))
-noise = np.random.default_rng(7).random(t.shape) - 0.5
-px = np.clip(t * 255 + 0.5 + noise * 0.8, 0, 255).astype(np.uint8)
+px = np.clip(t * 255 + 0.5, 0, 255).astype(np.uint8)
 subprocess.run(["ffmpeg", "-v", "error", "-y", "-f", "rawvideo", "-pix_fmt", "rgb24", "-s", f"{W}x{H}", "-i", "-",
                 f"{out}/sky.png"], input=px.tobytes(), check=True)
-subprocess.run(["cwebp", "-quiet", "-q", "95", "-m", "6", f"{out}/sky.png", "-o", f"{out}/sky.webp"], check=True)
+subprocess.run(["cwebp", "-quiet", "-q", "100", "-sharp_yuv", "-m", "6", f"{out}/sky.png", "-o", f"{out}/sky.webp"], check=True)

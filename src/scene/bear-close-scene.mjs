@@ -22,7 +22,7 @@ import {
   analyzeBearSurface,
   buildBearStrands,
 } from './shell-fur.mjs';
-import { enhanceBearBaseMaterial, noseTexture } from './bear-skin.mjs';
+import { enhanceBearBaseMaterial, noseTexture, refineMuzzle } from './bear-skin.mjs';
 import { createPlace, DEFAULT_PLACE } from './place.mjs';
 
 const gltfLoader = new GLTFLoader().setMeshoptDecoder(MeshoptDecoder);
@@ -510,6 +510,11 @@ export class BearCloseScene {
       enhanceBearBaseMaterial(mesh, analysis, this.sharedUniforms, {
         face: isHeadMesh && analysis.hasAuthoredMask,
       });
+      if (isHeadMesh && analysis.hasAuthoredMask) {
+        const shapes = new Set();
+        gltf.scene.traverse(o => { if (o.isSkinnedMesh) shapes.add(o.geometry); });
+        shapes.forEach(refineMuzzle);
+      }
       const fur = buildBearStrands(mesh, analysis, this.sharedUniforms, {
         isHeadMesh,
       });

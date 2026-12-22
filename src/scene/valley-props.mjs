@@ -127,6 +127,7 @@ function buildStones(rocks, textures) {
     shader.uniforms.uRock = { value: textures.rock };
     shader.uniforms.uNormal = { value: textures.rockN };
     shader.uniforms.uCliff = { value: textures.cliff };
+    shader.uniforms.uRelief = { value: textures.relief };
     const varying = 'varying vec3 vSurface, vPositionW, vNormalW;\n';
     shader.vertexShader = varying + 'attribute vec3 surface;\n' + shader.vertexShader.replace(
       '#include <begin_vertex>', `
@@ -135,7 +136,7 @@ function buildStones(rocks, textures) {
         vNormalW = normal;
         vPositionW = position;`);
     shader.fragmentShader = varying + `
-      uniform sampler2D uRock, uNormal, uCliff;
+      uniform sampler2D uRock, uNormal, uCliff, uRelief;
       vec3 triTexture(sampler2D img, vec3 p, vec3 w) {
         return texture2D(img,p.zy).rgb * w.x + texture2D(img,p.xz).rgb * w.y + texture2D(img,p.xy).rgb * w.z;
       }
@@ -155,7 +156,7 @@ function buildStones(rocks, textures) {
         granite *= (0.086 + mineral * 0.77) * vSurface.z * (1.-0.72*wet);
         float frost = smoothstep(0.44,0.81,n.y + mineral * 0.46) * smoothstep(0.29,0.57,vPositionW.y);
         granite += frost * vec3(0.075,0.115,0.17);
-        vec3 ice = vec3(0.80,0.9,1.) * (0.91 + 0.18*mineral + 0.16*flecks);
+        vec3 ice = vec3(0.82,0.9,.98) * (0.72 + 0.10*mineral + 0.12*flecks + 0.42*texture2D(uRelief,vPositionW.xz*0.71).b);
         ice *= 0.35 + 0.65*smoothstep(-0.36,1.0,n.y + 0.44*n.x - 0.52*n.z);
         diffuseColor.rgb = mix(granite, ice, vSurface.x) * vSurface.y;
       `)
@@ -167,6 +168,8 @@ function buildStones(rocks, textures) {
         vec2 dy = texture2D(uNormal,p.xz).xy * 2. - 1.;
         vec2 dz = texture2D(uNormal,p.xy).xy * 2. - 1.;
         vec3 perturb = w.x * vec3(0.,dx.y,dx.x) + w.y * vec3(dy.x,0.,dy.y) + w.z * vec3(dz,0.);
+        vec3 a = texture2D(uRelief,vPositionW.xz*0.71).rgb - .5, b = texture2D(uRelief,vPositionW.xy*0.71).rgb - .5;
+        perturb = mix(perturb, 24.*(vec3(a.r,0.,-a.g)*w.y + vec3(b.r,b.g,0.)*w.z) + 22.*vec3(1.,0.,1.)*0.4*a.b*w.y, vSurface.x);
         normal = normalize(mat3(viewMatrix) * (n + perturb * mix(0.85,0.036,vSurface.x)));
       `);
   };
