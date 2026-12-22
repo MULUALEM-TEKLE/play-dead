@@ -231,7 +231,8 @@ const SKIN = /* glsl */ `
       albedo = dot(albedo, vec3(0.3,0.6,0.1)) * mix(vec3(1.25,0.93,0.68), vec3(0.5,0.42,0.38), 1. - smoothstep(0.02,0.30,vZone.r));
     #endif
     vec3 light = coatLight(n, uFillDir, uFillColor) + uSunColor * (0.52 * sun);
-    vec3 col = albedo * light * mix(0.92, 0.55, vZone.w);
+    // The lips are nearly black.
+    vec3 col = mix(albedo, vec3(dot(albedo, vec3(0.4))), 0.6 * vZone.w) * light * mix(0.92, 0.34, vZone.w);
 
     #if defined(BEAR_FACE) || defined(BEAR_LIDS)
       // Use a continuous soft falloff across the shared lid/coat boundary.
@@ -380,10 +381,13 @@ export function refineHead({ attributes: { position: p } }) {
   const { smoothstep } = THREE.MathUtils;
   for (let i = 0; i < p.count; i++) {
     const x = p.getX(i), y = p.getY(i), z = p.getZ(i);
+    // A bear's chin is small and sits behind the hanging upper lip.
+    const chin = smoothstep(z, 0.50, 0.60) * (1 - smoothstep(y, 0.655, 0.688)) * smoothstep(y, 0.54, 0.60);
+    if (chin > 0) p.setXYZ(i, x + (0.0145 - x) * 0.14 * chin, y + (0.678 - y) * 0.22 * chin, z - 0.026 * chin);
     if (z > 0.47 && y > 0.56) {
       const snout = smoothstep(z, 0.47, 0.61), pad = smoothstep(z, 0.585, 0.655);
-      p.setX(i, 0.0145 + (x - 0.0145) * (1 - 0.10 * snout - 0.12 * pad));
-      p.setY(i, 0.700 + (y - 0.700) * (1 - 0.05 * snout - 0.13 * pad));
+      p.setX(i, 0.0145 + (p.getX(i) - 0.0145) * (1 - 0.10 * snout - 0.12 * pad));
+      p.setY(i, 0.700 + (p.getY(i) - 0.700) * (1 - 0.05 * snout - 0.13 * pad));
     } else if (z > 0.28 && y > 0.90 && Math.abs(x - 0.014) > 0.09) {
       const ear = 0.20 * smoothstep(y, 0.90, 0.95), side = Math.sign(x);
       p.setXYZ(i, x + (0.014 + side * 0.150 - x) * ear, y + (0.905 - y) * ear, z + (0.40 - z) * ear);

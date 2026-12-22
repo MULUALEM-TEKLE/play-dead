@@ -71,6 +71,8 @@ function refine(geometry) {
     let x=p.getX(i), y=p.getY(i), z=p.getZ(i);
     const bill=ease(z,.268,.312)*ease(y,.725,.75);
     const ruff=(ease(y,.555,.625)-ease(y,.675,.775))*(1-ease(Math.abs(x),.12,.17));
+    // The lower edge runs down into the hook in one curve, without a step.
+    y-=.013*ease(z,.343,.378)**2*(1-ease(z,.381,.392))*ease(y,.746,.771)*(1-ease(y,.784,.800));
     x*=(1-.10*bill)*(1+.34*ruff);
     z=z+(.275-z)*.17*bill+(z-.17)*.16*ruff;
     y=y+(.822-y)*.15*bill;
@@ -137,6 +139,7 @@ function dress(node,light,flush) {
     };
   }
   if (mat.name==='Vanes') {
+    mat.alphaToCoverage=true;
     // Quills poke through the head as white chips. Keep the ruff's own fringe.
     mat.onBeforeCompile=shader=>{
       shader.vertexShader='attribute vec3 aBind; varying vec3 bindPoint;\n'+shader.vertexShader.replace(
@@ -190,14 +193,13 @@ function dress(node,light,flush) {
       diffuseColor.rgb *= mix(vec3(1.),vec3(1.08,.32,.28),cheek*flush);
       // Keratin: growth lines along the hook, chalky wear and fine scratches.
       float horn=plumeNoise(p*vec3(300.,420.,170.));
-      float lines=sin(620.*(p.z*.62-p.y)+5.*horn);
       float scratch=smoothstep(.74,.97,plumeNoise(p*vec3(900.,2300.,330.)+7.));
       // A waxy yellow cere runs into an amber hook with a pale, worn tip.
       float billLum=clamp(dot(diffuseColor.rgb,vec3(.5,.45,.05))*2.1,.55,1.25);
       vec3 keratin=mix(vec3(.86,.43,.012),vec3(.74,.30,.014),smoothstep(.335,.372,p.z+.05*(horn-.5)));
       keratin=mix(keratin,vec3(.52,.33,.12),smoothstep(.800,.745,p.y+.012*(horn-.5))*smoothstep(.352,.376,p.z)*.55);
       keratin=mix(keratin,vec3(.74,.62,.40),.30*scratch*smoothstep(.34,.37,p.z));
-      keratin*=billLum*(1.+.012*lines)*(.90+.2*horn);
+      keratin*=mix(1.,billLum,.45)*(.94+.12*horn);
       diffuseColor.rgb = mix(diffuseColor.rgb,keratin*(.84+.3*smoothstep(.76,.84,p.y)),bill);
       // Lanceolate head feathers overlap backwards and down. Each one shades
       // the base of the next. Barbs run along the shaft.
@@ -225,7 +227,17 @@ function dress(node,light,flush) {
       `}`);
     if (skin) shader.fragmentShader=shader.fragmentShader
       .replace('#include <roughnessmap_fragment>',`#include <roughnessmap_fragment>
-        roughnessFactor = mix(roughnessFactor,.36+.10*cere+.08*horn+.16*scratch,bill);`)
+        roughnessFactor = mix(roughnessFactor,.27+.10*cere+.06*horn+.12*scratch,bill);`)
+      .replace('#include <normal_fragment_maps>',`#include <normal_fragment_maps>
+        // Smooth horn. The cere ends in a raised lip and the naris is a real pit.
+        {
+          float rise=.0009*(1.-smoothstep(.3465,.3515,p.z-.49*(p.y-.829)))*smoothstep(.792,.806,p.y)-.0026*pit+.00012*horn;
+          vec3 at=-vViewPosition, sx=dFdx(at), sy=dFdy(at), N=normalize(vNormal)*faceDirection;
+          vec3 r1=cross(sy,N), r2=cross(N,sx);
+          float det=dot(sx,r1);
+          vec3 slope=sign(det)*(dFdx(rise)*r1+dFdy(rise)*r2);
+          normal=normalize(mix(normal,normalize(abs(det)*N-slope),bill));
+        }`)
       .replace('#include <opaque_fragment>',`
         float wrap = pow(1.-clamp(dot(normal,normalize(vViewPosition)),0.,1.),3.);
         outgoingLight += vec3(.070,.036,.007)*bill*(.10+.22*cere+wrap)*(.91+.18*wear);
@@ -235,8 +247,10 @@ function dress(node,light,flush) {
         // The glossy hook mirrors the open sky above a dark band of trees.
         vec3 mirror = reflect(-normalize(vViewPosition),normal);
         mirror = inverseTransformDirection(mirror,viewMatrix);
-        outgoingLight += bill*(1.-.55*cere)*(.022+.34*wrap)*vec3(.62,.76,1.)*smoothstep(.12,.42,mirror.y+.05*horn);
-        outgoingLight *= mix(mix(.56,.40,bill),1.,smoothstep(-.75,.65,up.y+.35*up.x));
+        outgoingLight += bill*(1.-.45*cere)*(1.-pit)*(.050+.55*wrap)*vec3(.74,.82,1.)*smoothstep(.05,.55,mirror.y);
+        // White plumage is warm. The snow and sky tint it only in part.
+        outgoingLight *= mix(vec3(1.),vec3(1.10,1.02,.90),plumed);
+        outgoingLight *= mix(mix(.50,.36,bill),1.,smoothstep(-.75,.65,up.y+.35*up.x));
         #include <opaque_fragment>`);
   };
 }
@@ -253,10 +267,10 @@ function down(mesh,light,puff) {
     const d=Math.hypot(y-.836,z-.261);
     const orbit=ease(d,.017,.031);
     const cere=1-ease(z-.85*Math.max(0,y-.85),.246,.292);
-    const contour=ease(Math.abs(x),.041,.103);
+    const contour=Math.max(.45,ease(Math.abs(x),.041,.103));
     const mask=ease(y,.59,.65)*orbit*cere*(.13+.87*contour);
     const ruff=1-ease(y,.688,.821);
-    const length=.003+.011*ruff*(.3+.7*contour)+.003*(1-ease(z,.13,.24));
+    const length=.0042+.0062*ruff*(.3+.7*contour)+.0034*(1-ease(z,.13,.24));
     outerSkin[i]=Number(mask>.01);
     furParamsArr.set([.73*mask,length,.1,.48],i*4);
     furCombArr.set([(2.5-1.5*ruff)*x,-.23-1.6*ruff,-1+.88*ruff],i*3);

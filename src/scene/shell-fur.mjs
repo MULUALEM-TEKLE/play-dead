@@ -342,7 +342,7 @@ export function analyzeBearSurface(skinnedMesh, rig, options = {}) {
       if (earFactor > 0.15) {
         shaped = Math.min(shaped, 0.54 + 0.08 * (1 - earFactor));
       }
-      const orbit = smoothstep(0.018, 0.044, dEye + 0.0025*Math.sin(280*wp.x + 97*wp.y));
+      const orbit = smoothstep(0.013, 0.030, dEye + 0.0025*Math.sin(280*wp.x + 97*wp.y));
       furMask *= orbit;
       furLen = shaped * maxLengthM * orbit;
 
@@ -667,8 +667,9 @@ function hang(root, normal, flow, brown) {
   const start = len;
   // A deep ruff frames the face from the brow to the throat. The ears are fuzzy.
   const crown = brown ? smoothstep(0.525,0.40,z) * smoothstep(0.16,0.29,z) * smoothstep(0.52,0.62,y) : 0;
-  const ear = brown && abs(x-0.014) > 0.09 && z > 0.28 ? smoothstep(0.925,0.955,y) : 0;
-  len += (crown * (0.0105 + 0.006*locks) + ear*0.005) * smoothstep(0.0008,0.003,len);
+  const ear = brown && abs(x-0.014) > 0.09 && z > 0.28 ? smoothstep(0.885,0.93,y) : 0;
+  const chin = brown ? smoothstep(0.672,0.655,y) * smoothstep(0.50,0.55,z) : 0;
+  len += (crown * (0.0105 + 0.006*locks) + ear*0.0075 + chin*0.0055) * smoothstep(0.0008,0.003,len);
   const longer = smoothstep(0.010,0.030,len);
   len *= 1 + longer * (0.24 + 0.30*locks);
   flow.multiplyScalar(len/start);
