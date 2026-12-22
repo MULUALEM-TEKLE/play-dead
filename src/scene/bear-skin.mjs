@@ -86,8 +86,8 @@ export const COAT = /* glsl */ `
     return lit;
   }
   vec3 coatLight(vec3 n, vec3 fillDir, vec3 fillColor) {
-    vec3 sky = mix(vec3(0.27, 0.30, 0.37), vec3(0.47, 0.57, 0.77), smoothstep(-0.7, 0.9, n.y));
-    return sky + fillColor * (0.03 + 0.30 * smoothstep(-0.7, 0.95, dot(n, fillDir)));
+    vec3 sky = mix(vec3(0.38, 0.41, 0.48), vec3(0.56, 0.66, 0.85), smoothstep(-0.7, 0.9, n.y));
+    return sky + fillColor * (0.05 + 0.34 * smoothstep(-0.7, 0.95, dot(n, fillDir)));
   }
   // The atlas paints one even orange. A grizzly is a dark brown animal with
   // a paler saddle and face, darker legs and ears, and sun-bleached tips.
@@ -101,7 +101,8 @@ export const COAT = /* glsl */ `
     c = mix(c, lum * vec3(1.28, 0.93, 0.66), pale) / (1. + 1.9 * max(0., lum - 0.09));
     lum = dot(c, vec3(0.3, 0.6, 0.1));
     c = mix(vec3(lum), c, 0.66) * vec3(0.80, 0.77, 0.78);
-    c *= (0.80 + 0.26 * patches) * mix(1., 0.50, legs);
+    // The body atlas is darker than the head atlas. Meet at the shoulder.
+    c *= (0.80 + 0.26 * patches) * mix(1., 0.66, legs) * mix(1.6, 1., smoothstep(0.08, 0.42, p.z));
     return c * mix(0.72, 1.32, tip) + vec3(0.030, 0.024, 0.017) * tip * tip * (1. - legs);
   }
 `;
@@ -230,6 +231,8 @@ const SKIN = /* glsl */ `
     #ifdef BEAR_LIDS
       albedo = dot(albedo, vec3(0.3,0.6,0.1)) * mix(vec3(1.25,0.93,0.68), vec3(0.5,0.42,0.38), 1. - smoothstep(0.02,0.30,vZone.r));
     #endif
+    // The skin of the ear is dark. Hair is thin there.
+    albedo *= 1. - 0.45 * smoothstep(0.885, 0.915, vBind.y) * smoothstep(0.085, 0.10, abs(vBind.x - 0.014)) * step(0.28, vBind.z);
     vec3 light = coatLight(n, uFillDir, uFillColor) + uSunColor * (0.52 * sun);
     // The lips are nearly black.
     vec3 col = mix(albedo, vec3(dot(albedo, vec3(0.4))), 0.6 * vZone.w) * light * mix(0.92, 0.34, vZone.w);

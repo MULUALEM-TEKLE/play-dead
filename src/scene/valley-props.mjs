@@ -55,8 +55,8 @@ function buildStones(rocks, textures) {
     // Sample in the cap's local plane, including the centre, so powder
     // stays smooth where the radial mesh converges.
     function drift(u,v) {
-      return 0.091 * noise2D(1.48*u - z,1.48*v - x)
-        + 0.047 * fbm2D(2.8*u + x,2.8*v + z,3);
+      return 0.105 * noise2D(1.48*u - z,1.48*v - x)
+        + 0.085 * fbm2D(2.8*u + x,2.8*v + z,4);
     }
     function layer(rows, powder) {
       const start = positions.length / 3;
